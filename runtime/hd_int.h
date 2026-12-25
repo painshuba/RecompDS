@@ -68,18 +68,20 @@ extern u32 hd_tex_made;
 
 /* hd_mesh.c: the scene as triangles in view space, sorted into runs that are drawn alike */
 #define NO_LIMIT 255
-typedef struct { float p[3], n[3], uv[2]; u8 c[4]; float f[3]; } MeshVtx;      /* f: the place as if the ground were flat */
-typedef struct { u32 attr, viewport; HdTex *tex; u8 proj, hidden, late, flat, wrap, seam, lim[4], floor, dark; u32 first, count; } MeshRun;
-/* flat: bit 0: drawn without a view: no light on it; bit 1: lines. wrap: TEXIMAGE_PARAM bits 16-19. lim: the part of the texture used, left, right, top,
- * bottom, in steps of 8 texels, NO_LIMIT where it may go on.
+typedef struct { float p[3], uv[2]; s16 n[4]; u8 c[4], lim[4]; } MeshVtx;
+/* lim: the part of the texture used, left, right, top, bottom, in steps of 8 texels, NO_LIMIT where it may go on */
+typedef struct { u32 attr, viewport; HdTex *tex; u8 proj, hidden, late, flat, wrap, seam, floor, dark; u32 first, count; } MeshRun;
+/* flat: bit 0: drawn without a view: no light on it; bit 1: lines. wrap: TEXIMAGE_PARAM bits 16-19. hidden: faces away, and only casts a shadow; these
+ * come after all that is solid.
  * seam: 1 strips along the joints of the ground, the vertex colours' 4th byte their strength; 2 the ground they go on. dark: every colour in it nearly black. floor: 1 ground that things lie on: drawn as if a little further off, and
  * without a shadow of its own; 2 someone who moves about; 3 a painted sky, which casts no shadow */
 /* a run is `count` of idx from `first` on, three to a triangle */
-typedef struct { MeshVtx *v; u32 nv; const u32 *idx; u32 ni; MeshRun *run; u32 nrun; float proj[GEO_PROJ][16]; int main_proj; float light; float roll[3], at[2];
+typedef struct { MeshVtx *v; const float (*f)[3]; u32 nv; const u32 *idx; u32 ni; MeshRun *run; u32 nrun; float proj[GEO_PROJ][16]; int main_proj; float light; float roll[3], at[2];
     float sun[3], up[3], home[3], fade, closed, body; } Mesh;       /* the last line from hd_scene.c, all in front of the camera: towards the sun, up, a fixed place of the world,
                                                                  * how much of the sun there is to be (0: none), how much of the ground it would not reach,
                                                                  * and how large a body is at most that does not shade itself */
-/* roll: as in HdSettings when this scene is wrapped like that, or 0; at: where one of its blocks is, unrolled */
+/* f: the places as if the ground were flat, or 0 when it is
+ * roll: as in HdSettings when this scene is wrapped like that, or 0; at: where one of its blocks is, unrolled */
 void mesh_unroll(const float *roll, const float *p, float *flat);         /* a place, as if the ground were flat */
 int scene_camera(const s32 *raw, float *P, float *view);                /* hd_scene.c: a projection taken apart; 1 if it has no eye */
 void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use, const HdSettings *set, Mesh *m);
@@ -99,7 +101,10 @@ int hdgl_screen(const HdSnap *n, const HdSettings *set, int screen, int w, int h
 HdPicture hdgl_picture(int screen);
 double hdgl_spent(void);                                /* the chip's time since the last call, in ms */
 s64 hdgl_began(void);                                   /* when the chip was given the first of what was drawn since the last call; 0: nothing */
+const Mesh *hdgl_mesh(void);                            /* for the tools: the last scene */
 void gl_forget(u32 name);                               /* a texture's name to delete; any thread */
+
+extern u32 hd_moved[8];                                 /* for the tools: what about the light has changed at once, how often: 0 the map's size across, 1 along, 2 up, 3 the camera lost, 4 closed or open, 5 bodies, 6 a new sun, 7 the camera not agreed on */
 
 /* gpu3d_render.c */
 void gpu3d_decode_texture(u32 tex, u32 pltt, u32 *out);

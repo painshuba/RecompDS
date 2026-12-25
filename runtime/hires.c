@@ -59,6 +59,7 @@ typedef struct {
     u32 texver[TEXPG], palver[PALPG];
     u8 tex[TEXSZ + 4], pal[PALSZ + 4];
     /* for the remastered picture, instead of what lines[] is about */
+    int bare;                       /* fb is without the 3D layer */
     int hd, turns, side;            /* turns: see HdSnap; side: the screen with the 3D */
     HdRec rec[2][H][W]; HdLine line[2][H];
     HdTex *hdt[HPOLYS];             /* by the list's polygons */
@@ -95,7 +96,7 @@ struct Hires {
     u32 texver[TEXPG], palver[PALPG];
     u8 *tex, *pal;
     int last_screen; u32 flips;
-    int hd_want, sides[4];
+    int hd_want, sides[4], bare, needs;
     /* the drawing thread only */
     Pool pool;
     Tex t[NTEX]; u32 tex_bytes, tick;
@@ -111,6 +112,7 @@ struct Hires {
     struct { u32 geo; int n, gpu, textures; u16 disp3d; u8 regs[0x100]; u32 texver[TEXPG], palver[PALPG]; } have;
     u32 last_frame, last_geo; float last_t; HiresOptions last_o; HiresImage last_img[2]; int fresh;
     atomic_int fps3d, pct;
+    atomic_int plain;               /* bit by screen: shown as the DS has it, when it has no 3D */
     atomic_int hd;                  /* the remastered picture: 0 not tried, 1 works, -1 does not */
     HdGeo *hg; u32 hg_list, hg_frame; double hd_at, hd_next; int hd_side, hd_there[2]; double hd_ms;     /* the scene put together last; when it was; the screen it was on */
 };
@@ -142,6 +144,12 @@ void hires_attach(Nds *s, Hires *h) {
 }
 void hires_time(Hires *h, s64 t) { h->due = t; }
 void hires_remaster(Nds *s, int on) { if (s->hi) s->hi->hd_want = on && atomic_load(&s->hi->hd) >= 0; }
+int hires_bare(Hires *h) { return h->bare; }
+int hires_no_need(Hires *h, u32 frame) {        /* one in 32 is drawn all the same: for the pictures of save states */
+    int needs = h->needs;
+    h->needs = 0;
+    return h->hd_want && atomic_load(&h->hd) > 0 && !needs && (frame & 31);
+}
 s64 hires_began(Hires *h) { return atomic_load(&h->hd) > 0 ? hdgl_began() : 0; }
 int hires_remastered(Hires *h) { return atomic_load(&h->hd); }
 
@@ -184,7 +192,10 @@ static void pages(u8 *mine, u32 *ver, u32 *v, const u8 *src, u32 off, u32 len) {
 void hires_shown(Nds *s) {
     Hires *h = s->hi;
     Shot *c = h->cur;
+    h->bare = 0;
+    if (c && c->hd) for (int y = 0; y < H; y++) { h->bare |= c->line[0][y].blind == 1; h->needs |= c->line[0][y].blind == 2; }
     if (c) {
+        c->bare = h->bare;
         memcpy(c->fb, s->fb, sizeof c->fb);
         c->time = h->due;
         /* a game with 3D on both screens draws them in turn and shows a copy on the other: sharpening every
@@ -228,10 +239,13 @@ void hires_frame(Nds *s, int drawn) {
     n->hd = h->hd_want; n->turns = 0; n->side = -1;
     if (n->hd) memset(n->line, 0, sizeof n->line);
     if (!drawn) return;
+    if (!n->hd) {
     for (u32 i = 0; i < 4; i++) pages(h->tex, h->texver, &h->ver, vram_texslot[i], i * 0x20000, 0x20000);
     for (u32 i = 0; i < 8; i++) pages(h->pal, h->palver, &h->ver, vram_texpal[i], i * 0x4000, 0x4000);
     memcpy(n->tex, h->tex, TEXSZ); memcpy(n->pal, h->pal, PALSZ);
     memcpy(n->texver, h->texver, sizeof n->texver); memcpy(n->palver, h->palver, sizeof n->palver);
+    } else if (G->disp3dcnt & 0x4000)          /* the remastered picture has its textures by hd_tex_find; only a rear plane's bitmap is read from here */
+        for (u32 i = 2; i < 4; i++) if (vram_texslot[i]) memcpy(n->tex + i * 0x20000, vram_texslot[i], 0x20000); else memset(n->tex + i * 0x20000, 0, 0x20000);
     memcpy(n->regs, G->regs, sizeof n->regs);
     n->disp3d = G->disp3dcnt;
     if (n->hd && n->geo) {
@@ -253,6 +267,7 @@ HdLine *hires_hd_line(Hires *h, int e, int y, HdRec **rec) {
     *rec = c->rec[e][y];
     return &c->line[e][y];
 }
+int hires_hd_plain(Hires *h, int screen) { return atomic_load(&h->plain) >> screen & 1; }
 int hires_line(Hires *h, int y, HiLine *l) {
     Shot *c = h->cur;
     if (!c || !c->geo || c->hd) return 0;
@@ -1020,7 +1035,10 @@ static int remastered(Hires *h, const Shot *S, const Geo *a, const Geo *b, float
     for (int i = 0; ok && i < 2; i++) {
         int mine = n.has3d && S->side == i, w = o->view[i][0], hh = o->view[i][1];
         if (S->turns && !mine && h->hd_there[i]) { out[i] = (HiresImage){0, 4, 2}; continue; }     /* its own turn comes next: until then it keeps its last picture */
-        if ((mine || o->hd.smooth2d || (o->hd.wide && w * 3 > hh * 4 + 12)) && w > 0 && hh > 0) {
+        int more = o->hd.smooth2d || (o->hd.wide && w * 3 > hh * 4 + 12);
+        if (more) atomic_fetch_and(&h->plain, ~(1 << i)); else atomic_fetch_or(&h->plain, 1 << i);
+        if (!mine) for (int e = 0; e < 2; e++) more &= S->line[e][H / 2].screen != i || !S->line[e][H / 2].unnoted;
+        if ((mine || more) && w > 0 && hh > 0) {
             ok = hdgl_screen(&n, &o->hd, i, w, hh);
             h->hd_there[i] = ok;
             out[i] = (HiresImage){0, 4, 2};
@@ -1033,7 +1051,7 @@ static int remastered(Hires *h, const Shot *S, const Geo *a, const Geo *b, float
 }
 
 static void picture(Hires *h, const Shot *S, const Geo *a, const Geo *b, float t, const HiresOptions *o, HiresImage out[2]) {
-    if (o->remaster && S->hd && hd_works(h) && remastered(h, S, a, b, t, o, out)) return;
+    if ((o->remaster || S->bare) && S->hd && hd_works(h) && remastered(h, S, a, b, t, o, out)) return;
     int n = o->scale < 1 ? 1 : o->scale > HIRES_MAX ? HIRES_MAX : o->scale;
     Job J = {.h = h, .s = S, .n = n, .w = W * n, .hh = H * n, .soften = o->soften, .textures = o->textures};
     J.m = !o->soften || n >= 4 ? n : n == 3 ? 6 : 4;

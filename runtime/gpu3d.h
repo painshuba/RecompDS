@@ -112,6 +112,11 @@ void gpu3d_line(struct Nds *s, u32 line);
 int gpu3d_fifo_wants_dma(struct Nds *s);
 
 /* gpu3d_render.c */
+/* The frame that is due, now, or not before someone reads a line of it: a remastered picture often needs none of it. */
+void gpu3d_frame(struct Nds *s, int later);
+int gpu3d_waits(void);                  /* it is due and not drawn yet */
+/* What any place of it is without a polygon: 1 solid, 0 clear or not known. */
+int gpu3d_backed(const struct Nds *s);
 void gpu3d_render(struct Nds *s);
 /* A line of the 3D layer for engine A's BG0: colour | 0x8000 where drawn, and 5-bit alpha. */
 void gpu3d_bg0_line(struct Nds *s, int line, u16 *px, u8 *alpha);

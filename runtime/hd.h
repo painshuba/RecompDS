@@ -20,6 +20,8 @@ typedef struct {
     u16 bldcnt, hofs;           /* BLDCNT; BG0HOFS, which moves the 3D layer */
     u8 is3d, effect, eva, evb, ey, mb, mf;      /* mb, mf: master brightness, mode and factor */
     u8 screen;                  /* 0 top, 1 bottom */
+    u8 blind;                   /* the DS's own 3D layer was not drawn: HD_SOLID3D is a guess */
+    u8 unnoted;                 /* nothing wants this line's pixels: its HdRecs are not filled in */
 } HdLine;
 
 enum { HD_TEX_ORIGINAL, HD_TEX_SMOOTH, HD_TEX_PAINTED };

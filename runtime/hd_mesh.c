@@ -46,6 +46,8 @@ static u32 root_[MAX_TRI * 3];
 static V3 corner_n[MAX_TRI * 3];
 static u32 first_tri[GEO_POLYS + 1];
 static MeshVtx out[MAX_OUT];
+static float unrolled[MAX_OUT][3];
+static u8 lim_now[4];               /* of the polygon in work */
 static MeshRun runs[GEO_POLYS + 1];
 static u32 idx[MAX_OUT];           /* the triangles, by corner: a curved face shares its own */
 static u32 nout, nidx;
@@ -55,6 +57,7 @@ static u32 h32(u32 a, u32 b, u32 c, u32 d) { u32 h = a * 0x9E3779B1u; h = (h ^ h
 
 static u8 ground[GEO_POLYS];            /* polygons with a joint: 1 */
 
+static inline void pack_n(MeshVtx *o, V3 n) { o->n[0] = (s16)(n.x * 32767); o->n[1] = (s16)(n.y * 32767); o->n[2] = (s16)(n.z * 32767); o->n[3] = 0; }
 static void corner(const Geo *g, V3 p, V3 n, const u32 v[3], const float b[3], float iw, float ih) {
     MeshVtx *o = &out[nout++];
     float s = 0, t = 0, c[3] = {0, 0, 0};
@@ -63,10 +66,11 @@ static void corner(const Geo *g, V3 p, V3 n, const u32 v[3], const float b[3], f
         s += (float)q->s * b[i]; t += (float)q->t * b[i];
         c[0] += q->r * b[i]; c[1] += q->g * b[i]; c[2] += q->b * b[i];
     }
-    o->p[0] = p.x; o->p[1] = p.y; o->p[2] = p.z; o->n[0] = n.x; o->n[1] = n.y; o->n[2] = n.z;
+    o->p[0] = p.x; o->p[1] = p.y; o->p[2] = p.z; pack_n(o, n);
     o->uv[0] = s * iw / 16; o->uv[1] = t * ih / 16;
     for (int i = 0; i < 3; i++) o->c[i] = (u8)(c[i] * (255.0f / 63) + .5f);
     o->c[3] = 255;
+    memcpy(o->lim, lim_now, 4);
 }
 static void emit(const Geo *g, V3 p, V3 n, const u32 v[3], const float b[3], float iw, float ih) {
     if (nout >= MAX_OUT || nidx >= MAX_OUT) return;
@@ -287,7 +291,7 @@ static void draw_joint(const Geo *g, const Joint *J) {
         idx[nidx++] = nout;
         MeshVtx *o = &out[nout++];
         V3 N = corner_n[find_root(J->b * 3 + (u32)((J->side + (m == 0 || m == 3 ? 0 : 1)) % 3))];
-        o->p[0] = q[m].x; o->p[1] = q[m].y; o->p[2] = q[m].z; o->n[0] = N.x; o->n[1] = N.y; o->n[2] = N.z;
+        o->p[0] = q[m].x; o->p[1] = q[m].y; o->p[2] = q[m].z; pack_n(o, N); memset(o->lim, NO_LIMIT, 4);
         uv_of(g, A, q[m], &s0, &t0);
         o->uv[0] = s0 / (float)x->w; o->uv[1] = t0 / (float)x->h;
         o->c[0] = (u8)(((float)a->r * (1 - f) + (float)z->r * f) * 255 / 63); o->c[1] = (u8)(((float)a->g * (1 - f) + (float)z->g * f) * 255 / 63); o->c[2] = (u8)(((float)a->b * (1 - f) + (float)z->b * f) * 255 / 63);
@@ -347,6 +351,7 @@ static void find_floor(const Geo *g, const HdSettings *set, Mesh *m) {
     }
 }
 
+static int casts_holes(const HdTex *t) { return t->cutout && (t->holes || t->lv[0]); }
 static int by_key(const void *a, const void *b) { u64 x = *(const u64 *)a, y = *(const u64 *)b; return (x > y) - (x < y); }
 
 void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
@@ -490,7 +495,8 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
                 if (y > hi) hi = y;
             }
             key = 1ull << 50 | (g->swap & 1 ? 0 : (u64)hi << 34 | (u64)lo << 18);
-        }
+        } else if (p->hidden)           /* nobody sees in which order these come: with their own kind they are few draws */
+            key = 1ull << 49 | (g->tex[i] && casts_holes(g->tex[i]) ? 1ull << 48 | (g->tex[i]->key & 0x3FFFFFFF) << 18 : 0);
         order[i] = key | i;
     }
     qsort(order, g->npoly, sizeof *order, by_key);
@@ -513,7 +519,7 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
                 MeshRun *last = m->nrun ? &runs[m->nrun - 1] : 0;
                 if (!last || last->seam != 1 || last->tex != t || last->proj != q->proj || last->floor != level_[tri[joint[k].a].poly] || last->viewport != q->viewport || last->wrap != (q->tex >> 16 & 15)) {
                     last = &runs[m->nrun++];
-                    *last = (MeshRun){q->attr & 0x3F1FF8F0u & ~(1u << 14), q->viewport, t, q->proj, 0, 0, 0, (u8)(q->tex >> 16 & 15), 1, {NO_LIMIT, NO_LIMIT, NO_LIMIT, NO_LIMIT}, level_[tri[joint[k].a].poly], 0, nidx, 0};
+                    *last = (MeshRun){q->attr & 0x3F1FF8F0u & ~(1u << 14), q->viewport, t, q->proj, 0, 0, 0, (u8)(q->tex >> 16 & 15), 1, level_[tri[joint[k].a].poly], 0, nidx, 0};
                 }
                 draw_joint(g, &joint[k]);
                 last->count = nidx - last->first;
@@ -555,10 +561,16 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
                 }
             }
         }
-        if (!cur || cur->wrap != wrap || memcmp(cur->lim, lim, 4) || cur->seam != seam || cur->floor != level_[i] || cur->attr != attr || cur->tex != tex || cur->viewport != p->viewport || cur->proj != p->proj || cur->hidden != p->hidden || cur->late != late || cur->flat != fl) {
-            cur = &runs[m->nrun++];
-            *cur = (MeshRun){attr, p->viewport, tex, p->proj, p->hidden, late, fl, wrap, seam, {lim[0], lim[1], lim[2], lim[3]}, level_[i], 0, nidx, 0};
+        memcpy(lim_now, lim, 4);
+        if (p->hidden) {                /* only its shadow counts */
+            attr &= 3u << 4; seam = 0;
+            if (!tex || !casts_holes(tex)) { tex = 0; wrap = 0; }
         }
+        if (!cur || cur->wrap != wrap || (cur->seam != seam && (cur->seam == 1 || !tex)) || cur->floor != level_[i] || cur->attr != attr || cur->tex != tex || cur->viewport != p->viewport || cur->proj != p->proj || cur->hidden != p->hidden || cur->late != late || cur->flat != fl) {
+            cur = &runs[m->nrun++];
+            *cur = (MeshRun){attr, p->viewport, tex, p->proj, p->hidden, late, fl, wrap, seam, level_[i], 0, nidx, 0};
+        }
+        cur->seam |= seam;              /* a like piece of ground between two with joints is no reason to begin anew */
         if (!cur->count) cur->dark = 1;
         for (u32 v = p->first; v < p->first + (u32)p->n; v++) cur->dark &= g->vtx[v].r < 12 && g->vtx[v].g < 12 && g->vtx[v].b < 12;
         float iw = tex ? 1.0f / (float)tex->w : 0, ih = tex ? 1.0f / (float)tex->h : 0;
@@ -573,6 +585,6 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
         } else for (u32 t = first_tri[i]; t < first_tri[i + 1]; t++) patch(g, &tri[t], t, level, iw, ih);
         cur->count = nidx - cur->first;
     }
-    for (u32 i = 0; i < nout; i++) mesh_unroll(m->roll, out[i].p, out[i].f);       /* not on the chip, whose arc tangent is too coarse */
+    if (m->roll[2] > 0) { for (u32 i = 0; i < nout; i++) mesh_unroll(m->roll, out[i].p, unrolled[i]); m->f = (const float (*)[3])unrolled; }        /* not on the chip, whose arc tangent is too coarse */
     m->v = out; m->nv = nout; m->idx = idx; m->ni = nidx; m->run = runs;
 }

@@ -182,6 +182,8 @@ static pthread_mutex_t win_mu = PTHREAD_MUTEX_INITIALIZER, frame_mu = PTHREAD_MU
 static pthread_cond_t frame_cv = PTHREAD_COND_INITIALIZER;
 static struct { ANativeWindow *w; Direct *d; int size, hz, rate, dirty, vw, vh; s64 posted; } win[2];      /* vw, vh: its size when it came; size: enlargement its buffers have, -1: they are as large as it; hz: the most its display can show */
 static u32 shown[2][SCREEN_W * SCREEN_H];
+static u32 whole[2][SCREEN_W * SCREEN_H];    /* the last one with the DS's own 3D in it: most frames go without under a remastered picture */
+static int bare;
 static u32 frame_no, ahead_no;              /* the next picture's 3D layer is known, its 2D not yet */
 static int wake_fd = -1; static atomic_int wake_wanted;     /* the drawing thread waits for the display, but has a screen that needs not */
 static s64 frame_born;                      /* when the buttons and the touch were read for the frame in `shown` */
@@ -539,7 +541,7 @@ static void *present(void *arg) {
         pthread_mutex_lock(&frame_mu);
         int came = frame_no != seen;
         seen = frame_no; born = frame_born;
-        if (came || !on) memcpy(mine, shown, sizeof mine);
+        if (came || !on) memcpy(mine, !on && bare ? whole : shown, sizeof mine);
         pthread_mutex_unlock(&frame_mu);
         int fresh = !idle || on != was, again = atomic_exchange(&repaint, 0);
         effects();
@@ -690,6 +692,8 @@ static s64 read_at;
 static void show(void) {
     pthread_mutex_lock(&frame_mu);
     memcpy(shown, g->fb, sizeof shown);
+    bare = atomic_load(&hires_on) && hires_bare(atomic_load(&hires));
+    if (!bare) memcpy(whole, shown, sizeof whole);
     frame_born = read_at;
     frame_no++;
     pthread_cond_signal(&frame_cv);
@@ -1097,7 +1101,7 @@ FN(jint, cheats)(JNIEnv *e, jclass k, jobjectArray codes) {
 /* Both screens as the DS has them, the top one first: 256 by 384 pixels, ARGB. */
 FN(void, shot)(JNIEnv *e, jclass k, jintArray out) {
     pthread_mutex_lock(&frame_mu);
-    if ((*e)->GetArrayLength(e, out) >= 2 * SCREEN_W * SCREEN_H) (*e)->SetIntArrayRegion(e, out, 0, 2 * SCREEN_W * SCREEN_H, (const jint *)shown);
+    if ((*e)->GetArrayLength(e, out) >= 2 * SCREEN_W * SCREEN_H) (*e)->SetIntArrayRegion(e, out, 0, 2 * SCREEN_W * SCREEN_H, (const jint *)whole);
     pthread_mutex_unlock(&frame_mu);
 }
 /* Pausing waits until the machine stands still and the save is on disk (at most a second). */

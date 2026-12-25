@@ -74,6 +74,7 @@ static struct Seen {
     float up_w[3], sun_w[3], fade, dark, body;
 } seen[2], *C = &seen[0];
 static u32 now_, k_;
+u32 hd_moved[8];
 static float step_ = 1;                 /* pictures may come at 20 or at 120 a second: what fades does so by time */
 void scene_step(float f) { step_ = f < .1f ? .1f : f > 4 ? 4 : f; }
 
@@ -138,7 +139,8 @@ static void follow(u32 np) {
         if (most > all * .5f) break;
     }
     int ok = all > 0 && most > all * .3f;
-    if (ok) { C->cam = best; C->lost = 0; } else if (C->nthing && ++C->lost > 3) { C->have_cam = 0; C->have_up = 0; C->lost = 0; C->fade = 0; C->dark = -1; return; }
+    if (!ok && C->nthing) hd_moved[7]++;
+    if (ok) { C->cam = best; C->lost = 0; } else if (C->nthing && ++C->lost > 3) { hd_moved[3]++; C->have_cam = 0; C->have_up = 0; C->lost = 0; C->fade = 0; C->dark = -1; return; }
     if (undo(&C->cam, &back)) { C->have_cam = 0; return; }
     for (u32 i = 0; i < np; i++) if (part[i].n) {
         Thing *t = part[i].thing >= 0 ? &C->thing[part[i].thing] : 0;
@@ -197,7 +199,7 @@ static void find_up(const Geo *g, const float (*pos)[3], const u8 *use, const Po
     turn(&back, at, w); unit(w);
     if (C->have_up && (dot(w, C->up_w) > .9f || (C->up_age += step_) < 30)) { if (dot(w, C->up_w) > .9f) C->up_age = 0; return; }
     C->up_age = 0;
-    if (C->have_up) C->fade = 0;
+    if (C->have_up) { C->fade = 0; hd_moved[2]++; }
     memcpy(C->up_w, w, sizeof C->up_w);
     C->have_up = 1;
 }
@@ -308,7 +310,7 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
         else if (ring[i].far > land) land = ring[i].far;
     }
     /* the shadow map is too coarse for a small body's shadow on itself, which would change with every breath */
-    if (land * .03f > C->body * 1.3f || land * .03f < C->body * .7f) C->body = land * .03f;
+    if (land * .03f > C->body * 1.3f || land * .03f < C->body * .7f) hd_moved[5]++, C->body = land * .03f;
     m->body = C->body;
     for (u32 i = 0; i < g->npoly; i++) if (of_part[i] != ~0u) { const Part *q = &part[of_part[i]]; if (q->thing == -2) use[i] = 2; else if (q->size < C->body * .5f) use[i] = 3; }
     /* the largest thing standing still knows the level's axes */
@@ -326,7 +328,7 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
             float c = sqrtf(1 - y * y);
             for (int i = 0; i < 3; i++) s[i] = flat[i] * c + up[i] * y;
             Pose back;
-            if (!undo(&C->cam, &back)) { turn(&back, s, C->sun_w); unit(C->sun_w); }
+            if (!undo(&C->cam, &back)) { turn(&back, s, C->sun_w); unit(C->sun_w); hd_moved[6]++; }
         }
         turn(&C->cam, C->sun_w, m->sun); unit(m->sun);
         turn(&C->cam, C->up_w, m->up); unit(m->up);
@@ -334,7 +336,9 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
         float f = closed(g, pos, use, m->sun, m->up, land);
         C->dark = C->dark <= 0 ? f : C->dark + (f - C->dark) * (1 - powf(.8f, step_));
         m->closed = C->dark;
+        int had = C->closed;
         if (C->dark > .6f) C->closed = 1; else if (C->dark < .45f) C->closed = 0;
+        hd_moved[4] += had != C->closed;
         float want = C->closed ? 0 : 1;
         if (C->fade <= 0) C->fade = 0;
         C->fade = want > C->fade ? fminf(C->fade + .07f * step_, want) : fmaxf(C->fade - .07f * step_, want);

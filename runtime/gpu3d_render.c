@@ -600,7 +600,12 @@ void gpu3d_decode_texture(u32 tex, u32 pltt, u32 *out) {
         }
 }
 
+static int waits;                        /* one machine draws at a time */
+void gpu3d_frame(Nds *s, int later) { waits = later > 0; if (!later) gpu3d_render(s); }
+int gpu3d_waits(void) { return waits; }
+int gpu3d_backed(const Nds *s) { return !(s->g3d.disp3dcnt & 0x4000) && (rd16r(s->g3d.regs + 0x52) & 31); }
 void gpu3d_bg0_line(Nds *s, int line, u16 *px, u8 *alpha) {
+    if (waits) { waits = 0; gpu3d_render(s); }
     const u32 *c = s->g3d.color + line * 256;
     for (int x = 0; x < 256; x++) {
         u32 v = c[x], a = (v >> 18) & 31;

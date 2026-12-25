@@ -1,0 +1,157 @@
+/* Plays a game without a screen from a script, and draws the remastered picture of it: for finding what is wrong with one, and how long it takes.
+ *   play game.nds game.twp < script
+ *   run N | keys abxylrseUDWE or - | press KEYS [frames] | touch X Y | up | tap X Y | mash N | store FILE | load FILE
+ *   ds FILE            both screens as the DS has them, PNG
+ *   hd FILE [screen]   the remastered one of the screen with the 3D
+ *   set NAME VALUE     w h scale tex shading shadows round wide soft smooth remaster size
+ *   seq N PREFIX K     N frames, every K-th picture kept as PREFIX000.png...; K 0: none
+ *   flick N PREFIX     N frames: where a picture's pixels change and change back at once though the DS's do not; the worst three kept as PREFIX_k_0..2.png,
+ *                      with what the sun does
+ *   runs               what the last scene is made of
+ *   time N             N frames: how long the machine, the notes, the scene and the drawing take
+ * What it writes holds the game's art: not for passing on. */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include "../runtime/nds.h"
+#include "../runtime/hires_gl.h"
+#include "../runtime/hd_png.h"
+#include "../runtime/hd_int.h"
+#include "../runtime/state.h"
+#include "../aot/aot.h"
+static u8 *slurp(const char *p, u32 *n) { FILE *f = fopen(p, "rb"); if (!f) return 0; fseek(f, 0, SEEK_END); *n = (u32)ftell(f); rewind(f); u8 *b = calloc(1, *n + 4096); if (fread(b, 1, *n, f) != *n) exit(1); fclose(f); return b; }
+static u16 keys_of(const char *t) { static const char k[] = "abesEWUDrlxy"; u16 v = 0; for (; *t; t++) { const char *p = strchr(k, *t); if (p) v |= (u16)(1 << (p - k)); } return v; }
+static double ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec * 1e-6; }
+#define FR 16715114LL
+static Nds *s; static Hires *h; static s64 due = 1000000000;
+static HiresOptions o = {.scale = 1, .gpu = 1, .remaster = 1, .view = {{960, 540}, {620, 540}}};
+static HiresImage im[2]; static int which = -1;
+static u32 px[4096 * 2160];
+static void step(void) { due += FR; hires_time(h, due); hires_remaster(s, o.remaster); nds_run_to(s, 192); s16 b[2048]; while (nds_audio_take(s, b, 1024) == 1024) {} }
+static void draw(s64 at) { hires_draw(h, at, &o, im); if (im[0].gpu != im[1].gpu) which = im[1].gpu > im[0].gpu; }
+static void ds(const char *f) { static u32 q[2 * SCREEN_W * SCREEN_H]; for (int i = 0; i < 2 * SCREEN_W * SCREEN_H; i++) { u32 c = s->fb[i / (SCREEN_W * SCREEN_H)][i % (SCREEN_W * SCREEN_H)]; q[i] = 0xFF000000u | (c & 0xFF00) | (c & 255) << 16 | (c >> 16 & 255); } png_write(f, q, SCREEN_W, SCREEN_H * 2); }
+static int side(void) { return s->powcnt1 >> 15 & 1 ? 0 : 1; }
+static int paint(int k) { HiresPaint p = {.screen = k, .remastered = im[k].gpu == 2, .px = im[k].px, .scale = im[k].scale, .size = im[k].scale, .fit = 1, .strength = 1, .w = o.view[k][0], .h = o.view[k][1], .out = px, .stride = o.view[k][0]}; return hires_paint(h, &p); }
+static void hd(const char *f, int k) { if (k < 0) k = side(); if (paint(k)) png_write(f, px, (u32)o.view[k][0], (u32)o.view[k][1]); else printf("no picture\n"); }
+static int apart(u32 a, u32 b) { int d = 0; for (int c = 0; c < 24; c += 8) { int q = abs((int)(a >> c & 255) - (int)(b >> c & 255)); if (q > d) d = q; } return d; }
+/* pixels that go and come back; `mask` marks them (a picture of the DS's size) */
+static void blinks(const u32 *a, const u32 *b, const u32 *c, int w, int hh, int t, u8 *mask, int mw, int mh) {
+    static u16 many[SCREEN_W * SCREEN_H]; memset(many, 0, sizeof many);        /* only where most of a DS pixel does: finer lines than that shimmer in any picture */
+    for (int y = 0; y < hh; y++) for (int x = 0; x < w; x++) { int i = y * w + x; if (apart(a[i], b[i]) > t && apart(b[i], c[i]) > t && apart(a[i], c[i]) < t / 3) many[y * mh / hh * mw + x * mw / w]++; }
+    for (int i = 0; i < mw * mh; i++) mask[i] = many[i] * 5 > (w * hh) / (mw * mh) * 3;
+}
+static void flick(int frames, const char *prefix) {
+    enum { DW = SCREEN_W, DH = SCREEN_H };
+    static u32 *big[3], small[3][DW * DH]; static struct { int score, at; u32 *p[3]; } top[3];
+    static u32 *lit[3]; int shadow = 0, shadow_bad = 0, only = -1; float was = -1; int fades_n = 0;
+    int w0 = 0, h0 = 0, n = 0, total = 0, bad = 0; float sun[3] = {0}, turned = 0; double fades = 0; int out = 0, frames3 = 0;
+    memset(hd_moved, 0, sizeof hd_moved);
+    for (int k = 0; k < 3; k++) { if (!big[k]) { big[k] = malloc(sizeof px / 4); lit[k] = malloc(sizeof px / 4); } top[k].score = 0; }
+    for (int i = 0; i < frames; i++) {
+        step(); draw(due);
+        int k = side(), w = o.view[k][0], hh = o.view[k][1];
+        if (only < 0) only = k; else if (k != only) continue;           /* 3D on both screens in turn: one of them is enough */
+        if (im[k].gpu != 2 || !paint(k)) { n = 0; continue; }
+        if (w != w0 || hh != h0) { n = 0; w0 = w; h0 = hh; }
+        if (n && !memcmp(big[(n - 1) % 3], px, (size_t)(w * hh) * 4)) continue;       /* the game made no new one */
+        memcpy(big[n % 3], px, (size_t)(w * hh) * 4); memcpy(small[n % 3], s->fb[k], sizeof small[0]);
+        const Mesh *m = hdgl_mesh();
+        frames3++; fades += m->fade; out += m->fade < .02f;
+        if (was >= 0 && fabsf(m->fade - was) > .01f) fades_n++;
+        was = m->fade;
+        if (o.hd.shadows && m->fade > 0) {      /* the same without them: where it is darker with them, one lies */
+            o.hd.shadows = 0; draw(due); paint(k); o.hd.shadows = 1;
+            for (int j = 0; j < w * hh; j++) { u32 p = big[n % 3][j], q = px[j]; int d = (int)((q & 255) + (q >> 8 & 255) + (q >> 16 & 255)) - (int)((p & 255) + (p >> 8 & 255) + (p >> 16 & 255)); lit[n % 3][j] = d > 24 ? 0 : ~0u; }
+            draw(due); paint(k);
+        } else memset(lit[n % 3], 255, (size_t)(w * hh) * 4);
+        n++;
+        if (n < 3) continue;
+        static u8 mask[DW * DH], ds_mask[DW * DH];
+        memset(mask, 0, sizeof mask); memset(ds_mask, 0, sizeof ds_mask);
+        const u32 *a = big[(n - 3) % 3], *b = big[(n - 2) % 3], *c = big[(n - 1) % 3];
+        /* the middle of a wide picture is the DS's screen */
+        int cw = hh * 4 / 3 < w ? hh * 4 / 3 : w, x0 = (w - cw) / 2; static u32 cut[3][1024 * 1024];
+        for (int y = 0; y < hh; y++) { memcpy(cut[0] + y * cw, a + y * w + x0, (size_t)cw * 4); memcpy(cut[1] + y * cw, b + y * w + x0, (size_t)cw * 4); memcpy(cut[2] + y * cw, c + y * w + x0, (size_t)cw * 4); }
+        blinks(cut[0], cut[1], cut[2], cw, hh, 36, mask, DW, DH);
+        blinks(small[(n - 3) % 3], small[(n - 2) % 3], small[(n - 1) % 3], DW, DH, 18, ds_mask, DW, DH);
+        int score = 0;
+        for (int y = 1; y < DH - 1; y++) for (int x = 1; x < DW - 1; x++) if (mask[y * DW + x]) { int own = 0; for (int q = -1; q < 2; q++) for (int r = -1; r < 2; r++) own |= ds_mask[(y + q) * DW + x + r]; score += !own; }
+        {   /* shadows alone */
+            const u32 *q[3] = {lit[(n - 3) % 3], lit[(n - 2) % 3], lit[(n - 1) % 3]};
+            for (int y = 0; y < hh; y++) for (int e = 0; e < 3; e++) memcpy(cut[e] + y * cw, q[e] + y * w + x0, (size_t)cw * 4);
+            static u8 sm[DW * DH]; int z = 0; blinks(cut[0], cut[1], cut[2], cw, hh, 100, sm, DW, DH); for (int i2 = 0; i2 < DW * DH; i2++) z += sm[i2];
+            shadow += z; shadow_bad += z > 100;
+            static int most; if (n == 3) most = 0;
+            if (z > most && z > 60) { most = z; for (int e = 0; e < 3; e++) { char f[600]; snprintf(f, sizeof f, "%s_shadow_%d.png", prefix, e); png_write(f, cut[e], (u32)cw, (u32)hh); const u32 *v = big[(n - 3 + e) % 3]; static u32 c2[1024 * 1024]; for (int y = 0; y < hh; y++) memcpy(c2 + y * cw, v + y * w + x0, (size_t)cw * 4); snprintf(f, sizeof f, "%s_seen_%d.png", prefix, e); png_write(f, c2, (u32)cw, (u32)hh); } }
+        }
+        total += score; bad += score > 250;
+        int at = -1; for (int q = 0; q < 3; q++) if (score > top[q].score && (at < 0 || top[q].score < top[at].score)) at = q;
+        for (int q = 0; q < 3; q++) if (top[q].score && abs(top[q].at - (int)s->frame) < 12) at = score > top[q].score ? q : -1;
+        if (at >= 0) { top[at].score = score; top[at].at = (int)s->frame; const u32 *src[3] = {a, b, c}; for (int q = 0; q < 3; q++) { if (!top[at].p[q]) top[at].p[q] = malloc(sizeof px / 4); memcpy(top[at].p[q], src[q], (size_t)(w * hh) * 4); } }
+        (void)sun; (void)turned;
+    }
+    printf("%s: %d pictures, %.0f DS pixels blink in each, %d bad ones; sun %.2f, out in %d, changing in %d; shadows alone %d, %d bad; worst", prefix, frames3, frames3 ? (double)total / frames3 : 0, bad, frames3 ? fades / frames3 : 0, out, fades_n, frames3 ? shadow / frames3 : 0, shadow_bad);
+    for (int q = 0; q < 3; q++) if (top[q].score) { printf(" %d@%d", top[q].score, top[q].at); for (int k = 0; k < 3; k++) { char f[600]; snprintf(f, sizeof f, "%s_%d_%d.png", prefix, q, k); png_write(f, top[q].p[k], (u32)w0, (u32)h0); } }
+    printf("; light changed: size %u %u up %u lost %u closed %u bodies %u sun %u unsure %u\n", hd_moved[0], hd_moved[1], hd_moved[2], hd_moved[3], hd_moved[4], hd_moved[5], hd_moved[6], hd_moved[7]);
+}
+int main(int argc, char **argv) {
+    u32 n; static Pack pack; char err[200], l[700], a[500], b[500]; int x, y;
+    u8 *rom = slurp(argv[1], &n);
+    if (!rom || pack_load(&pack, argv[2], rom, n, err, sizeof err)) { fprintf(stderr, "no pack\n"); return 1; }
+    s = nds_create(rom, n);
+    char sav[600]; snprintf(sav, sizeof sav, "%s.sav", argv[1]);
+    nds_option(s, "--save", sav);
+    pack_attach(&pack, &s->arm9, &s->arm7);
+#ifndef __aarch64__
+    s->arm9.table_len = s->arm7.table_len = 0;          /* compiled code is for the device: here all is interpreted, with the same result */
+#endif
+    nds_direct_boot(s, pack.arm9, pack.arm9_len);
+    h = hires_create(2); hires_attach(s, h);
+    char code[5] = ""; memcpy(code, rom + 12, 4);
+    o.hd = (HdSettings){.scale = 2, .textures = HD_TEX_PAINTED, .shading = 1, .shadows = 1, .round = 1, .wide = 1}; hd_profile(code, &o.hd);
+    while (fgets(l, sizeof l, stdin)) {
+        double t0 = ms();
+        if (l[0] == '#' || l[0] == '\n') continue;
+        if (sscanf(l, "run %d", &x) == 1) while (x--) step();
+        else if (sscanf(l, "keys %499s", a) == 1) s->keys = keys_of(a);
+        else if (sscanf(l, "press %499s", a) == 1) { x = 6; sscanf(l, "press %*s %d", &x); s->keys = keys_of(a); while (x--) step(); s->keys = 0; for (x = 0; x < 10; x++) step(); }
+        else if (sscanf(l, "touch %d %d", &x, &y) == 2) { s->touch_down = 1; s->touch_x = x; s->touch_y = y; }
+        else if (!strncmp(l, "up", 2)) s->touch_down = 0;
+        else if (sscanf(l, "tap %d %d", &x, &y) == 2) { s->touch_down = 1; s->touch_x = x; s->touch_y = y; for (x = 0; x < 8; x++) step(); s->touch_down = 0; for (x = 0; x < 12; x++) step(); }
+        else if (sscanf(l, "mash %d", &x) == 1) while (x--) { s->keys = 1; for (y = 0; y < 5; y++) step(); s->keys = 0; for (y = 0; y < 13; y++) step(); }
+        else if (sscanf(l, "store %499s", a) == 1) { u8 *q = malloc(state_size(s)); u32 z = state_write(s, q); FILE *f = fopen(a, "wb"); fwrite(q, 1, z, f); fclose(f); free(q); }
+        else if (sscanf(l, "load %499s", a) == 1) { u32 z; u8 *q = slurp(a, &z); int r = q ? state_read(s, q, z, 0) : -9; if (r) printf("state: %d\n", r); free(q); }
+        else if (sscanf(l, "ds %499s", a) == 1) ds(a);
+        else if (sscanf(l, "hd %499s", a) == 1) { x = -1; sscanf(l, "hd %*s %d", &x); for (y = 0; y < 3; y++) { step(); draw(due); } hd(a, x); }
+        else if (sscanf(l, "set %499s %d", a, &x) == 2) {
+#define S(name, where) if (!strcmp(a, name)) where = x;
+            S("w", o.view[0][0]) S("h", o.view[0][1]) S("w1", o.view[1][0]) S("h1", o.view[1][1]) S("scale", o.hd.scale) S("tex", o.hd.textures) S("shading", o.hd.shading) S("shadows", o.hd.shadows) S("round", o.hd.round) S("wide", o.hd.wide) S("soft", o.hd.smooth2d) S("smooth", o.smooth) S("remaster", o.remaster) S("size", o.scale)
+            { extern float gl_noise; if (!strcmp(a, "noise")) gl_noise = (float)x / 1000; }
+        }
+        else if (sscanf(l, "seq %d %499s %d", &x, b, &y) == 3) for (int i = 0; i < x; i++) { step(); draw(due); if (y && i % y == 0) { snprintf(a, sizeof a, "%s%03d.png", b, i); hd(a, -1); } }
+        else if (sscanf(l, "flick %d %499s", &x, b) == 2) flick(x, b);
+        else if (!strncmp(l, "why", 3)) {          /* what keeps runs from being one draw call */
+            const Mesh *m = hdgl_mesh(); u32 c[12] = {0}, one[12] = {0}, big = 0, tris = m->ni / 3;
+            for (u32 i = 1; i < m->nrun; i++) { const MeshRun *a = &m->run[i - 1], *b = &m->run[i];
+                int d[10] = {a->tex != b->tex, a->attr >> 24 != b->attr >> 24, (a->attr & 0xFFFFFF) != (b->attr & 0xFFFFFF), 0, a->floor != b->floor, a->wrap != b->wrap, a->seam != b->seam, a->hidden != b->hidden, a->late != b->late || a->flat != b->flat, a->proj != b->proj || a->viewport != b->viewport}, n = 0;
+                for (int k = 0; k < 10; k++) n += d[k]; for (int k = 0; k < 10; k++) { c[k] += d[k]; one[k] += d[k] && n == 1; } }
+            static const char *const nm[10] = {"tex", "id", "attr", "lim", "floor", "wrap", "seam", "hidden", "late", "view"};
+            printf("%u runs, %u triangles, %u corners:", m->nrun, tris, m->nv); for (int k = 0; k < 10; k++) printf(" %s %u (%u alone)", nm[k], c[k], one[k]); printf("\n"); (void)big;
+        }
+        else if (!strncmp(l, "runs", 4)) {
+            const Mesh *m = hdgl_mesh();
+            for (u32 i = 0; i < m->nrun; i++) { const MeshRun *q = &m->run[i]; const float *p = m->v[m->idx[q->first]].p; printf("  %u: mode %u alpha %u id %u attr %x%s%s floor %d flat %d seam %d tex %s %ux%u holes %d cut %d white %d, %u triangles at %.2f %.2f %.2f\n", i, q->attr >> 4 & 3, q->attr >> 16 & 31, q->attr >> 24 & 63, q->attr & 0xFFFF, q->late ? " late" : "", q->hidden ? " hidden" : "", q->floor, q->flat, q->seam, q->tex ? "yes" : "no", q->tex ? q->tex->w : 0, q->tex ? q->tex->h : 0, q->tex ? q->tex->holes : 0, q->tex ? q->tex->cutout : 0, q->tex ? q->tex->white : 0, q->count / 3, p[0], p[1], p[2]); }
+        }
+        else if (sscanf(l, "time %d", &x) == 1) {
+            double m = 0, d = 0;
+            for (int i = 0; i < x; i++) { double p = ms(); step(); double q = ms(); draw(due); double r = ms(); m += q - p; d += r - q; }
+            int fps, pct; hires_info(h, &fps, &pct);
+            printf("a frame of the machine %.2f ms, a picture %.2f ms; the game's 3D %d a second, %d%% followed\n", m / x, d / x, fps, pct);
+        }
+        else if (!strncmp(l, "quit", 4)) break;
+        printf("%s @%u (%.0f ms)\n", strtok(l, "\n"), s->frame, ms() - t0); fflush(stdout);
+    }
+    nds_shutdown(s); hd_stop();
+    return 0;
+}

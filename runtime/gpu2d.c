@@ -232,6 +232,7 @@ typedef struct {
     u8 semi[SCREEN_W];          /* 0 opaque, 1 semi-transparent (BLDALPHA), 2 bitmap sprite blending by its own alpha */
     u8 eva[SCREEN_W];           /* that alpha as a coefficient of 1..16 */
     u8 win[SCREEN_W];           /* inside the OBJ window */
+    u32 prios;                  /* the priorities some pixel may have */
 } ObjLine;
 
 /* Returns whether any sprite pixel is semi-transparent (blends with what is behind it). */
@@ -244,7 +245,7 @@ static int objects(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, ObjL
     u32 omh = ((mos >> 8) & 15) + 1u, omv = ((mos >> 12) & 15) + 1u;
     int any_semi = 0;
     memset(o->col, 0, sizeof o->col); memset(o->prio, 4, sizeof o->prio); memset(o->semi, 0, sizeof o->semi);
-    memset(o->eva, 0, sizeof o->eva); memset(o->win, 0, sizeof o->win);
+    memset(o->eva, 0, sizeof o->eva); memset(o->win, 0, sizeof o->win); o->prios = 0;
     for (int i = 127; i >= 0; i--) {
         u16 a0 = rd16v(oam + i * 8), a1 = rd16v(oam + i * 8 + 2), a2 = rd16v(oam + i * 8 + 4);
         int affine = (a0 >> 8) & 1;
@@ -320,7 +321,7 @@ static int objects(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, ObjL
             if (mode == 2) { o->win[px] = 1; continue; }    /* its colour and priority don't matter */
             if ((int)pr <= o->prio[px]) {
                 o->col[px] = c | 0x8000; o->prio[px] = (u8)pr; o->semi[px] = (u8)semi; o->eva[px] = (u8)eva;
-                any_semi |= semi;
+                any_semi |= semi; o->prios |= 1u << pr;
             }
         }
     }
@@ -361,6 +362,45 @@ static int win_rows(u16 v, int line) {
 }
 
 /* One engine's composed line (BG, 3D, OBJ, windows, effects), as 15-bit colours. */
+/* The two front-most 2D layers of each pixel and how many are before the 3D one, from back to front: a plain pass for each layer, which the
+ * compiler turns into vectors. */
+static void notes(HdRec *rec, const int *id_of, const int *pr_of, int n, const Layer *bgs, const ObjLine *obj, const u8 *wmask, u16 backdrop, int is3d, int blind, int any_semi) {
+    u16 c1[SCREEN_W], c2[SCREEN_W], i1[SCREEN_W], i2[SCREEN_W], ps[SCREEN_W], fl[SCREEN_W];
+    for (int x = 0; x < SCREEN_W; x++) { c1[x] = c2[x] = backdrop; i1[x] = i2[x] = 5; ps[x] = 16; fl[x] = wmask[x] >> 5 & 1; }
+    for (int k = n - 1; k >= 0; k--) {
+        const int id = id_of[k], pr = pr_of[k];
+        u16 on[SCREEN_W];
+        if (id == 0 && is3d) {
+            for (int x = 0; x < SCREEN_W; x++) { ps[x] = wmask[x] & 1 ? 0 : ps[x]; fl[x] |= blind ? HD_SOLID3D : bgs[0].px[x] >> 15 << 1; }
+            continue;
+        }
+        const u16 *px = id == 4 ? obj->col : bgs[id].px;
+        for (int x = 0; x < SCREEN_W; x++) on[x] = (u16)-((px[x] >> 15) & (wmask[x] >> id));
+        if (id == 4) for (int x = 0; x < SCREEN_W; x++) on[x] = obj->prio[x] == pr ? on[x] : 0;
+        for (int x = 0; x < SCREEN_W; x++) {
+            u16 m = on[x];
+            c2[x] = (c1[x] & m) | (c2[x] & ~m); c1[x] = (px[x] & 0x7FFF & m) | (c1[x] & ~m);
+            i2[x] = (i1[x] & m) | (i2[x] & ~m); i1[x] = ((u16)id & m) | (i1[x] & ~m);
+            ps[x] -= m;
+        }
+    }
+    if (any_semi) for (int x = 0; x < SCREEN_W; x++) if (i1[x] == 4 && obj->semi[x]) fl[x] |= (u16)(obj->semi[x] == 2 ? HD_OBJALPHA | (obj->eva[x] - 1) << 4 : HD_SEMI);
+    for (int x = 0; x < SCREEN_W; x++) rec[x] = (HdRec){c1[x], c2[x], (u8)i1[x], (u8)i2[x], (u8)(ps[x] > 1 ? 3 : ps[x]), (u8)fl[x]};
+}
+/* whether the 3D layer has a 2D one behind it anywhere, and none before it: then it must be known where it is clear */
+static int hides_2d(const int *id_of, const int *pr_of, int n, const Layer *bgs, const ObjLine *obj, const u8 *wmask) {
+    int at = 0;
+    u16 any = 0;
+    while (at < n && id_of[at]) at++;
+    for (int k = at + 1; k < n; k++) {
+        const int id = id_of[k], pr = pr_of[k];
+        const u16 *px = id == 4 ? obj->col : bgs[id].px;
+        if (id == 4) { for (int x = 0; x < SCREEN_W; x++) any |= obj->prio[x] == pr && (wmask[x] & 17) == 17 ? px[x] : 0; }
+        else for (int x = 0; x < SCREEN_W; x++) any |= (wmask[x] & wmask[x] >> id & 1) ? px[x] : 0;
+    }
+    return any >> 15;
+}
+
 static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
     const u8 *io = s->io[0] + (engine ? 0x1000 : 0);
     u32 dispcnt; memcpy(&dispcnt, io, 4);
@@ -369,8 +409,12 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
     u8 a3d[SCREEN_W];
     int en[4] = {0, 0, 0, 0};
     int is3d = engine == 0 && (dispcnt & 8) && (dispcnt & 0x100);
+    HdRec *rec;
+    HdLine *H = s->hi ? hires_hd_line(s->hi, engine, line, &rec) : 0;
+    int blind = H && is3d && gpu3d_waits() && !capture_covers(s, line), backed = blind && gpu3d_backed(s);
     for (int i = 0; i < 4; i++) {
         if (!(dispcnt & (0x100u << i))) continue;
+        if (i == 0 && is3d && blind) { memset(bgs[0].px, 0, sizeof bgs[0].px); memset(a3d, 31, sizeof a3d); en[0] = 1; continue; }
         if (i == 0 && is3d) { bg0_3d(s, io, line, &bgs[0], a3d); en[0] = 1; continue; }
         int type = 0;   /* 0 text, 1 affine, 2 extended, 3 large bitmap */
         if (i == 3) type = (bgmode == 1 || bgmode == 2) ? 1 : (bgmode >= 3 && bgmode <= 5) ? 2 : 0;
@@ -412,38 +456,16 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
     /* the layers front to back: for each priority the sprites, then the backgrounds by number */
     int seq_id[8], seq_pr[8], nseq = 0;        /* up to four BGs, and a sprite entry for each priority */
     for (int pr = 0; pr < 4; pr++) {
-        if (objon) { seq_id[nseq] = 4; seq_pr[nseq++] = pr; }
+        if (objon && obj.prios >> pr & 1) { seq_id[nseq] = 4; seq_pr[nseq++] = pr; }
         for (int i = 0; i < 4; i++) if (en[i] && bgprio[i] == pr) { seq_id[nseq] = i; seq_pr[nseq++] = pr; }
     }
-    HdRec *rec;
-    HdLine *H = s->hi ? hires_hd_line(s->hi, engine, line, &rec) : 0;
     if (H) {            /* the two front-most 2D layers of each pixel, and where the 3D layer lies among them: the remastered picture puts its own 3D in */
         H->is3d = (u8)is3d; H->effect = (u8)effect; H->eva = (u8)eva; H->evb = (u8)evb; H->ey = (u8)ey; H->bldcnt = bldcnt;
-        H->hofs = rd16v(io + 0x10) & 0x1FF;
-        for (int x = 0; x < SCREEN_W; x++) {
-            u8 m = wmask[x];
-            HdRec r = {backdrop & 0x7FFF, backdrop & 0x7FFF, 5, 5, 3, 0};
-            int n = 0;
-            for (int k = 0; k < nseq && n < 2; k++) {
-                int id = seq_id[k];
-                u16 col;
-                if (id == 4) {
-                    if (!((m & 0x10) && (obj.col[x] & 0x8000) && obj.prio[x] == seq_pr[k])) continue;
-                    col = obj.col[x];
-                } else if (id == 0 && is3d) {
-                    if (m & 1) r.pos3d = (u8)n;
-                    continue;
-                } else {
-                    if (!((m >> id) & 1) || !(bgs[id].px[x] & 0x8000)) continue;
-                    col = bgs[id].px[x];
-                }
-                if (!n++) { r.c1 = col & 0x7FFF; r.id1 = (u8)id; } else { r.c2 = col & 0x7FFF; r.id2 = (u8)id; }
-            }
-            if (m & 0x20) r.fl |= HD_FX;
-            if (is3d && (bgs[0].px[x] & 0x8000)) r.fl |= HD_SOLID3D;
-            if (r.id1 == 4 && obj.semi[x]) r.fl |= (u8)((obj.semi[x] == 2 ? HD_OBJALPHA : HD_SEMI) | (obj.semi[x] == 2 ? (obj.eva[x] - 1) << 4 : 0));
-            rec[x] = r;
-        }
+        H->hofs = rd16v(io + 0x10) & 0x1FF; H->blind = (u8)blind;
+        if (blind && !backed && hides_2d(seq_id, seq_pr, nseq, bgs, &obj, wmask)) { bg0_3d(s, io, line, &bgs[0], a3d); blind = 0; H->blind = 2; }
+        if (!is3d && hires_hd_plain(s->hi, H->screen)) H->unnoted = 1;
+        else notes(rec, seq_id, seq_pr, nseq, bgs, &obj, wmask, backdrop & 0x7FFF, is3d, blind, any_semi);
+        if (blind) { memset(line_px, 0, SCREEN_W * 2); return; }       /* nobody shows a line without its 3D */
     }
     HiLine hl;
     int noted = is3d && s->hi && !H && hires_line(s->hi, line, &hl), simple = !winen && effect == 0 && !any_semi;
@@ -584,8 +606,8 @@ void gpu2d_render_line(Nds *s, int engine, int line, u32 *out) {
     if (H) {
         H->mb = (u8)mmode; H->mf = (u8)mf;
         if (dmode != 1) {               /* a plain picture, not the layers */
-            H->is3d = 0; H->effect = 0;
-            for (int x = 0; x < SCREEN_W; x++) rec[x] = (HdRec){line_px[x] & 0x7FFF, 0, 5, 5, 3, 0};
+            H->is3d = 0; H->effect = 0; H->unnoted = (u8)hires_hd_plain(s->hi, H->screen);
+            if (!H->unnoted) for (int x = 0; x < SCREEN_W; x++) rec[x] = (HdRec){line_px[x] & 0x7FFF, 0, 5, 5, 3, 0};
         }
     } else if (engine == 0 && s->hi && dmode == 1 && (dispcnt & 0x108) == 0x108)
         hires_line_done(s->hi, line, (s->powcnt1 >> 15) & 1 ? 0 : 1, rd16v(io + 0x10) & 0x1FF, (u32)mmode, mf);

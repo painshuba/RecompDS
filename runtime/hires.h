@@ -34,6 +34,9 @@ typedef struct {
 /* Both NULL when there is no memory. The machine's thread: */
 Hires *hires_create(int threads);
 void hires_attach(struct Nds *s, Hires *h);     /* from the next frame on; NULL stops it */
+/* Whether the frame to come can go without the DS's own 3D layer; and whether the last one did, so that nds->fb has none. */
+int hires_no_need(Hires *h, u32 frame);
+int hires_bare(Hires *h);
 void hires_remaster(struct Nds *s, int on);     /* between frames: take the notes a remastered picture needs, from the next frame on */
 void hires_time(Hires *h, s64 frame_end_ns);    /* before the lines of a picture: when it is due */
 
@@ -84,6 +87,7 @@ typedef struct {
     u8 *kind, *ea, *eb;
 } HiLine;
 HdLine *hires_hd_line(Hires *h, int engine, int line, HdRec **rec);      /* for the remastered picture; NULL: not wanted */
+int hires_hd_plain(Hires *h, int screen);       /* only what has 3D is remastered there */
 int hires_line(Hires *h, int line, HiLine *l);  /* 0: not wanted */
 void hires_line_done(Hires *h, int line, int screen, u32 hofs, u32 master_mode, u32 master_factor);
 #endif

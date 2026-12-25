@@ -10,6 +10,8 @@ CASES ?= 300000
 tools: build/compile build/headless
 build/compile: tools/compile.c $(ALL) $(HDR) | build
 	$(CC) $(CFLAGS) -o $@ tools/compile.c $(ALL) -lpthread -lm -ldl $(GL)
+build/play: tools/play.c tests/a64sim.c $(ALL) $(HDR) | build
+	$(CC) $(CFLAGS) -o $@ tools/play.c tests/a64sim.c $(ALL) -lpthread -lm -ldl $(GL)
 build/headless: tools/headless.c tests/a64sim.c $(ALL) $(HDR) | build
 	$(CC) $(CFLAGS) -o $@ tools/headless.c tests/a64sim.c $(ALL) -lpthread -lm -ldl $(GL)
 build/difftest build/test_overlay: build/%: tests/%.c tests/a64sim.c $(CORE) $(HDR) | build
