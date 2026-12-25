@@ -501,6 +501,7 @@ static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L
     /* In steps, so that someone who walks does not move the map a little under everything else's shadow: the size by halves of a doubling, with
      * room to shrink before it does, and the place by whole texels. */
     static float all_was[2][2], last[2];
+    static int small_for[2][2];         /* it does not shrink and grow again as the view swings to and fro */
     float *was = all_was[which_view];
     static double gone[2];              /* how far the camera has moved, from where the tiles were in the last picture: the grid stays with the town */
     float home[2] = {0, 0};
@@ -510,7 +511,8 @@ static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L
     } else for (int k = 0; k < 3; k++) { home[0] += m->home[k] * r[k]; home[1] += m->home[k] * u[k]; }
     for (int i = 0; i < 2; i++) {
         float *v = i ? &sy : &sx, step = exp2f(ceilf(log2f(*v * 1.02f) * 2) / 2);
-        if (step < was[i] && *v > was[i] * .45f) step = was[i];
+        if (step < was[i] && (*v > was[i] * .5f || ++small_for[which_view][i] < 60)) step = was[i]; else small_for[which_view][i] = 0;
+        if (*v > was[i] * .5f) small_for[which_view][i] = 0;
         hd_moved[i] += was[i] != step;
         was[i] = *v = step;
         float t = step / SUN, o = home[i] - floorf(home[i] / t) * t, c = floorf(((hi[i] + lo[i]) / 2 - o) / t) * t + o;
@@ -536,7 +538,7 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
 #define m mesh_
     u32 disp = n->disp3dcnt;
     HdSettings now = *set, *S = &now;
-    which_view = n->turns && n->line[0][96].screen == 1;
+    which_view = n->line[0][96].screen == 1;
     scene_view(which_view); scene_step(n->step);
     if (S->indoors && !(rd32r(n->regs + 0x50) & 0x7FFF)) S->shadows = 0;
     if (size3d(w, h, es32 && (set->scale < 4 || (set->percent && set->percent <= 100)))) return 0;
@@ -859,7 +861,7 @@ static struct { u32 list; int view, w, h; float ex; u16 disp; u8 regs[0x100]; Hd
 static u32 layers;                      /* how many scenes were drawn */
 static GLuint t_three; static int three_on;      /* the screen it was for */
 int hdgl_layer(HdSnap *n, const HdSettings *S, int screen, int w, int h, int ahead) {
-    int W, H, view = n->turns && screen == 1;
+    int W, H, view = screen == 1;
     float ex = width_of(S, w, h);
     (void)ahead;
     room(S, ex, w, h, &W, &H);

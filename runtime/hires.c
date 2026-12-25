@@ -96,7 +96,7 @@ struct Hires {
     u32 texver[TEXPG], palver[PALPG];
     u8 *tex, *pal;
     int last_screen; u32 flips;
-    int hd_want, sides[4], bare, needs;
+    int hd_want, sides[8], bare, needs;
     /* the drawing thread only */
     Pool pool;
     Tex t[NTEX]; u32 tex_bytes, tick;
@@ -145,10 +145,11 @@ void hires_attach(Nds *s, Hires *h) {
 void hires_time(Hires *h, s64 t) { h->due = t; }
 void hires_remaster(Nds *s, int on) { if (s->hi) s->hi->hd_want = on && atomic_load(&s->hi->hd) >= 0; }
 int hires_bare(Hires *h) { return h->bare; }
+int hires_whole;                        /* for the tools: every frame is drawn in full */
 int hires_no_need(Hires *h, u32 frame) {        /* one in 32 is drawn all the same: for the pictures of save states */
     int needs = h->needs;
     h->needs = 0;
-    return h->hd_want && atomic_load(&h->hd) > 0 && !needs && (frame & 31);
+    return h->hd_want && atomic_load(&h->hd) > 0 && !needs && !hires_whole && (frame & 31);
 }
 s64 hires_began(Hires *h) { return atomic_load(&h->hd) > 0 ? hdgl_began() : 0; }
 int hires_remastered(Hires *h) { return atomic_load(&h->hd); }
@@ -204,9 +205,11 @@ void hires_shown(Nds *s) {
         if (c->hd) {
             int n3 = 0, *side = h->sides;       /* which screen had the 3D lately, 1 or 2 */
             for (int y = 0; y < H; y++) if (c->line[0][y].is3d) { n3++; if (scr < 0) scr = c->line[0][y].screen; }
-            for (int i = 3; i; i--) side[i] = side[i - 1];
+            for (int i = 7; i; i--) side[i] = side[i - 1];
             side[0] = c->geo && n3 > H / 2 ? 1 + c->line[0][H / 2].screen : 0;
-            c->turns = side[0] && side[1] && side[0] != side[1] && side[1] != side[2] && side[2] && side[2] != side[3] && side[3];
+            int turned = 0;             /* now and then a game takes a frame longer, and one screen has two of them: that is no end of it */
+            for (int i = 0; i < 7; i++) turned += side[i] && side[i + 1] && side[i] != side[i + 1];
+            c->turns = turned >= 3;
             c->side = scr;
         }
         for (int y = 0; y < H && scr < 0; y++) if (c->lines[y]) scr = c->screen[y];

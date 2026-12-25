@@ -70,10 +70,10 @@ static struct Seen {
     u32 nthing, lost;
     float up_age;
     Pose cam;                           /* the world, in front of the camera */
-    int have_cam, have_up, closed;
-    float up_w[3], sun_w[3], fade, dark, body, turn_age;
+    int have_cam, have_up, closed, cut; /* cut: the picture went to another place at once: its light is there at once, too */
+    float up_w[3], sun_w[3], fade, dark, body, turn_age, calm;     /* calm: how long the camera has been followed without a break */
     struct { u32 sig, seen; } sky[8];   /* parts that were it */
-    int shell;
+    int shell, first;
 } seen[2], *C = &seen[0];
 static u32 now_, k_;
 u32 hd_moved[8];
@@ -81,7 +81,12 @@ static float step_ = 1;                 /* pictures may come at 20 or at 120 a s
 void scene_step(float f) { step_ = f < .1f ? .1f : f > 4 ? 4 : f; }
 
 void scene_forget(void) { memset(seen, 0, sizeof seen); }
-void scene_view(int k) { C = &seen[k & 1]; }
+void scene_view(int k) {                /* one for each screen; what one had long ago is of another place */
+    static u32 used[2];
+    C = &seen[k & 1];
+    if (now_ - used[k & 1] > 40 || !used[k & 1]) { memset(C, 0, sizeof *C); C->first = 1; }
+    used[k & 1] = now_;
+}
 
 typedef struct { Pose a; u32 sig, n; float size; s32 thing; } Part;       /* what one matrix placed in this picture */
 static Part part[GEO_MTX];
@@ -96,6 +101,8 @@ static float differs(const Part *p, const Thing *t, const Pose *c) {     /* how 
 }
 
 static void follow(u32 np) {
+    C->calm += step_;
+anew:
     if (!C->have_cam) {
         C->cam = (Pose){{1, 0, 0, 0, 1, 0, 0, 0, 1}, {0, 0, 0}};
         C->have_cam = 1; C->nthing = 0;
@@ -142,7 +149,7 @@ static void follow(u32 np) {
     }
     int ok = all > 0 && most > all * .3f;
     if (!ok && C->nthing) hd_moved[7]++;
-    if (ok) { C->cam = best; C->lost = 0; } else if (C->nthing && ++C->lost > 3) { hd_moved[3]++; C->have_cam = 0; C->have_up = 0; C->lost = 0; C->fade = 0; C->dark = -1; return; }
+    if (ok) { C->cam = best; C->lost = 0; } else if (C->nthing && (++C->lost > 3 || most <= all * .08f)) { hd_moved[3]++; C->have_cam = 0; C->nthing = 0; C->have_up = 0; C->lost = 0; C->fade = 0; C->dark = -1; C->cut = C->calm > 20; C->calm = 0; goto anew; }
     if (undo(&C->cam, &back)) { C->have_cam = 0; return; }
     for (u32 i = 0; i < np; i++) if (part[i].n) {
         Thing *t = part[i].thing >= 0 ? &C->thing[part[i].thing] : 0;
@@ -201,7 +208,11 @@ static void find_up(const Geo *g, const float (*pos)[3], const u8 *use, const Po
     turn(&back, at, w); unit(w);
     if (C->have_up && (dot(w, C->up_w) > .9f || (C->up_age += step_) < 30)) { if (dot(w, C->up_w) > .9f) C->up_age = 0; return; }
     C->up_age = 0;
-    if (C->have_up) { C->fade = 0; hd_moved[2]++; }
+    if (C->have_up) {                   /* the sun stays, unless it would now stand too low or too high */
+        float h = dot(C->sun_w, w);
+        hd_moved[2]++;
+        if (h < .35f || h > .97f) { C->fade = 0; C->cut = 0; }
+    }
     memcpy(C->up_w, w, sizeof C->up_w);
     C->have_up = 1;
 }
@@ -316,12 +327,19 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
         if (close_[i] < ring[k].near) ring[k].near = close_[i];
         ring[k].round |= arc[i];
     }
-    float land = 0, sky_near = 1e30f;
+    float land = 0, sky_near = 1e30f, reach = 0;
+    static u8 dome[GEO_MTX];
     for (u32 i = 0; i < np; i++) {
         float ease = 1;
         for (u32 k = 0; k < 8; k++) if (C->sky[k].sig == part[i].sig && now_ - C->sky[k].seen < 60) ease = .5f;
-        int sky = __builtin_popcount(ring[i].round) >= (ease < 1 ? 11 : 13) && ((ring[i].near > ring[i].far * .15f * ease && ring[i].near > far * .13f * ease && ring[i].far > far * .5f) ||
+        dome[i] = __builtin_popcount(ring[i].round) >= (ease < 1 ? 11 : 13) && ((ring[i].near > ring[i].far * .15f * ease && ring[i].near > far * .13f * ease && ring[i].far > far * .5f) ||
                                                               (ring[i].near > ring[i].far * .04f * ease && len(part[i].a.t) < ring[i].far * 1e-3f));        /* a dome, or one that goes with the camera */
+        if (!dome[i] && ring[i].far > reach) reach = ring[i].far;
+        if (dome[i] && ease < 1) dome[i] = 2;
+    }
+    for (u32 i = 0; i < np; i++) {
+        /* the walls of a room are as far off as its floor goes: a sky is further */
+        int sky = dome[i] && ring[i].far > reach * (dome[i] == 2 ? 1.1f : 1.3f);
         if (sky) {
             u32 at = 0;
             for (u32 k = 0; k < 8; k++) { if (C->sky[k].sig == part[i].sig) { at = k; break; } if (C->sky[k].seen < C->sky[at].seen) at = k; }
@@ -376,7 +394,8 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
         else C->turn_age = 0;
         hd_moved[4] += had != C->closed;
         float want = C->closed ? 0 : 1;
-        if (C->fade <= 0) C->fade = 0;
+        if (C->fade <= 0) C->fade = C->cut || C->first ? want : 0;
+        C->cut = 0; C->first = 0;
         C->fade = want > C->fade ? fminf(C->fade + .07f * step_, want) : fmaxf(C->fade - .07f * step_, want);
         C->fade = C->fade < 1e-3f ? 1e-3f : C->fade > 1 ? 1 : C->fade;
         if (want == 0 && C->fade <= .07f * step_) C->fade = 1e-3f;

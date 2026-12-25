@@ -22,7 +22,7 @@
 #include "../aot/aot.h"
 static u8 *slurp(const char *p, u32 *n) { FILE *f = fopen(p, "rb"); if (!f) return 0; fseek(f, 0, SEEK_END); *n = (u32)ftell(f); rewind(f); u8 *b = calloc(1, *n + 4096); if (fread(b, 1, *n, f) != *n) exit(1); fclose(f); return b; }
 static u16 keys_of(const char *t) { static const char k[] = "abesEWUDrlxy"; u16 v = 0; for (; *t; t++) { const char *p = strchr(k, *t); if (p) v |= (u16)(1 << (p - k)); } return v; }
-extern u32 mesh_flips;
+extern u32 mesh_flips; extern int hires_whole;
 static double ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec * 1e-6; }
 #define FR 16715114LL
 static Nds *s; static Hires *h; static s64 due = 1000000000;
@@ -47,7 +47,7 @@ static void flick(int frames, const char *prefix) {
     static u32 *big[3], small[3][DW * DH]; static struct { int score, at; u32 *p[3]; } top[3];
     static u32 *lit[3]; int shadow = 0, shadow_bad = 0, only = -1; float was = -1; int fades_n = 0;
     int w0 = 0, h0 = 0, n = 0, total = 0, bad = 0; float sun[3] = {0}, turned = 0; double fades = 0; int out = 0, frames3 = 0;
-    mesh_flips = 0; memset(hd_moved, 0, sizeof hd_moved);
+    hires_whole = 1; step(); mesh_flips = 0; memset(hd_moved, 0, sizeof hd_moved);
     for (int k = 0; k < 3; k++) { if (!big[k]) { big[k] = malloc(sizeof px / 4); lit[k] = malloc(sizeof px / 4); } top[k].score = 0; }
     for (int i = 0; i < frames; i++) {
         step(); draw(due);
