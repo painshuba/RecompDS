@@ -2,7 +2,7 @@ name: build
 on: [push, workflow_dispatch]
 jobs:
   apk:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions: { contents: write }     # to publish the release
     steps:
       - uses: actions/checkout@v4
