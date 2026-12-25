@@ -4,6 +4,13 @@ P=dev.recompds; mkdir -p screens; bad=0
 key() { for k in "$@"; do adb shell input keyevent $k; sleep .4; done; }
 look() {       # look NAME ACTIVITY: a picture, and whether that page is in front and nothing has crashed
     sleep ${3:-2}; adb exec-out screencap -p > screens/$1.png
+    # which window has the buttons, and what in it
+    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+    echo "     $1: $(adb shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r' | sed 's/.*u0 //') | $(adb exec-out cat /sdcard/ui.xml | tr '>' '\n' | python3 -c "
+import sys,re
+t=sys.stdin.read().split('\n'); g=lambda l,k:(re.search(k+'=\"([^\"]*)\"',l) or [0,''])[1]
+f=[l for l in t if 'focused=\"true\"' in l]
+print('focus:',[(g(l,'text') or g(l,'content-desc') or g(l,'class'),g(l,'bounds')) for l in f],'texts:',[g(l,'text')[:28] for l in t if g(l,'text')][:14])")"
     top=$(adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity")
     case "$top" in *$2*) echo "ok   $1";; *) echo "FAILED $1: in front is $top"; bad=1;; esac
     if adb logcat -d -s AndroidRuntime:E | grep -q "Process: $P"; then echo "FAILED $1: crashed"; adb logcat -d -s AndroidRuntime:E | tail -40; exit 1; fi
