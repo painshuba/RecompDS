@@ -136,11 +136,22 @@ static void patch(const Geo *g, const Tri *T, u32 ti, int level, float iw, float
 static u8 layered[MAX_TRI];
 static struct { u32 tri, next; } bin_item[MAX_TRI * 6];
 static u32 bin_at[BINS_Y][BINS_X];
+/* Whether a face lies in a layer comes out differently as things turn and move, and its shape would jump back and forth. So one that was in
+ * a layer once stays flat, for as long as the like of it is seen. */
+static u32 was_layer[32768]; static u32 picture_no;       /* by what the face looks like: its last picture so, with 12 bits of the look itself */
+static u32 look_of(const Geo *g, const Tri *T) {
+    const GeoPoly *p = &g->poly[T->poly];
+    const GeoVtx *a = &g->vtx[T->v[0]], *b = &g->vtx[T->v[1]], *c = &g->vtx[T->v[2]];
+    return h32(p->tex, (u32)a->s << 16 ^ (u32)a->t ^ p->n, (u32)b->s << 16 ^ (u32)b->t, (u32)c->s << 16 ^ (u32)c->t);
+}
+u32 mesh_flips;                         /* for the tools: faces whose shape changed */
 static void find_layers(const Geo *g, u32 nt, u32 ne, const int *flat, const Mesh *m) {
     static float s[MAX_TRI][3][3];              /* on the picture: x, y, and one over the distance */
     static u8 in[MAX_TRI];
     u32 ni = 0;
-    memset(layered, 0, nt); memset(bin_at, 0xFF, sizeof bin_at);
+    picture_no = (picture_no + 1) & 0xFFFFF;
+    for (u32 t = 0; t < nt; t++) { u32 l = look_of(g, &tri[t]), o = was_layer[l & 32767]; layered[t] = o && !((o ^ l) >> 20) && ((picture_no - (o & 0xFFFFF)) & 0xFFFFF) < 1200 ? 2 : 0; }
+    memset(bin_at, 0xFF, sizeof bin_at);
     for (u32 t = 0; t < nt; t++) {
         const Tri *T = &tri[t];
         const GeoPoly *p = &g->poly[T->poly];
@@ -172,7 +183,7 @@ static void find_layers(const Geo *g, u32 nt, u32 ne, const int *flat, const Mes
             for (u32 i = bin_at[(int)q[1]][(int)q[0]]; i != ~0u; i = bin_item[i].next) {
                 u32 o = bin_item[i].tri;
                 const Tri *O = &tri[o];
-                if (o == t || (!T->soft && !O->soft) || (layered[t] && layered[o]) || dot3(T->n, O->n) < .9f) continue;
+                if (o == t || (!T->soft && !O->soft) || (layered[t] == 1 && layered[o] == 1) || dot3(T->n, O->n) < .9f) continue;
                 const float (*z)[3] = (const float (*)[3])s[o];
                 float den = (z[1][0] - z[0][0]) * (z[2][1] - z[0][1]) - (z[2][0] - z[0][0]) * (z[1][1] - z[0][1]);
                 if (fabsf(den) < 1e-9f) continue;
@@ -185,6 +196,7 @@ static void find_layers(const Geo *g, u32 nt, u32 ne, const int *flat, const Mes
             }
         }
     }
+    for (u32 t = 0; t < nt; t++) if (layered[t] == 1) { u32 l = look_of(g, &tri[t]), *o = &was_layer[l & 32767]; mesh_flips += !*o || ((*o ^ l) >> 20); *o = (l & 0xFFF00000u) | picture_no; }
     for (u32 e = 0; e < ne; e++) {
         const Edge *E = &edge[e];
         if (E->n != 2 || E->bad || (!layered[E->tri[0]] && !layered[E->tri[1]])) continue;
@@ -460,6 +472,13 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
         for (u32 i = 0; i < g->npoly; i++) use[i] = !flat[g->poly[i].proj] && (g->poly[i].attr >> 4 & 3) != 3 && !is_late(&g->poly[i], disp) && (g->poly[i].attr >> 16 & 31) == 31;
         scene_read(g, (const float (*)[3])pos, view[0], use, set, m);
         for (u32 i = 0; i < g->npoly; i++) if (use[i] > 1) level_[i] = use[i] == 2 ? 3 : 2;
+        /* clouds and the sun's glare hang in the sky */
+        if (m->sky > 0) for (u32 i = 0; i < g->npoly; i++) if (!use[i] && !flat[g->poly[i].proj]) {
+            const GeoPoly *p = &g->poly[i];
+            float least = 1e30f;
+            for (u32 v = p->first; v < p->first + (u32)p->n; v++) { float l = dot3(pos[v], pos[v]); if (l < least) least = l; }
+            if (least > m->sky * m->sky * .5f) level_[i] = 3;
+        }
     } else { m->fade = 1; m->body = 2.2f; m->up[1] = 1; }
     memset(corner_n, 0, nt * 3 * sizeof *corner_n);
     for (u32 t = 0; t < nt; t++) {

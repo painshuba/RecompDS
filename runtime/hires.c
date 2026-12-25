@@ -268,6 +268,7 @@ HdLine *hires_hd_line(Hires *h, int e, int y, HdRec **rec) {
     return &c->line[e][y];
 }
 int hires_hd_plain(Hires *h, int screen) { return atomic_load(&h->plain) >> screen & 1; }
+const HdRec *hires_last(Hires *h, int e, int y, HdLine *l) { const Shot *c = h->shot[h->frame % NSHOT]; if (!c->hd) return 0; *l = c->line[e][y]; return c->rec[e][y]; }      /* for the tools */
 int hires_line(Hires *h, int y, HiLine *l) {
     Shot *c = h->cur;
     if (!c || !c->geo || c->hd) return 0;

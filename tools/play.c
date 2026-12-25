@@ -22,6 +22,7 @@
 #include "../aot/aot.h"
 static u8 *slurp(const char *p, u32 *n) { FILE *f = fopen(p, "rb"); if (!f) return 0; fseek(f, 0, SEEK_END); *n = (u32)ftell(f); rewind(f); u8 *b = calloc(1, *n + 4096); if (fread(b, 1, *n, f) != *n) exit(1); fclose(f); return b; }
 static u16 keys_of(const char *t) { static const char k[] = "abesEWUDrlxy"; u16 v = 0; for (; *t; t++) { const char *p = strchr(k, *t); if (p) v |= (u16)(1 << (p - k)); } return v; }
+extern u32 mesh_flips;
 static double ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec * 1e-6; }
 #define FR 16715114LL
 static Nds *s; static Hires *h; static s64 due = 1000000000;
@@ -46,7 +47,7 @@ static void flick(int frames, const char *prefix) {
     static u32 *big[3], small[3][DW * DH]; static struct { int score, at; u32 *p[3]; } top[3];
     static u32 *lit[3]; int shadow = 0, shadow_bad = 0, only = -1; float was = -1; int fades_n = 0;
     int w0 = 0, h0 = 0, n = 0, total = 0, bad = 0; float sun[3] = {0}, turned = 0; double fades = 0; int out = 0, frames3 = 0;
-    memset(hd_moved, 0, sizeof hd_moved);
+    mesh_flips = 0; memset(hd_moved, 0, sizeof hd_moved);
     for (int k = 0; k < 3; k++) { if (!big[k]) { big[k] = malloc(sizeof px / 4); lit[k] = malloc(sizeof px / 4); } top[k].score = 0; }
     for (int i = 0; i < frames; i++) {
         step(); draw(due);
@@ -93,7 +94,7 @@ static void flick(int frames, const char *prefix) {
     }
     printf("%s: %d pictures, %.0f DS pixels blink in each, %d bad ones; sun %.2f, out in %d, changing in %d; shadows alone %d, %d bad; worst", prefix, frames3, frames3 ? (double)total / frames3 : 0, bad, frames3 ? fades / frames3 : 0, out, fades_n, frames3 ? shadow / frames3 : 0, shadow_bad);
     for (int q = 0; q < 3; q++) if (top[q].score) { printf(" %d@%d", top[q].score, top[q].at); for (int k = 0; k < 3; k++) { char f[600]; snprintf(f, sizeof f, "%s_%d_%d.png", prefix, q, k); png_write(f, top[q].p[k], (u32)w0, (u32)h0); } }
-    printf("; light changed: size %u %u up %u lost %u closed %u bodies %u sun %u unsure %u\n", hd_moved[0], hd_moved[1], hd_moved[2], hd_moved[3], hd_moved[4], hd_moved[5], hd_moved[6], hd_moved[7]);
+    printf("; faces to flat %u; light changed: size %u %u up %u lost %u closed %u bodies %u sun %u unsure %u\n", mesh_flips, hd_moved[0], hd_moved[1], hd_moved[2], hd_moved[3], hd_moved[4], hd_moved[5], hd_moved[6], hd_moved[7]);
 }
 int main(int argc, char **argv) {
     u32 n; static Pack pack; char err[200], l[700], a[500], b[500]; int x, y;
@@ -131,6 +132,10 @@ int main(int argc, char **argv) {
         }
         else if (sscanf(l, "seq %d %499s %d", &x, b, &y) == 3) for (int i = 0; i < x; i++) { step(); draw(due); if (y && i % y == 0) { snprintf(a, sizeof a, "%s%03d.png", b, i); hd(a, -1); } }
         else if (sscanf(l, "flick %d %499s", &x, b) == 2) flick(x, b);
+        else if (sscanf(l, "rec %d %d %d", &x, &y, &(int){0}) >= 2) {       /* rec X Y: the notes of engine A's pixel */
+            extern const HdRec *hires_last(Hires *, int, int, HdLine *); HdLine H; const HdRec *r = hires_last(h, 0, y, &H);
+            if (r) printf("  %d,%d: c1 %04x id %u, c2 %04x id %u, pos3d %u fl %x; line 3d %u effect %u bldcnt %04x mb %u %u blind %u\n", x, y, r[x].c1, r[x].id1, r[x].c2, r[x].id2, r[x].pos3d, r[x].fl, H.is3d, H.effect, H.bldcnt, H.mb, H.mf, H.blind);
+        }
         else if (!strncmp(l, "why", 3)) {          /* what keeps runs from being one draw call */
             const Mesh *m = hdgl_mesh(); u32 c[12] = {0}, one[12] = {0}, big = 0, tris = m->ni / 3;
             for (u32 i = 1; i < m->nrun; i++) { const MeshRun *a = &m->run[i - 1], *b = &m->run[i];
@@ -139,6 +144,7 @@ int main(int argc, char **argv) {
             static const char *const nm[10] = {"tex", "id", "attr", "lim", "floor", "wrap", "seam", "hidden", "late", "view"};
             printf("%u runs, %u triangles, %u corners:", m->nrun, tris, m->nv); for (int k = 0; k < 10; k++) printf(" %s %u (%u alone)", nm[k], c[k], one[k]); printf("\n"); (void)big;
         }
+        else if (sscanf(l, "both %499s", a) == 1) for (x = 0; x < 2; x++) { snprintf(b, sizeof b, "%s_%d.png", a, x); hd(b, x); }       /* the pictures there are, both screens */
         else if (!strncmp(l, "runs", 4)) {
             const Mesh *m = hdgl_mesh();
             for (u32 i = 0; i < m->nrun; i++) { const MeshRun *q = &m->run[i]; const float *p = m->v[m->idx[q->first]].p; printf("  %u: mode %u alpha %u id %u attr %x%s%s floor %d flat %d seam %d tex %s %ux%u holes %d cut %d white %d, %u triangles at %.2f %.2f %.2f\n", i, q->attr >> 4 & 3, q->attr >> 16 & 31, q->attr >> 24 & 63, q->attr & 0xFFFF, q->late ? " late" : "", q->hidden ? " hidden" : "", q->floor, q->flat, q->seam, q->tex ? "yes" : "no", q->tex ? q->tex->w : 0, q->tex ? q->tex->h : 0, q->tex ? q->tex->holes : 0, q->tex ? q->tex->cutout : 0, q->tex ? q->tex->white : 0, q->count / 3, p[0], p[1], p[2]); }

@@ -72,6 +72,8 @@ static struct Seen {
     Pose cam;                           /* the world, in front of the camera */
     int have_cam, have_up, closed;
     float up_w[3], sun_w[3], fade, dark, body;
+    struct { u32 sig, seen; } sky[8];   /* parts that were it */
+    int shell;
 } seen[2], *C = &seen[0];
 static u32 now_, k_;
 u32 hd_moved[8];
@@ -289,30 +291,60 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
     for (u32 i = 0; i < np; i++) part[i].size = sqrtf(part[i].size);
     if (!np) { C->fade = C->fade > .1f * step_ ? C->fade - .1f * step_ : 0; return; }
     follow(np);
-    /* the sky: something all round the camera with nothing of it near */
+    /* The sky: something all round the camera with nothing of it near. As a part of its own, or, where the whole level is one part, as a shell of
+     * faces with a wide gap before it. What was the sky a moment ago needs less to stay it. */
     static struct { float near, far; u16 round; } ring[GEO_MTX];
+    static float close_[GEO_POLYS];                 /* how near each polygon comes, by its corners */
+    static u16 arc[GEO_POLYS];                      /* the directions it covers */
     float far = 0;
     for (u32 i = 0; i < np; i++) { ring[i].near = 1e30f; ring[i].far = 0; ring[i].round = 0; }
-    for (u32 i = 0; i < g->npoly; i++) if (of_part[i] != ~0u) for (u32 v = g->poly[i].first; v < g->poly[i].first + (u32)g->poly[i].n; v++) {
-        const float *p = pos[v];
-        float l = len(p);
+    for (u32 i = 0; i < g->npoly; i++) if (of_part[i] != ~0u) {
+        const GeoPoly *p = &g->poly[i];
         u32 k = of_part[i];
-        if (l < ring[k].near) ring[k].near = l;
-        if (l > ring[k].far) ring[k].far = l;
-        int a = (int)floorf(atan2f(p[0], -p[2]) * 8 / 3.14159265f + 8) & 15;
-        ring[k].round |= (u16)(1u << a);
-        if (l > far) far = l;
+        int first = 0, lo = 0, hi = 0;
+        close_[i] = 1e30f; arc[i] = 0;
+        for (u32 v = 0; v < p->n; v++) {
+            const float *q = pos[p->first + v];
+            float l = len(q);
+            if (l < close_[i]) close_[i] = l;
+            if (l > ring[k].far) ring[k].far = l;
+            if (l > far) far = l;
+            int a = (int)floorf(atan2f(q[0], -q[2]) * 8 / 3.14159265f + 8) & 15;
+            if (!v) first = a; else { int d = ((a - first + 8) & 15) - 8; if (d < lo) lo = d; if (d > hi) hi = d; }
+        }
+        for (int d = lo; d <= hi; d++) arc[i] |= (u16)(1u << ((first + d) & 15));
+        if (close_[i] < ring[k].near) ring[k].near = close_[i];
+        ring[k].round |= arc[i];
     }
-    float land = 0;
+    float land = 0, sky_near = 1e30f;
     for (u32 i = 0; i < np; i++) {
-        int sky = __builtin_popcount(ring[i].round) >= 11 && ((ring[i].near > ring[i].far * .35f && ring[i].near > far * .12f) || (ring[i].near > ring[i].far * .04f && len(part[i].a.t) < ring[i].far * 1e-3f));        /* a dome, or one that goes with the camera */
-        if (sky) part[i].thing = -2;
-        else if (ring[i].far > land) land = ring[i].far;
+        float ease = 1;
+        for (u32 k = 0; k < 8; k++) if (C->sky[k].sig == part[i].sig && now_ - C->sky[k].seen < 60) ease = .5f;
+        int sky = __builtin_popcount(ring[i].round) >= (ease < 1 ? 11 : 13) && ((ring[i].near > ring[i].far * .15f * ease && ring[i].near > far * .13f * ease && ring[i].far > far * .5f) ||
+                                                              (ring[i].near > ring[i].far * .04f * ease && len(part[i].a.t) < ring[i].far * 1e-3f));        /* a dome, or one that goes with the camera */
+        if (sky) {
+            u32 at = 0;
+            for (u32 k = 0; k < 8; k++) { if (C->sky[k].sig == part[i].sig) { at = k; break; } if (C->sky[k].seen < C->sky[at].seen) at = k; }
+            C->sky[at].sig = part[i].sig; C->sky[at].seen = now_;
+            part[i].thing = -2;
+            if (ring[i].near < sky_near) sky_near = ring[i].near;
+        } else if (ring[i].far > land) land = ring[i].far;
     }
+    if (sky_near > 1e29f && far > 0) {
+        float in = 0, out = 1e30f, cut = far * .35f, most = C->shell ? .85f : .6f;
+        u32 round = 0;
+        for (u32 i = 0; i < g->npoly; i++) if (of_part[i] != ~0u) {
+            if (close_[i] > cut) { round |= arc[i]; if (close_[i] < out) out = close_[i]; }
+            else { const GeoPoly *p = &g->poly[i]; for (u32 v = 0; v < p->n; v++) { float l = len(pos[p->first + v]); if (l > in) in = l; } }
+        }
+        C->shell = in > 0 && in < out * most && __builtin_popcount(round) >= 13;
+        if (C->shell) { land = in; sky_near = out; }
+    } else C->shell = 0;
     /* the shadow map is too coarse for a small body's shadow on itself, which would change with every breath */
     if (land * .03f > C->body * 1.3f || land * .03f < C->body * .7f) hd_moved[5]++, C->body = land * .03f;
     m->body = C->body;
-    for (u32 i = 0; i < g->npoly; i++) if (of_part[i] != ~0u) { const Part *q = &part[of_part[i]]; if (q->thing == -2) use[i] = 2; else if (q->size < C->body * .5f) use[i] = 3; }
+    for (u32 i = 0; i < g->npoly; i++) if (of_part[i] != ~0u) { const Part *q = &part[of_part[i]]; if (q->thing == -2 || (C->shell && close_[i] >= sky_near)) use[i] = 2; else if (q->size < C->body * .5f) use[i] = 3; }
+    m->sky = sky_near < 1e29f ? sky_near : 0;
     /* the largest thing standing still knows the level's axes */
     const Part *big = 0;
     for (u32 i = 0; i < np; i++) if (part[i].thing >= 0 && (!big || part[i].n > big->n)) big = &part[i];

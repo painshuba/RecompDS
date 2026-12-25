@@ -166,9 +166,10 @@ static inline int clamp8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 /* Clear texels get the colour of the solid ones around them, so that no dark rim shows where the two are mixed. */
 void hd_tex_bleed(u32 *px, u32 w, u32 h) {
     u32 *src = malloc((size_t)w * h * 4);
+    int left = 0;
     if (!src) return;
     for (int pass = 0; pass < 3; pass++) {
-        int left = 0;
+        left = 0;
         memcpy(src, px, (size_t)w * h * 4);
         for (u32 y = 0; y < h; y++)
             for (u32 x = 0; x < w; x++) {
@@ -183,6 +184,12 @@ void hd_tex_bleed(u32 *px, u32 w, u32 h) {
                 else left = 1;
             }
         if (!left) break;
+    }
+    if (left) {                         /* further in: all their mean, for the small copies that are seen from far away */
+        u64 c[3] = {0, 0, 0}, n = 0;
+        for (u32 i = 0; i < w * h; i++) if (px[i] >> 25) { n++; for (int k = 0; k < 3; k++) c[k] += px[i] >> (8 * k) & 255; }
+        u32 mean = n ? (u32)(c[0] / n) | (u32)(c[1] / n) << 8 | (u32)(c[2] / n) << 16 : 0;
+        for (u32 i = 0; i < w * h; i++) if (!(px[i] >> 24)) px[i] = mean;
     }
     free(src);
 }

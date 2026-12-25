@@ -77,9 +77,9 @@ typedef struct { u32 attr, viewport; HdTex *tex; u8 proj, hidden, late, flat, wr
  * without a shadow of its own; 2 someone who moves about; 3 a painted sky, which casts no shadow */
 /* a run is `count` of idx from `first` on, three to a triangle */
 typedef struct { MeshVtx *v; const float (*f)[3]; u32 nv; const u32 *idx; u32 ni; MeshRun *run; u32 nrun; float proj[GEO_PROJ][16]; int main_proj; float light; float roll[3], at[2];
-    float sun[3], up[3], home[3], fade, closed, body; } Mesh;       /* the last line from hd_scene.c, all in front of the camera: towards the sun, up, a fixed place of the world,
+    float sun[3], up[3], home[3], fade, closed, body, sky; } Mesh;       /* the last line from hd_scene.c, all in front of the camera: towards the sun, up, a fixed place of the world,
                                                                  * how much of the sun there is to be (0: none), how much of the ground it would not reach,
-                                                                 * and how large a body is at most that does not shade itself */
+                                                                 * how large a body is at most that does not shade itself, and how near the sky comes (0: none) */
 /* f: the places as if the ground were flat, or 0 when it is
  * roll: as in HdSettings when this scene is wrapped like that, or 0; at: where one of its blocks is, unrolled */
 void mesh_unroll(const float *roll, const float *p, float *flat);         /* a place, as if the ground were flat */
