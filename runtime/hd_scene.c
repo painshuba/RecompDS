@@ -71,7 +71,7 @@ static struct Seen {
     float up_age;
     Pose cam;                           /* the world, in front of the camera */
     int have_cam, have_up, closed, cut; /* cut: the picture went to another place at once: its light is there at once, too */
-    float up_w[3], sun_w[3], fade, dark, body, turn_age, calm;     /* calm: how long the camera has been followed without a break */
+    float up_w[3], sun_w[3], fade, dark, dark_now, body, turn_age, calm;     /* calm: how long the camera has been followed without a break */
     struct { u32 sig, seen; } sky[8];   /* parts that were it */
     int shell, first;
 } seen[2], *C = &seen[0];
@@ -188,7 +188,7 @@ static void find_up(const Geo *g, const float (*pos)[3], const u8 *use, const Po
     }
     if (k < 4) return;
     float best = 0, at[3] = {0, 1, 0};
-    u32 step = k / 48 + 1;
+    u32 step = k / 32 + 1;
     for (u32 q = 0; q < k; q += step) if (n[q][1] > .25f) {
         float s = 0;
         for (u32 i = 0; i < k; i++) if (fabsf(dot(n[i], n[q])) > .985f) s += n[i][3];
@@ -206,7 +206,7 @@ static void find_up(const Geo *g, const float (*pos)[3], const u8 *use, const Po
     float w[3];
     if (undo(&C->cam, &back)) return;
     turn(&back, at, w); unit(w);
-    if (C->have_up && (dot(w, C->up_w) > .9f || (C->up_age += step_) < 30)) { if (dot(w, C->up_w) > .9f) C->up_age = 0; return; }
+    if (C->have_up && (dot(w, C->up_w) > .9f || (C->up_age += step_ * 4) < 30)) { if (dot(w, C->up_w) > .9f) C->up_age = 0; return; }
     C->up_age = 0;
     if (C->have_up) {                   /* the sun stays, unless it would now stand too low or too high */
         float h = dot(C->sun_w, w);
@@ -366,7 +366,7 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
     /* the largest thing standing still knows the level's axes */
     const Part *big = 0;
     for (u32 i = 0; i < np; i++) if (part[i].thing >= 0 && (!big || part[i].n > big->n)) big = &part[i];
-    if (C->have_cam) find_up(g, pos, use, big ? &big->a : 0);
+    if (C->have_cam && (!C->have_up || !(now_ & 3))) find_up(g, pos, use, big ? &big->a : 0);         /* these two change slowly */
     if (C->have_cam && C->have_up) {
         if (C->fade <= 0 && !C->lost) {               /* a new place: the sun over the viewer's shoulder, as the profile has it, at its height over this ground */
             float up[3], s[3], flat[3], h, y = set->sun[1] / len(set->sun);
@@ -383,7 +383,8 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
         turn(&C->cam, C->sun_w, m->sun); unit(m->sun);
         turn(&C->cam, C->up_w, m->up); unit(m->up);
         memcpy(m->home, C->cam.t, sizeof m->home);
-        float f = closed(g, pos, use, m->sun, m->up, land);
+        if (C->dark <= 0 || !(now_ & 3)) C->dark_now = closed(g, pos, use, m->sun, m->up, land);
+        float f = C->dark_now;
         /* A new place is a room or is not. Within it that hardly changes, though what the camera sees of it does: the sun is not to go out behind
          * a hill or a row of trees. Under a sky it takes a real roof. */
         int fresh = C->dark <= 0, had = C->closed;

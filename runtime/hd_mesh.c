@@ -139,6 +139,7 @@ static u32 bin_at[BINS_Y][BINS_X];
 /* Whether a face lies in a layer comes out differently as things turn and move, and its shape would jump back and forth. So one that was in
  * a layer once stays flat, for as long as the like of it is seen. */
 static u32 was_layer[32768]; static u32 picture_no;       /* by what the face looks like: its last picture so, with 12 bits of the look itself */
+static u32 was_checked[32768];          /* the same, for when it was last looked into: each picture anew only what is new, the rest by turns */
 static u32 look_of(const Geo *g, const Tri *T) {
     const GeoPoly *p = &g->poly[T->poly];
     const GeoVtx *a = &g->vtx[T->v[0]], *b = &g->vtx[T->v[1]], *c = &g->vtx[T->v[2]];
@@ -150,7 +151,14 @@ static void find_layers(const Geo *g, u32 nt, u32 ne, const int *flat, const Mes
     static u8 in[MAX_TRI];
     u32 ni = 0;
     picture_no = (picture_no + 1) & 0xFFFFF;
-    for (u32 t = 0; t < nt; t++) { u32 l = look_of(g, &tri[t]), o = was_layer[l & 32767]; layered[t] = o && !((o ^ l) >> 20) && ((picture_no - (o & 0xFFFFF)) & 0xFFFFF) < 1200 ? 2 : 0; }
+    static u8 look_now[MAX_TRI];
+    for (u32 t = 0; t < nt; t++) {
+        u32 l = look_of(g, &tri[t]), o = was_layer[l & 32767], *k = &was_checked[l & 32767];
+        layered[t] = o && !((o ^ l) >> 20) && ((picture_no - (o & 0xFFFFF)) & 0xFFFFF) < 1200 ? 2 : 0;
+        look_now[t] = !*k || ((*k ^ l) >> 20) || ((picture_no - (*k & 0xFFFFF)) & 0xFFFFF) > 7 + (l >> 15 & 7);
+        if (look_now[t]) *k = (l & 0xFFF00000u) | picture_no;
+        else if (*k && (*k & 0xFFFFF) == picture_no) look_now[t] = 1;        /* another one just like it */
+    }
     memset(bin_at, 0xFF, sizeof bin_at);
     for (u32 t = 0; t < nt; t++) {
         const Tri *T = &tri[t];
@@ -174,7 +182,7 @@ static void find_layers(const Geo *g, u32 nt, u32 ne, const int *flat, const Mes
         for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) if (ni < MAX_TRI * 6) { bin_item[ni].tri = t; bin_item[ni].next = bin_at[y][x]; bin_at[y][x] = ni++; }
     }
     static const float spot[7][3] = {{.34f, .33f, .33f}, {.9f, .05f, .05f}, {.05f, .9f, .05f}, {.05f, .05f, .9f}, {.48f, .48f, .04f}, {.04f, .48f, .48f}, {.48f, .04f, .48f}};
-    for (u32 t = 0; t < nt; t++) if (in[t]) {
+    for (u32 t = 0; t < nt; t++) if (in[t] && look_now[t]) {
         const Tri *T = &tri[t];
         for (int k = 0; k < 7; k++) {
             float q[3] = {0, 0, 0};
@@ -500,7 +508,8 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
         }
     }
     /* the order of drawing: solid ones as sent, then the see-through ones from the top down unless the game sorts them itself */
-    static u64 order[GEO_POLYS];
+    static u64 order[GEO_POLYS], later[GEO_POLYS];
+    u32 solid = 0, nlater = 0;
     for (u32 i = 0; i < g->npoly; i++) {
         const GeoPoly *p = &g->poly[i];
         u64 key = 0;
@@ -516,9 +525,11 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
             key = 1ull << 50 | (g->swap & 1 ? 0 : (u64)hi << 34 | (u64)lo << 18);
         } else if (p->hidden)           /* nobody sees in which order these come: with their own kind they are few draws */
             key = 1ull << 49 | (g->tex[i] && casts_holes(g->tex[i]) ? 1ull << 48 | (g->tex[i]->key & 0x3FFFFFFF) << 18 : 0);
-        order[i] = key | i;
+        /* the solid ones are in order as they are */
+        if (key) later[nlater++] = key | i; else order[solid++] = i;
     }
-    qsort(order, g->npoly, sizeof *order, by_key);
+    qsort(later, nlater, sizeof *later, by_key);
+    memcpy(order + solid, later, nlater * sizeof *later);
     nout = nidx = 0;
     static int fine = 1;                /* with a gap between the two, or shapes would change back and forth in a scene near the limit */
     if (nt > 7000) fine = 0; else if (nt < 5500) fine = 1;

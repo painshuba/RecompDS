@@ -449,22 +449,32 @@ static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L
     static struct { float w, area, lo[2], hi[2]; } seen[65536];
     float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f}, far = 0, all = 0, bin[256] = {0};
     const float wide = ext3 / 128 * 1.08f, high = 1.08f;
+    static float place[200000][6]; static u32 place_of[200000], seen_run;
     u32 n = 0;
     for (u32 k = 0; k < m->nrun; k++) {
         const MeshRun *q = &m->run[k];
         if (q->late || q->flat || q->seam == 1 || q->floor == 3) continue;
         const float *P = m->proj[q->proj];
+        seen_run++;
         for (u32 i = q->first; i + 2 < q->first + q->count; i += 3) {
             float v[2][10][6];          /* x, y, w on the picture; place across, along and towards the sun's view */
             int c = 3, now = 0;
             for (int e = 0; e < 3; e++) {
-                const float *p = m->v[m->idx[i + (u32)e]].p, *f = m->f ? m->f[m->idx[i + (u32)e]] : p;
-                float *o = v[0][e];
-                o[0] = p[0] * P[0] + p[1] * P[4] + p[2] * P[8] + P[12]; o[1] = p[0] * P[1] + p[1] * P[5] + p[2] * P[9] + P[13]; o[2] = p[0] * P[3] + p[1] * P[7] + p[2] * P[11] + P[15];
-                o[3] = f[0] * r[0] + f[1] * r[1] + f[2] * r[2]; o[4] = f[0] * u[0] + f[1] * u[1] + f[2] * u[2]; o[5] = f[0] * s[0] + f[1] * s[1] + f[2] * s[2];
-                if (o[5] < lo[2]) lo[2] = o[5];
-                if (o[5] > hi[2]) hi[2] = o[5];
+                const u32 at = m->idx[i + (u32)e];
+                float *o = place[at];               /* a corner is of one run only, and of some triangles in it */
+                if (place_of[at] != seen_run) {
+                    place_of[at] = seen_run;
+                    const float *p = m->v[at].p, *f = m->f ? m->f[at] : p;
+                    o[0] = p[0] * P[0] + p[1] * P[4] + p[2] * P[8] + P[12]; o[1] = p[0] * P[1] + p[1] * P[5] + p[2] * P[9] + P[13]; o[2] = p[0] * P[3] + p[1] * P[7] + p[2] * P[11] + P[15];
+                    o[3] = f[0] * r[0] + f[1] * r[1] + f[2] * r[2]; o[4] = f[0] * u[0] + f[1] * u[1] + f[2] * u[2]; o[5] = f[0] * s[0] + f[1] * s[1] + f[2] * s[2];
+                    if (o[5] < lo[2]) lo[2] = o[5];
+                    if (o[5] > hi[2]) hi[2] = o[5];
+                }
+                memcpy(v[0][e], o, sizeof v[0][e]);
             }
+            const float (*V)[6] = (const float (*)[6])v[0];             /* all to one side of the picture */
+            if ((V[0][0] > V[0][2] * wide && V[1][0] > V[1][2] * wide && V[2][0] > V[2][2] * wide) || (-V[0][0] > V[0][2] * wide && -V[1][0] > V[1][2] * wide && -V[2][0] > V[2][2] * wide) ||
+                (V[0][1] > V[0][2] * high && V[1][1] > V[1][2] * high && V[2][1] > V[2][2] * high) || (-V[0][1] > V[0][2] * high && -V[1][1] > V[1][2] * high && -V[2][1] > V[2][2] * high)) continue;
             if (q->hidden || n == 65536) continue;
             for (int plane = 0; plane < 5 && c >= 3; plane++) {
                 float d[10]; int in = 0, k2 = 0;
