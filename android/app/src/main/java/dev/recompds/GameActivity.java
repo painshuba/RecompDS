@@ -33,7 +33,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
@@ -48,9 +47,9 @@ import java.util.Map;
 
 /** A game: the top screen here and the bottom one on the device's second display, or both here when there is one display. */
 public final class GameActivity extends Activity implements DisplayManager.DisplayListener {
-    private static final int A = 1, B = 2, SELECT = 4, START = 8, RIGHT = 16, LEFT = 32, UP = 64, DOWN = 128, R = 256, L = 512, X = 1024, Y = 2048, BLOW = 1 << 12, LID = 1 << 13;
+    private static final int A = 1, B = 2, SELECT = 4, START = 8, RIGHT = 16, LEFT = 32, UP = 64, DOWN = 128, RIGHT_TOP = 256, L = 512, X = 1024, Y = 2048, BLOW = 1 << 12, LID = 1 << 13;
     private static final Map<String, Integer> BUTTONS = Map.ofEntries(Map.entry("a", A), Map.entry("b", B), Map.entry("select", SELECT), Map.entry("start", START), Map.entry("right", RIGHT), Map.entry("left", LEFT),
-        Map.entry("up", UP), Map.entry("down", DOWN), Map.entry("r", R), Map.entry("l", L), Map.entry("x", X), Map.entry("y", Y), Map.entry("blow", BLOW));
+        Map.entry("up", UP), Map.entry("down", DOWN), Map.entry("r", RIGHT_TOP), Map.entry("l", L), Map.entry("x", X), Map.entry("y", Y), Map.entry("blow", BLOW));
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Game game;
@@ -59,6 +58,8 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
     private Settings all, set;
     private DisplayManager displays;
     private FrameLayout root, over;             // over: the pages of the menu, when it is open
+    private final List<View> pages = new ArrayList<>();        // those that are open, the last one in front; `over` may still have one on its way out
+    private View wait;                          // before the game runs
     private LinearLayout screens;
     private TextView status;
     private ScreenView first, second;
@@ -88,21 +89,60 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
         screens = new LinearLayout(this);
         screens.setGravity(Gravity.CENTER);
         root.addView(screens, new FrameLayout.LayoutParams(-1, -1));
-        status = new TextView(this);
-        status.setTextColor(Color.WHITE);
-        status.setTextSize(15);
-        status.setShadowLayer(4, 0, 0, Color.BLACK);
-        status.setPadding(look.dp(12), look.dp(12), look.dp(12), look.dp(12));
-        root.addView(status, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START));
+        status = look.text("", 13, Color.WHITE, true);
+        status.setBackground(look.shape(0xA60E1116, 14));
+        status.setPadding(look.dp(12), look.dp(7), look.dp(12), look.dp(7));
+        status.setVisibility(View.GONE);         // nothing over the picture that needn't be
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        sp.leftMargin = sp.topMargin = look.dp(10);
+        root.addView(status, sp);
         over = new FrameLayout(this);
         over.setVisibility(View.GONE);
         root.addView(over, new FrameLayout.LayoutParams(-1, -1));
+        wait = waitPage();
+        root.addView(wait, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
         getWindow().getDecorView().requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK);       // the stick and some D-pads: at once, as for touches
         root.post(this::hideBars);
-        status.setText("Compiling " + title + "…");
         readKeys();
         new Thread(this::load).start();
+    }
+
+    /** Until the game runs: its picture and what is being done. */
+    private View waitPage() {
+        Look dark = new Look(this, "dark");
+        Ambient page = new Ambient(dark);
+        page.setClickable(true);
+        game.readBanner();
+        File art = Covers.of(game, all.get("cover"));
+        if (art != null) page.to(art, 0);
+        LinearLayout l = dark.column();
+        l.setGravity(Gravity.CENTER_HORIZONTAL);
+        if (art != null || game.icon != null) {
+            ImageView v = new ImageView(this);
+            if (art != null) { Covers.show(art, v); v.setScaleType(ImageView.ScaleType.CENTER_CROP); }
+            else { android.graphics.drawable.BitmapDrawable d = new android.graphics.drawable.BitmapDrawable(getResources(), game.icon); d.setFilterBitmap(false); v.setImageDrawable(d); v.setPadding(dark.dp(22), dark.dp(22), dark.dp(22), dark.dp(22)); }
+            v.setBackground(dark.shape(dark.raised, 18));
+            v.setClipToOutline(true);
+            v.setElevation(dark.dp(12));
+            boolean box = art != null && all.get("cover").equals("box");
+            l.addView(v, new LinearLayout.LayoutParams(dark.dp(art == null ? 112 : box ? 158 : 187), dark.dp(art == null ? 112 : 140)));
+        }
+        TextView t = dark.title(title, 22), m = dark.text(game.pack().isFile() ? "Starting" : "Compiling for this device. Only the first start takes this step.", 14, dark.quiet, false);
+        t.setGravity(Gravity.CENTER); m.setGravity(Gravity.CENTER);
+        l.addView(t, dark.below(22));
+        l.addView(m, dark.below(8));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dark.dp(180), dark.dp(4));
+        p.topMargin = dark.dp(24);
+        l.addView(new LoadingBar(dark), p);
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
+        at.leftMargin = at.rightMargin = dark.dp(32);
+        // above the shade over the picture behind, which is a foreground
+        FrameLayout both = new FrameLayout(this);
+        both.addView(page, new FrameLayout.LayoutParams(-1, -1));
+        both.addView(l, at);
+        for (int i = 0; i < l.getChildCount(); i++) dark.enter(l.getChildAt(i), i * 2);
+        return both;
     }
 
     private void load() {
@@ -148,7 +188,9 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
 
     private void ready() {
         started = true;
-        status.setText("");
+        View w = wait;
+        wait = null;
+        if (w != null) w.animate().alpha(0).setStartDelay(120).setDuration(320).withEndAction(() -> root.removeView(w));
         applyPicture();
         cheats();
         if (set.on("autoLoad") && game.state("auto").isFile()) {
@@ -157,7 +199,7 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
             else if (set.on("clockSync")) Native.state(Native.CLOCK, "");
         }
         layout();
-        if (front && over.getChildCount() == 0) go();
+        if (front && pages.isEmpty()) go();
         ui.postDelayed(this::tick, 1000);
     }
 
@@ -167,7 +209,7 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
         failed = look.dialog().setTitle("The game cannot run").setMessage(why + "\n\nHold the game in the library to export the log.").setPositiveButton("Close", (d, w) -> finish()).setOnCancelListener(d -> finish()).show();
     }
 
-    private void say(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+    private void say(String s) { look.say(s); }
 
     private void tick() {
         if (isDestroyed() || !started) return;
@@ -178,7 +220,9 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
     }
     private void showStatus(String s) {
         int how = set.number("stats");
-        status.setText((fast ? "▶▶  " : "") + (lid ? "Lid closed  " : "") + (s == null || how == 0 ? "" : how == 1 && s.contains(" fps") ? s.substring(0, s.indexOf(" fps") + 4) : s));
+        String now = (fast ? "▶▶  " : "") + (lid ? "Lid closed  " : "") + (s == null || how == 0 ? "" : how == 1 && s.contains(" fps") ? s.substring(0, s.indexOf(" fps") + 4) : s);
+        if (!now.contentEquals(status.getText())) status.setText(now.trim());
+        status.setVisibility(now.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     // ---- running and standing still ----
@@ -315,7 +359,7 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         int code = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
-        if (over.getChildCount() > 0) {         // the menu's: Android moves the ring and presses
+        if (!pages.isEmpty()) {         // the menu's: Android moves the ring and presses
             int plain = Look.plain(code);
             if (down) held = code;
             if (plain == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_MODE) { if (!down && held == code && !e.isCanceled()) back(); return true; }
@@ -356,7 +400,7 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
     }
 
     @Override public boolean onGenericMotionEvent(MotionEvent e) {
-        if (!e.isFromSource(InputDevice.SOURCE_JOYSTICK) || e.getActionMasked() != MotionEvent.ACTION_MOVE || over.getChildCount() > 0) return super.onGenericMotionEvent(e);
+        if (!e.isFromSource(InputDevice.SOURCE_JOYSTICK) || e.getActionMasked() != MotionEvent.ACTION_MOVE || !pages.isEmpty()) return super.onGenericMotionEvent(e);
         boolean on = set.on("stick");
         float x = on ? e.getAxisValue(MotionEvent.AXIS_X) : 0, y = on ? e.getAxisValue(MotionEvent.AXIS_Y) : 0, hx = e.getAxisValue(MotionEvent.AXIS_HAT_X), hy = e.getAxisValue(MotionEvent.AXIS_HAT_Y);
         stick = (x > .45f || hx > .5f ? RIGHT : 0) | (x < -.45f || hx < -.5f ? LEFT : 0) | (y > .45f || hy > .5f ? DOWN : 0) | (y < -.45f || hy < -.5f ? UP : 0);
@@ -412,72 +456,131 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
     // ---- the menu, over the standing game ----
 
     private void open(View page) {
-        View at = getCurrentFocus();
-        if (over.getChildCount() > 0 && at != null) over.getChildAt(over.getChildCount() - 1).setTag(at);       // to come back to
+        View at = getCurrentFocus(), under = pages.isEmpty() ? null : pages.get(pages.size() - 1);
+        if (under != null && at != null) under.setTag(at);       // to come back to
         page.setClickable(true);        // taps don't fall through
         page.setFocusable(false);       // clickable alone would let the page take the focus from what is on it
         over.addView(page, new FrameLayout.LayoutParams(-1, -1));
-        for (int i = 0; i < over.getChildCount() - 1; i++) over.getChildAt(i).setVisibility(View.GONE);
+        pages.add(page);
         over.setVisibility(View.VISIBLE);
+        page.setAlpha(0);
+        page.animate().alpha(1).setDuration(200);
+        if (under != null) {
+            page.setTranslationX(look.dp(36));
+            page.animate().translationX(0).setDuration(280).setInterpolator(Look.OUT);
+            under.animate().alpha(0).setDuration(160).withEndAction(() -> { if (!pages.isEmpty() && pages.get(pages.size() - 1) != under) under.setVisibility(View.GONE); });
+        }
         Look.first(page);
     }
     private void back() {
-        int n = over.getChildCount();
-        if (n > 1) {
-            over.removeViewAt(n - 1);
-            over.getChildAt(n - 2).setVisibility(View.VISIBLE);
-            Object at = over.getChildAt(n - 2).getTag();
-            if (!(at instanceof View) || !Look.focus((View) at)) Look.first(over.getChildAt(n - 2));
+        if (pages.isEmpty()) return;
+        View page = pages.remove(pages.size() - 1), under = pages.isEmpty() ? null : pages.get(pages.size() - 1);
+        ((ViewGroup) page).setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        page.clearFocus();
+        page.setClickable(false);
+        page.animate().alpha(0).translationX(under == null ? 0 : look.dp(36)).setInterpolator(null).setDuration(under == null ? 160 : 150).withEndAction(() -> { over.removeView(page); if (pages.isEmpty()) over.setVisibility(View.GONE); });
+        if (under != null) {
+            under.animate().cancel();
+            under.setVisibility(View.VISIBLE);
+            under.animate().alpha(1).setDuration(200).withEndAction(null);
+            if (!(under.getTag() instanceof View) || !Look.focus((View) under.getTag())) Look.first(under);
             return;
         }
-        over.removeAllViews();
-        over.setVisibility(View.GONE);
+        View panel = page.findViewWithTag("panel");
+        if (panel != null) panel.animate().translationX(-look.dp(48)).setDuration(160);
         hideBars();
         if (front && started) go();
     }
-    private void closeMenu() { while (over.getChildCount() > 0) back(); }
+    private void closeMenu() { while (!pages.isEmpty()) back(); }
 
     private void openMenu() {
         if (!started) { finish(); return; }
-        if (over.getChildCount() > 0) return;
+        if (!pages.isEmpty()) return;
         halt();
         game.readMine();
         open(menuPage());
     }
 
-    private LinearLayout sheet() { LinearLayout l = look.column(); l.setBackgroundColor(look.dark ? 0xEB101715 : 0xF2F2F5F1); return l; }
+    private LinearLayout sheet() { LinearLayout l = look.column(); l.setBackgroundColor(look.dark ? 0xF50E1116 : 0xF7F2F4F8); return l; }
 
+    /** At the side, so that the game stays in sight. */
     private View menuPage() {
-        LinearLayout page = sheet(), body = look.column();
-        body.setPadding(look.dp(24), look.dp(20), look.dp(24), look.dp(12));
-        LinearLayout head = look.column();
-        head.addView(look.oneLine(look.text(title, 22, look.text, true)));
-        head.addView(look.text("Paused. Played " + Look.time(game.seconds) + ".", 14, look.quiet, false), look.below(2));
-        body.addView(head);
-        List<View> tiles = new ArrayList<>();
-        tiles.add(tile("Resume", "", true, this::back));
-        tiles.add(tile("Save state", "", false, () -> open(statesPage(true))));
-        tiles.add(tile("Load state", "", false, () -> open(statesPage(false))));
-        tiles.add(tile("Remaster", remastered() ? "On" : "Off", false, () -> { otherPicture(); closeMenu(); }));
-        tiles.add(tile("Settings", "", false, () -> {
-            SettingsView v = new SettingsView(look, title, all, set, true, this::apply, null);
+        boolean broad = getResources().getConfiguration().screenWidthDp >= 560;
+        FrameLayout page = new FrameLayout(this);
+        page.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xE6080A0E, 0x8C080A0E, 0x59080A0E}));
+        page.setOnClickListener(v -> back());
+        LinearLayout panel = look.column();
+        panel.setTag("panel");
+        panel.setBackground(look.shape(look.dark ? 0xF7171C24 : 0xFAFFFFFF, 24));
+        panel.setClickable(true); panel.setFocusable(false);
+
+        LinearLayout head = look.row();
+        head.setPadding(look.dp(18), look.dp(16), look.dp(18), look.dp(10));
+        File art = Covers.of(game, all.get("cover"));
+        if (art != null) {
+            ImageView v = new ImageView(this);
+            Covers.show(art, v);
+            v.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            v.setBackground(look.shape(look.raised, 10));
+            v.setClipToOutline(true);
+            LinearLayout.LayoutParams p = look.square(44, 0);
+            p.rightMargin = look.dp(14);
+            head.addView(v, p);
+        }
+        LinearLayout words = look.column();
+        words.addView(look.oneLine(look.title(title, 17)));
+        words.addView(look.oneLine(look.text("Paused, played " + Look.time(game.seconds), 13, look.quiet, false)), look.below(5));
+        head.addView(words, Look.share());
+        panel.addView(head);
+
+        LinearLayout list = look.column();
+        list.setPadding(look.dp(8), 0, look.dp(8), look.dp(10));
+        List<View> lines = new ArrayList<>();
+        lines.add(look.item(R.drawable.ic_play, "Resume", null, look.text, null, this::back));
+        lines.add(look.item(R.drawable.ic_save, "Save state", null, look.text, null, () -> open(statesPage(true))));
+        lines.add(look.item(R.drawable.ic_folder_open, "Load state", null, look.text, null, () -> open(statesPage(false))));
+        Toggle on = new Toggle(look, remastered());
+        View remaster = look.item(R.drawable.ic_sparkles, "Remaster", null, look.text, on, () -> { otherPicture(); on.set(remastered()); on.postDelayed(this::closeMenu, 190); });
+        remaster.setContentDescription("Remaster, " + (remastered() ? "on" : "off"));
+        lines.add(remaster);
+        lines.add(look.item(R.drawable.ic_settings, "Settings", null, look.text, null, () -> {
+            SettingsView v = new SettingsView(look, title, all, set, true, this::apply, null, this::back);
             v.setBackgroundColor(look.back);
             open(v);
         }));
-        tiles.add(tile("Screenshot", "", false, () -> { screenshot(); closeMenu(); }));
-        tiles.add(tile("Quit", "", false, () -> { if (set.on("autoSave")) finish(); else confirm("Quit the game?", "What you did since you last saved in the game is lost.", "Quit", this::finish); }));
-        boolean broad = getResources().getConfiguration().screenWidthDp >= 560;
-        rows(body, tiles, broad ? 3 : 2, 8);
+        lines.add(look.item(R.drawable.ic_camera, "Screenshot", null, look.text, null, () -> { screenshot(); closeMenu(); }));
+        lines.add(look.item(R.drawable.ic_log_out, "Quit", null, look.text, null, () -> { if (set.on("autoSave")) finish(); else confirm("Quit the game?", "What you did since you last saved in the game is lost.", "Quit", this::finish); }));
+        for (int i = 0; i < lines.size(); i++) {
+            View v = lines.get(i);
+            list.addView(v, look.below(i == 0 ? 0 : 1));
+            v.setAlpha(0); v.setTranslationX(-look.dp(18));
+            v.animate().alpha(1).translationX(0).setStartDelay(40 + i * 22L).setDuration(260).setInterpolator(Look.OUT);
+        }
         ScrollView s = Look.still(new ScrollView(this));
-        s.addView(body, new FrameLayout.LayoutParams(-1, -2));
-        page.addView(s, new LinearLayout.LayoutParams(-1, 0, 1));
-        page.addView(look.hints("A", "Choose", "B", "Back to the game"));
+        s.setVerticalScrollBarEnabled(false);
+        s.addView(list, new FrameLayout.LayoutParams(-1, -2));
+        panel.addView(s, new LinearLayout.LayoutParams(-1, -2, 1));
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(broad ? look.dp(312) : -1, -2, broad ? Gravity.START | Gravity.CENTER_VERTICAL : Gravity.BOTTOM);
+        at.leftMargin = at.topMargin = at.bottomMargin = look.dp(14);
+        if (!broad) at.rightMargin = look.dp(14);
+        page.addView(panel, at);
+        if (broad) {
+            LinearLayout h = new Look(this, "dark").hints("A", "Choose", "B", "Back to the game");
+            h.setPadding(look.dp(12), look.dp(8), look.dp(16), look.dp(8));
+            h.setBackground(look.shape(0xCC0E1116, 18));
+            FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+            hp.rightMargin = hp.bottomMargin = look.dp(14);
+            page.addView(h, hp);
+        }
+        panel.setTranslationX(-look.dp(64));
+        panel.animate().translationX(0).setDuration(320).setInterpolator(Look.OUT);
         return page;
     }
 
     private void rows(LinearLayout body, List<View> views, int columns, int gap) {
         for (int i = 0; i < views.size(); i += columns) {
             LinearLayout r = new LinearLayout(this);
+            r.setClipChildren(false);
             for (int k = i; k < i + columns; k++) {
                 LinearLayout.LayoutParams p = k < views.size() ? Look.share() : new LinearLayout.LayoutParams(0, 1, 1);
                 if (k > i) p.leftMargin = look.dp(gap);
@@ -487,32 +590,27 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
         }
     }
 
-    private View tile(String name, String value, boolean main, Runnable run) {
-        LinearLayout r = look.row();
-        r.setMinimumHeight(look.dp(52));
-        r.setPadding(look.dp(16), 0, look.dp(16), 0);
-        r.setBackground(look.shape(main ? look.accent : look.raised, 12));
-        look.ring(r, 12);
-        r.addView(look.oneLine(look.text(name, 16, main ? look.onAccent : look.text, true)), Look.share());
-        if (!value.isEmpty()) r.addView(look.text(value, 14, look.accent, true), look.after(8));
-        r.setOnClickListener(v -> run.run());
-        return r;
-    }
-
     private void confirm(String what, String more, String yes, Runnable then) {
         look.dialog().setTitle(what).setMessage(more).setPositiveButton(yes, (d, w) -> then.run()).setNegativeButton("Cancel", null).show();
     }
 
     private View statesPage(boolean save) {
         LinearLayout page = sheet(), body = look.column();
-        body.setPadding(look.dp(24), look.dp(20), look.dp(24), look.dp(12));
-        body.addView(look.text(save ? "Save state" : "Load state", 22, look.text, true));
+        body.setPadding(look.dp(24), look.dp(16), look.dp(24), look.dp(16));
+        body.setClipChildren(false);
+        LinearLayout head = look.row();
+        head.addView(look.button(R.drawable.ic_arrow_left, "Back", this::back), look.square(40, 0));
+        head.addView(look.title(save ? "Save state" : "Load state", 24), look.after(14));
+        body.addView(head);
         List<View> cards = new ArrayList<>();
         for (int i = 1; i <= 8; i++) cards.add(slot("" + i, "Slot " + i, save));
         if (!save) { cards.add(slot("quick", "Quick state", false)); cards.add(slot("auto", "On leaving", false)); }
-        rows(body, cards, getResources().getConfiguration().screenWidthDp >= 560 ? 4 : 2, 10);
+        rows(body, cards, getResources().getConfiguration().screenWidthDp >= 560 ? 4 : 2, 14);
+        for (int i = 0; i < cards.size(); i++) look.enter(cards.get(i), i);
+        page.post(() -> { for (View v : cards) if (v.isFocusable()) { Look.focus(v); break; } });       // not on the arrow
         body.addView(look.text(save ? "A state is the whole console at this moment. The game's own save is safer for the long run: states may not survive an update of RecompDS." : "Loading a state also brings back the game's save from that time.", 13, look.quiet, false), look.below(12));
         ScrollView s = Look.still(new ScrollView(this));
+        s.setVerticalScrollBarEnabled(false);
         s.addView(body, new FrameLayout.LayoutParams(-1, -2));
         page.addView(s, new LinearLayout.LayoutParams(-1, 0, 1));
         page.addView(look.hints("A", save ? "Save here" : "Load", "B", "Back"));
@@ -523,23 +621,25 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
         File f = game.state(slot);
         boolean used = f.isFile();
         LinearLayout c = look.column();
-        c.setPadding(look.dp(8), look.dp(8), look.dp(8), look.dp(8));
-        c.setBackground(look.shape(look.raised, 12));
+        c.setBackground(look.shape(look.card, 16));
+        c.setClipToOutline(true);
         FrameLayout pic = new FrameLayout(this);
-        pic.setBackground(look.shape(look.card, 8));
-        pic.setClipToOutline(true);
+        pic.setBackgroundColor(look.raised);
         Bitmap b = used ? BitmapFactory.decodeFile(game.stateShot(slot).getPath()) : null;
         if (b != null) {
             ImageView v = new ImageView(this);
             v.setImageBitmap(b.getHeight() == 384 ? Bitmap.createBitmap(b, 0, 0, 256, 192) : b);
             v.setScaleType(ImageView.ScaleType.CENTER_CROP);
             pic.addView(v, new FrameLayout.LayoutParams(-1, -1));
-        } else pic.addView(look.text(used ? "" : "Empty", 13, look.quiet, false), new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        } else pic.addView(look.icon(save ? R.drawable.ic_plus : R.drawable.ic_save, look.quiet), new FrameLayout.LayoutParams(look.dp(24), look.dp(24), Gravity.CENTER));
         c.addView(pic, new LinearLayout.LayoutParams(-1, look.dp(96)));
-        c.addView(look.oneLine(look.text(name, 14, look.text, true)), look.below(6));
-        c.addView(look.oneLine(look.text(used ? java.time.Instant.ofEpochMilli(f.lastModified()).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("d MMM, HH:mm")) : " ", 12, look.quiet, false)));
-        look.ring(c, 12);
-        if (!save && !used) { c.setAlpha(.5f); c.setFocusable(false); }
+        LinearLayout words = look.column();
+        words.setPadding(look.dp(12), look.dp(10), look.dp(12), look.dp(11));
+        words.addView(look.oneLine(look.text(name, 14, look.text, true)));
+        words.addView(look.oneLine(look.text(used ? java.time.Instant.ofEpochMilli(f.lastModified()).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("d MMM, HH:mm")) : "Empty", 12, look.quiet, false)), look.below(4));
+        c.addView(words);
+        look.ring(c, 16, 1.04f, null);
+        if (!save && !used) { pic.setAlpha(.45f); words.setAlpha(.45f); c.setFocusable(false); }
         c.setOnClickListener(v -> {
             if (!save) { if (used && fetch(slot)) closeMenu(); }
             else if (used) confirm("Replace this state?", name + " already holds one.", "Replace", () -> { if (store(slot)) closeMenu(); });
@@ -564,7 +664,7 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
         hideBars();
         if (!started) return;
         if (set.on("clockSync")) Native.state(Native.CLOCK, "");
-        if (over.getChildCount() == 0) go();
+        if (pages.isEmpty()) go();
     }
     @Override protected void onPause() {        // the save is on disk when this returns, and the library has its picture
         front = false;

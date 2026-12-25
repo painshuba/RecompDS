@@ -6,7 +6,6 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.view.View;
-import android.widget.Toast;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -28,9 +27,9 @@ public final class SettingsActivity extends Activity {
         String dir = getIntent().getStringExtra("dir"), title = getIntent().getStringExtra("title");
         Game g = dir == null ? null : new Game(new File(dir));
         View page;
-        if (g != null && getIntent().getBooleanExtra("cheats", false)) page = new CheatsView(look, g, () -> { });
+        if (g != null && getIntent().getBooleanExtra("cheats", false)) page = new CheatsView(look, g, () -> { }, this::finish);
         else {
-            SettingsView v = new SettingsView(look, g == null ? "Settings" : title, all, g == null ? null : new Settings(g.settings(), all), false, () -> { if (!all.get("theme").equals(theme)) show("General"); }, g == null ? this::act : null);
+            SettingsView v = new SettingsView(look, g == null ? "Settings" : title, all, g == null ? null : new Settings(g.settings(), all), false, () -> { if (!all.get("theme").equals(theme)) show("General"); }, g == null ? this::act : null, this::finish);
             if (section != null) v.go(section);
             page = v;
         }
@@ -52,6 +51,11 @@ public final class SettingsActivity extends Activity {
             case "reset":
                 new Look(this, theme).dialog().setTitle("Reset all settings?").setPositiveButton("Reset", (d, w) -> { all.reset(); show("Data"); }).setNegativeButton("Cancel", null).show();
                 break;
+            case "licences": {
+                String t;
+                try (InputStream in = getResources().openRawResource(R.raw.licences)) { java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream(); Game.copy(in, b); t = b.toString("UTF-8"); } catch (IOException e) { t = ""; }
+                new Look(this, theme).dialog().setTitle("Licences").setMessage(t).setPositiveButton("Close", null).show();
+                break; }
             default: {
                 String v;
                 try { v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (android.content.pm.PackageManager.NameNotFoundException e) { v = "?"; }
@@ -124,7 +128,7 @@ public final class SettingsActivity extends Activity {
     }
 
     private void pick(Intent i, int request) { try { startActivityForResult(i, request); } catch (android.content.ActivityNotFoundException e) { say("This device has no file picker."); } }
-    private void say(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+    private void say(String s) { new Look(this, all.get("theme")).say(s); }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);

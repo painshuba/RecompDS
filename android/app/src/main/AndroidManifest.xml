@@ -5,7 +5,7 @@
     <!-- box art for the library -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
-    <application android:label="RecompDS" android:icon="@drawable/icon" android:theme="@style/App" android:allowBackup="false" android:appCategory="game">
+    <application android:label="RecompDS" android:icon="@mipmap/icon" android:theme="@style/App" android:allowBackup="false" android:appCategory="game">
         <activity android:name=".LibraryActivity" android:exported="true" android:launchMode="singleTop" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -59,8 +59,45 @@ final class Covers {
             Bitmap r = read(f);
             if (r == null) return;
             synchronized (kept) { kept.put(key, r); }
-            ui.post(() -> v.setImageBitmap(r));
+            ui.post(() -> { v.setImageBitmap(r); v.setAlpha(0f); v.animate().alpha(1).setDuration(220); });
         });
+    }
+    /** The picture out of focus, small, for behind a page; found runs on the main thread. */
+    static void soft(File f, java.util.function.Consumer<Bitmap> found) {
+        Handler ui = new Handler(Looper.getMainLooper());
+        String key = "soft " + f.getPath() + f.lastModified();
+        reader.execute(() -> {
+            Bitmap b;
+            synchronized (kept) { b = kept.get(key); }
+            if (b == null) {
+                Bitmap r = read(f);
+                if (r == null) return;
+                b = blurred(r);
+                synchronized (kept) { kept.put(key, b); }
+            }
+            Bitmap got = b;
+            ui.post(() -> found.accept(got));
+        });
+    }
+    private static Bitmap blurred(Bitmap b) {
+        final int w = 64, h = 36;
+        int cut = Math.min(b.getHeight(), b.getWidth() * 9 / 16);       // the middle, as wide as a display
+        Bitmap s = Bitmap.createScaledBitmap(Bitmap.createBitmap(b, 0, (b.getHeight() - cut) / 2, b.getWidth(), cut), w, h, true);
+        int[] a = new int[w * h], o = new int[w * h];
+        s.getPixels(a, 0, w, 0, 0, w, h);
+        for (int pass = 0; pass < 6; pass++) {
+            int step = pass % 2 == 0 ? 1 : w;
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                int r = 0, g = 0, l = 0;
+                for (int k = -4; k <= 4; k++) {
+                    int at = step == 1 ? y * w + Math.max(0, Math.min(w - 1, x + k)) : Math.max(0, Math.min(h - 1, y + k)) * w + x, p = a[at];
+                    r += p >> 16 & 255; g += p >> 8 & 255; l += p & 255;
+                }
+                o[y * w + x] = 0xFF000000 | r / 9 << 16 | g / 9 << 8 | l / 9;
+            }
+            int[] t = a; a = o; o = t;
+        }
+        return Bitmap.createBitmap(a, w, h, Bitmap.Config.ARGB_8888);
     }
     private static Bitmap read(File f) {
         BitmapFactory.Options o = new BitmapFactory.Options();

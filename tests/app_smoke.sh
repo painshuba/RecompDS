@@ -1,0 +1,44 @@
+#!/bin/bash
+# app_smoke.sh app.apk rom.nds: installs the app on a running emulator, goes through its pages with the buttons, and fails when it crashes.
+P=dev.recompds; mkdir -p screens; bad=0
+key() { for k in "$@"; do adb shell input keyevent $k; sleep .4; done; }
+look() {       # look NAME ACTIVITY: a picture, and whether that page is in front and nothing has crashed
+    sleep ${3:-2}; adb exec-out screencap -p > screens/$1.png
+    top=$(adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity")
+    case "$top" in *$2*) echo "ok   $1";; *) echo "FAILED $1: in front is $top"; bad=1;; esac
+    if adb logcat -d -s AndroidRuntime:E | grep -q "Process: $P"; then echo "FAILED $1: crashed"; adb logcat -d -s AndroidRuntime:E | tail -40; exit 1; fi
+}
+adb root; sleep 3; adb wait-for-device
+adb shell wm size 1080x1920; adb shell wm density 400
+adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1
+adb shell settings put secure immersive_mode_confirmations confirmed
+adb shell cmd uimode night yes
+adb install -r "$1" || exit 1
+adb logcat -c
+adb shell am start -W -n $P/.LibraryActivity; look empty LibraryActivity 5
+adb shell am force-stop $P
+U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')
+for i in 0 1 2 3 4 5 6; do
+    D=/data/data/$P/files/games/TST$i-000$i
+    adb shell mkdir -p $D; adb push "$2" $D/game.nds > /dev/null
+    adb shell "echo name=Test $i > $D/mine.txt; echo last=17000000000$i > $D/played.txt; echo seconds=${i}000 >> $D/played.txt"
+done
+adb shell "chown -R $U:$U /data/data/$P/files; restorecon -R /data/data/$P"
+adb shell am start -W -n $P/.LibraryActivity; look library LibraryActivity 5
+key 20 22; look card LibraryActivity
+key 99; look options LibraryActivity
+key 4 100; look favourite LibraryActivity 1
+key 108; look settings SettingsActivity 3
+key 20 23; look graphics SettingsActivity
+key 22 23; look choice SettingsActivity
+key 4 4; look back LibraryActivity
+key 19 19 19 20 96; look loading GameActivity 1
+look game GameActivity 15
+key 4; look menu GameActivity
+key 20 23; look states GameActivity
+key 4 20 20 20 23; look game_settings GameActivity 3
+key 4 4; look resumed GameActivity
+adb shell am force-stop $P
+adb shell cmd uimode night no; adb shell am start -W -n $P/.LibraryActivity; look light LibraryActivity 5
+adb shell settings put system user_rotation 0; look upright LibraryActivity 4
+exit $bad

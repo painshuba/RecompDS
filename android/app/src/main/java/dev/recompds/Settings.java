@@ -28,15 +28,18 @@ final class Settings {
         final boolean perGame;
         String[] names, values;
         int max;                // TEXT: characters
+        String group;           // the heading it stands under, "" for none
         Item(String key, int kind, String title, String note, String normal, boolean perGame) { this.key = key; this.kind = kind; this.title = title; this.note = note; this.normal = normal; this.perGame = perGame; }
     }
 
     static final Map<String, List<Item>> SECTIONS = new LinkedHashMap<>();
     private static final Map<String, Item> ALL = new LinkedHashMap<>();
     private static List<Item> to;
+    private static String group = "";
 
-    private static void section(String name) { SECTIONS.put(name, to = new ArrayList<>()); }
-    private static Item add(Item i) { to.add(i); ALL.put(i.key, i); return i; }
+    private static void section(String name) { SECTIONS.put(name, to = new ArrayList<>()); group = ""; }
+    private static void group(String name) { group = name; }
+    private static Item add(Item i) { i.group = group; to.add(i); ALL.put(i.key, i); return i; }
     private static void onOff(String key, boolean normal, boolean perGame, String title, String note) { add(new Item(key, SWITCH, title, note, normal ? "1" : "0", perGame)); }
     /** choices: value, name, value, name… */
     private static void list(String key, String normal, boolean perGame, String title, String note, String... choices) {
@@ -50,34 +53,40 @@ final class Settings {
 
     static {
         section("General");
+        group("Look");
         list("theme", "system", false, "Theme", "", "system", "As the device", "dark", "Dark", "light", "Light");
         list("cover", "box", false, "Game cards show", "Box art is downloaded from GameTDB, by the game's code.", "box", "Box art", "screen", "The last thing on screen", "icon", "The game's icon");
+        list("stats", "0", false, "Show speed", "", "0", "Off", "1", "Frames a second", "2", "Everything");
+        group("Speed");
         list("fast", "400", true, "Fast-forward speed", "The most it goes. Stays at the speed the device can hold evenly.", "200", "2x", "300", "3x", "400", "4x", "600", "6x", "0", "No limit");
         onOff("fastToggle", false, true, "Fast forward stays on", "Press once to start and once to stop, instead of holding the button.");
         list("rewind", "0", true, "Rewind", "Hold its button to go back. Uses up to 160 MB of memory.", "0", "Off", "30", "Last 30 seconds", "60", "Last minute", "120", "Last 2 minutes");
+        group("Leaving and coming back");
         onOff("autoSave", false, true, "Save state on leaving", "Kept apart from your own save states.");
         onOff("autoLoad", false, true, "Continue where you left", "Starts from the state above. The game's own save goes back with it.");
-        list("stats", "0", false, "Show speed", "", "0", "Off", "1", "Frames a second", "2", "Everything");
 
         section("Graphics");
-        list("renderer", "gpu", true, "3D is drawn by", "With Remaster off. The graphics chip manages high resolutions with less power. Both should look the same.", "gpu", "Graphics chip (GPU)", "cpu", "Processor (CPU)");
-        list("scale", "1", true, "3D resolution", "With Remaster off. Higher is sharper and takes more power.", "1", "1x, as on the DS", "2", "2x", "3", "3x", "4", "4x", "5", "5x", "6", "6x", "7", "7x", "8", "8x");
-        onOff("adapt", true, true, "Lower it when needed", "A smaller 3D resolution, or less remaster detail, for scenes that would not run smoothly, and back up after them.");
+        group("Picture");
         list("smooth", "0", true, "Frame rate", "Draws frames between the game's own. The game keeps its speed.", "0", "The game's own", "60", "Up to 60 fps", "120", "Up to 120 fps");
-        list("textures", "0", true, "Textures", "With Remaster off. The pictures on 3D shapes, from 2x on, drawn by the graphics chip.", "0", "Original pixels", "1", "Smooth", "2", "Smooth, with crisp outlines");
+        onOff("adapt", true, true, "Lower it when needed", "A smaller 3D resolution, or less remaster detail, for scenes that would not run smoothly, and back up after them.");
         list("effect", "0", true, "Screen shader", "Over 2D and 3D alike, by the graphics chip. Takes the place of the filter below.", "0", "None", "1", "LCD panel", "2", "CRT television", "3", "Glow", "4", "Vivid", "5", "Sharpen", "6", "Old handheld", "7", "Your own shader");
         list("strength", "100", true, "Shader strength", "", "25", "25%", "50", "50%", "75", "75%", "100", "100%");
         list("effectOn", "0", true, "Shader on", "", "0", "Both screens", "1", "The top screen", "2", "The bottom screen");
         list("filter", "sharp", true, "Filter", "", "sharp", "Sharp pixels", "smooth", "Smooth", "grid", "LCD grid", "lines", "Scanlines");
-        onOff("soften", false, true, "Soften 2D graphics", "With Remaster off. Rounds off the stairs in sprites and text.");
         onOff("colours", false, true, "DS colours", "Paler, like the console's own panels.");
-        onOff("direct", true, false, "Quick pictures", "Shows each picture as soon as it is ready. Turn it off if a screen stays black or flickers.");
+        group("While Remaster is off");
+        list("renderer", "gpu", true, "3D is drawn by", "The graphics chip manages high resolutions with less power. Both should look the same.", "gpu", "Graphics chip (GPU)", "cpu", "Processor (CPU)");
+        list("scale", "1", true, "3D resolution", "Higher is sharper and takes more power.", "1", "1x, as on the DS", "2", "2x", "3", "3x", "4", "4x", "5", "5x", "6", "6x", "7", "7x", "8", "8x");
+        list("textures", "0", true, "Textures", "The pictures on 3D shapes, from 2x on, drawn by the graphics chip.", "0", "Original pixels", "1", "Smooth", "2", "Smooth, with crisp outlines");
+        onOff("soften", false, true, "Soften 2D graphics", "Rounds off the stairs in sprites and text.");
+        group("Screens");
         list("swapped", "0", true, "Upper display shows", "", "0", "The top screen", "1", "The bottom screen");
         list("size", "fit", true, "Size", "", "fit", "As large as fits, 4:3", "whole", "Whole pixels only", "fill", "Fill the display (stretched)");
         list("alignUpper", "middle", true, "Position on the upper display", "", "top", "Top", "middle", "Middle", "bottom", "Bottom");
         list("alignLower", "middle", true, "Position on the lower display", "", "top", "Top", "middle", "Middle", "bottom", "Bottom");
         list("single", "side", true, "With one display", "How both screens share it.", "side", "Side by side", "large", "One large, one small", "stack", "One above the other", "one", "Only one, swap to see the other");
         list("gap", "0", true, "Gap between the screens", "With one display.", "0", "None", "8", "Small", "24", "Medium", "64", "Like the DS's hinge");
+        onOff("direct", true, false, "Quick pictures", "Shows each picture as soon as it is ready. Turn it off if a screen stays black or flickers.");
 
         section("Remaster");
         onOff("remaster", true, true, "Remaster", "Draws the game anew, with everything below. Off: the picture as TwinNative makes it, set under Graphics.");
@@ -100,9 +109,11 @@ final class Settings {
         onOff("swapButtons", false, true, "Swap A/B and X/Y", "");
         onOff("stick", true, true, "Left stick works as the D-pad", "");
         onOff("buzz", false, false, "Vibrate on touch", "");
+        group("Buttons");
         key("a", KeyEvent.KEYCODE_BUTTON_A, "A"); key("b", KeyEvent.KEYCODE_BUTTON_B, "B"); key("x", KeyEvent.KEYCODE_BUTTON_X, "X"); key("y", KeyEvent.KEYCODE_BUTTON_Y, "Y");
         key("l", KeyEvent.KEYCODE_BUTTON_L1, "L"); key("r", KeyEvent.KEYCODE_BUTTON_R1, "R"); key("start", KeyEvent.KEYCODE_BUTTON_START, "Start"); key("select", KeyEvent.KEYCODE_BUTTON_SELECT, "Select");
         key("up", KeyEvent.KEYCODE_DPAD_UP, "Up"); key("down", KeyEvent.KEYCODE_DPAD_DOWN, "Down"); key("left", KeyEvent.KEYCODE_DPAD_LEFT, "Left"); key("right", KeyEvent.KEYCODE_DPAD_RIGHT, "Right");
+        group("Shortcuts");
         key("fast", KeyEvent.KEYCODE_BUTTON_R2, "Fast forward"); key("rewind", KeyEvent.KEYCODE_BUTTON_L2, "Rewind"); key("swap", KeyEvent.KEYCODE_BUTTON_THUMBR, "Swap screens"); key("blow", KeyEvent.KEYCODE_BUTTON_THUMBL, "Blow into the microphone");
         key("quickSave", 0, "Quick save state"); key("quickLoad", 0, "Quick load state"); key("lid", 0, "Close or open the lid"); key("shot", 0, "Screenshot"); key("picture", 0, "Remaster on or off"); key("menu", KeyEvent.KEYCODE_BUTTON_MODE, "Menu (Back always works)");
 
@@ -117,13 +128,17 @@ final class Settings {
         onOff("clockSync", true, true, "Keep the clock right", "Sets it again after sleep, a save state or rewinding.");
 
         section("Data");
+        group("Games");
         action("place", "Where games are kept", "");
         action("folder", "Add a folder of games", "Copies every .nds, .zip and .twinhd in it that isn't here yet.");
+        group("Backup and more");
         action("shader", "Choose your own shader", "A text file with a GLSL shader, for Graphics > Screen shader.");
         action("backup", "Back up", "Saves, save states, cheats and settings in one .zip. No games.");
         action("restore", "Restore a backup", "The saves here now are kept under Earlier saves.");
         action("reset", "Reset all settings", "Not the settings of single games.");
+        group("About");
         action("about", "About RecompDS", "");
+        action("licences", "Font and icon licences", "Rubik and Lucide");
     }
     private static String[] months() { String[] m = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}, o = new String[24]; for (int i = 0; i < 12; i++) { o[2 * i] = "" + (i + 1); o[2 * i + 1] = m[i]; } return o; }
     private static String[] days() { String[] o = new String[62]; for (int i = 0; i < 31; i++) o[2 * i] = o[2 * i + 1] = "" + (i + 1); return o; }

@@ -20,6 +20,25 @@ jobs:
           gradle --no-daemon assembleRelease -PbuildNumber=${{ github.run_number }}
           cp app/build/outputs/apk/release/app-release.apk ../RecompDS.apk
         working-directory: android
+      # the app has to start and its pages have to open on a real Android before anyone gets it
+      - name: Prepare the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q && sudo apt-get install -yq clang lld llvm python3-pil > /dev/null
+          make build/rom/test.nds
+      - name: Try the app
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tests/app_smoke.sh RecompDS.apk build/rom/test.nds
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: screens, path: screens, if-no-files-found: ignore }
       - name: Publish it under Releases
         run: gh release create "build-${{ github.run_number }}" RecompDS.apk --target "$GITHUB_SHA" --title "RecompDS build ${{ github.run_number }}" --notes "Open RecompDS.apk on the handheld to install or update."
         env: { GH_TOKEN: "${{ github.token }}" }

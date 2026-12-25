@@ -1,15 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="App" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@android:color/black</item>
-        <item name="android:colorAccent">#5BC8AF</item>
+        <item name="android:windowBackground">@color/back</item>
+        <item name="android:colorAccent">#5FDDBE</item>
+        <item name="android:windowAnimationStyle">@style/Motion</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+    <!-- a page comes a little from the right, and goes back there -->
+    <style name="Motion" parent="android:Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/page_in</item>
+        <item name="android:activityOpenExitAnimation">@anim/page_under</item>
+        <item name="android:activityCloseEnterAnimation">@anim/page_back</item>
+        <item name="android:activityCloseExitAnimation">@anim/page_out</item>
     </style>
     <style name="DialogDark" parent="android:Theme.Material.Dialog.Alert">
-        <item name="android:colorAccent">#5BC8AF</item>
-        <item name="android:colorBackgroundFloating">#1A2421</item>
+        <item name="android:colorAccent">#5FDDBE</item>
+        <item name="android:colorBackgroundFloating">#1B2029</item>
+        <item name="android:dialogCornerRadius">22dp</item>
+        <item name="android:backgroundDimAmount">0.6</item>
+        <item name="android:windowAnimationStyle">@style/DialogMotion</item>
     </style>
     <style name="DialogLight" parent="android:Theme.Material.Light.Dialog.Alert">
-        <item name="android:colorAccent">#0F7862</item>
+        <item name="android:colorAccent">#0B7A63</item>
         <item name="android:colorBackgroundFloating">#FFFFFF</item>
+        <item name="android:dialogCornerRadius">22dp</item>
+        <item name="android:windowAnimationStyle">@style/DialogMotion</item>
     </style>
+    <style name="DialogMotion"><item name="android:windowEnterAnimation">@anim/dialog_in</item><item name="android:windowExitAnimation">@anim/fade_out</item></style>
+    <!-- the panel at the side with what can be done or chosen (Sheet.java) -->
+    <style name="Sheet" parent="android:Theme.Material.Dialog">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimAmount">0.55</item>
+    </style>
+    <style name="SheetSide"><item name="android:windowEnterAnimation">@anim/side_in</item><item name="android:windowExitAnimation">@anim/side_out</item></style>
+    <style name="SheetBelow"><item name="android:windowEnterAnimation">@anim/below_in</item><item name="android:windowExitAnimation">@anim/below_out</item></style>
 </resources>

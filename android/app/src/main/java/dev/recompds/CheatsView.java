@@ -7,23 +7,22 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.TextView;
 import java.util.List;
 
 /** One game's cheat codes: switch, add, change, remove. */
 final class CheatsView extends ScrollView {
     private final Look look;
     private final Game game;
-    private final Runnable changed;
+    private final Runnable changed, leave;
     private final LinearLayout page;
     private final List<Game.Cheat> all;
 
-    CheatsView(Look look, Game game, Runnable changed) {
+    CheatsView(Look look, Game game, Runnable changed, Runnable leave) {
         super(look.c);
-        this.look = look; this.game = game; this.changed = changed;
+        this.look = look; this.game = game; this.changed = changed; this.leave = leave;
         all = game.cheats();
         page = look.column();
-        page.setPadding(look.dp(20), look.dp(16), look.dp(20), look.dp(24));
+        page.setPadding(look.dp(20), look.dp(16), look.dp(24), look.dp(24));
         addView(page, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setFocusable(false);
         fill(-1);
@@ -32,20 +31,24 @@ final class CheatsView extends ScrollView {
     private void fill(int focus) {
         page.removeAllViews();
         LinearLayout top = look.row();
-        top.addView(look.oneLine(look.text("Cheats", 22, look.text, true)), Look.share());
-        top.addView(look.pill("Add a code", false, () -> edit(null)), look.after(12));
+        top.addView(look.button(R.drawable.ic_arrow_left, "Back", leave), look.square(40, 0));
+        LinearLayout.LayoutParams np = Look.share();
+        np.leftMargin = look.dp(14);
+        top.addView(look.oneLine(look.title("Cheats", 24)), np);
+        top.addView(look.pill(R.drawable.ic_plus, "Add a code", true, () -> edit(null)), look.after(12));
         page.addView(top);
         if (all.isEmpty()) page.addView(look.text("Action Replay codes, made for exactly this version of the game. A code that rewrites the game's program instead of its data may do nothing, because the program is compiled beforehand.", 14, look.quiet, false), look.below(16));
         for (Game.Cheat c : all) {
             LinearLayout r = look.row();
-            r.setMinimumHeight(look.dp(52));
-            r.setPadding(look.dp(16), look.dp(8), look.dp(16), look.dp(8));
-            r.setBackground(look.shape(look.card, 12));
-            look.ring(r, 12);
+            r.setMinimumHeight(look.dp(56));
+            r.setPadding(look.dp(18), look.dp(8), look.dp(18), look.dp(8));
+            r.setBackground(look.shape(look.card, 16));
+            look.ring(r, 16);
             r.addView(look.text(c.name, 15, look.text, true), Look.share());
-            TextView on = look.text(c.on ? "On" : "Off", 14, c.on ? look.accent : look.quiet, true);
+            Toggle on = new Toggle(look, c.on);
             r.addView(on, look.after(16));
-            r.setOnClickListener(v -> { c.on = !c.on; store(page.indexOfChild(v)); });
+            r.setContentDescription(c.name + (c.on ? ", on" : ", off"));
+            r.setOnClickListener(v -> { c.on = !c.on; on.set(c.on); r.setContentDescription(c.name + (c.on ? ", on" : ", off")); game.writeCheats(all); changed.run(); });
             r.setOnLongClickListener(v -> { edit(c); return true; });
             page.addView(r, look.below(8));
             if (page.getChildCount() - 1 == focus) Look.focus(r);
