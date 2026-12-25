@@ -74,7 +74,8 @@ typedef struct { u32 attr, viewport; HdTex *tex; u8 proj, hidden, late, flat, wr
  * bottom, in steps of 8 texels, NO_LIMIT where it may go on.
  * seam: 1 strips along the joints of the ground, the vertex colours' 4th byte their strength; 2 the ground they go on. dark: every colour in it nearly black. floor: 1 ground that things lie on: drawn as if a little further off, and
  * without a shadow of its own; 2 someone who moves about; 3 a painted sky, which casts no shadow */
-typedef struct { MeshVtx *v; u32 nv; MeshRun *run; u32 nrun; float proj[GEO_PROJ][16]; int main_proj; float light; float roll[3], at[2];
+/* a run is `count` of idx from `first` on, three to a triangle */
+typedef struct { MeshVtx *v; u32 nv; const u32 *idx; u32 ni; MeshRun *run; u32 nrun; float proj[GEO_PROJ][16]; int main_proj; float light; float roll[3], at[2];
     float sun[3], up[3], home[3], fade, closed, body; } Mesh;       /* the last line from hd_scene.c, all in front of the camera: towards the sun, up, a fixed place of the world,
                                                                  * how much of the sun there is to be (0: none), how much of the ground it would not reach,
                                                                  * and how large a body is at most that does not shade itself */

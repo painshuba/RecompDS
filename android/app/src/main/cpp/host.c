@@ -244,6 +244,29 @@ static void fill(int i, HiresImage img, u32 *px, int stride, int size, int fx, i
     else paint(px, stride, img.px, img.scale, size, atomic_load(&opt_filter), atomic_load(&opt_colours));
 }
 /* 0 when no picture was free: the next one goes instead */
+/* Moments between the game's frames are only smooth when they are shown as evenly as they were made. A remastered one takes much of the time between
+ * two, now a little more and now less, and would come one refresh late now and then. So each goes out when the next one is begun: they are all
+ * equally late. The drawing thread only. */
+static int evenly;
+/* How many a second are really drawn. Those that can't be made in time in most cases are worse than fewer that can: 92 a second on a display of 120
+ * stutter, 60 don't. After a while the higher number is tried again. */
+static struct { int hz, asked, n, late, calm, wait; } even = {.wait = 1200};
+static atomic_int even_hz;
+static int rate_of(int asked, int remaster) {
+    if (!remaster) even.asked = 0;
+    if (even.asked != asked) { even.asked = even.hz = asked; even.n = even.late = even.calm = 0; even.wait = 1200; }
+    atomic_store(&even_hz, even.hz);
+    return even.hz;
+}
+static void rate_seen(double took, double due, double chip) {        /* ns: since the picture before; what it should be; the graphics chip's time for one */
+    even.n++; even.calm++;
+    if (took > due * 1.4 || chip > due) even.late++;
+    if (even.n < 60) return;
+    if (even.late > 6 && even.hz > 60) { even.hz = 60; even.calm = 0; even.wait = even.wait < 20000 ? even.wait * 2 : even.wait; fprintf(stderr, "picture: %d of 60 were late, now 60 a second\n", even.late); }
+    else if (even.hz < even.asked && even.calm > even.wait && even.late < 2 && chip < due * 0.4) { even.hz = even.asked; even.calm = 0; }
+    even.n = even.late = 0;
+}
+
 /* a screen's space; win_mu held */
 static void space(int i, int *w, int *h) {
     *w = *h = 0;
@@ -273,7 +296,7 @@ static int blit(int i, HiresImage img, float rate, s64 born, int prompt) {
                 HiresPaint p = how(i, img, size, fx, fit, pw, ph);
                 p.hardware = win[i].d->buf[k].b; p.fence = &fence;
                 chip_painted = 1;
-                if (hires_paint(hi, &p)) { direct_end(win[i].d, k, to, rate, born, fence); return 1; }
+                if (hires_paint(hi, &p)) { direct_end(win[i].d, k, to, rate, born, fence, evenly && !prompt); return 1; }
                 if (fence >= 0) close(fence);
                 direct_cancel(win[i].d, k);
                 fprintf(stderr, "screen %d: the graphics chip's picture is copied\n", i);
@@ -283,7 +306,7 @@ static int blit(int i, HiresImage img, float rate, s64 born, int prompt) {
         if (k == -1) return 0;
         if (k >= 0) {
             fill(i, img, px, stride, size, fx, fit, pw, ph);
-            direct_end(win[i].d, k, to, rate, born, -1);
+            direct_end(win[i].d, k, to, rate, born, -1, evenly && !prompt);
             return 1;
         }
         fprintf(stderr, "screen %d: no direct pictures here\n", i);
@@ -374,6 +397,38 @@ static void flats(u32 mine[2][SCREEN_W * SCREEN_H], const int *flat, s64 now, s6
     pthread_mutex_unlock(&win_mu);
 }
 
+/* Android 13's performance hints: the system raises the clocks as soon as frames take too long, not when it
+ * notices by itself. Looked up at run time, as the app also runs on Android 11 and 12. One for each thread that has a time to keep. */
+typedef struct { void *session; int tried; s64 due; int (*target)(void *, int64_t); int (*report)(void *, int64_t); } Hint;
+static Hint machine_hint, draw_hint;
+static void hint_work(Hint *t, s64 due, s64 took) {        /* on the thread itself: what a piece of work may take, and took */
+    if (!t->tried) {
+        t->tried = 1;
+        void *h = dlopen("libandroid.so", RTLD_NOW);
+        if (!h) return;
+        void *(*get)(void) = (void *(*)(void))dlsym(h, "APerformanceHint_getManager");
+        void *(*create)(void *, const int32_t *, size_t, int64_t) = (void *(*)(void *, const int32_t *, size_t, int64_t))dlsym(h, "APerformanceHint_createSession");
+        t->target = (int (*)(void *, int64_t))dlsym(h, "APerformanceHint_updateTargetWorkDuration");
+        t->report = (int (*)(void *, int64_t))dlsym(h, "APerformanceHint_reportActualWorkDuration");
+        void *m = get && create && t->target && t->report ? get() : 0;
+        int32_t tid = (int32_t)gettid();
+        t->session = m ? create(m, &tid, 1, due) : 0;
+        t->due = due;
+        fprintf(stderr, "performance hints for the %s: %s\n", t == &draw_hint ? "picture" : "machine", t->session ? "on" : "not on this device");
+    }
+    if (!t->session || took <= 0) return;
+    if (t->due != due) { t->target(t->session, due); t->due = due; }
+    t->report(t->session, took);
+}
+
+/* the pictures held back until now */
+static void go_now(void) {
+    if (!evenly) return;
+    pthread_mutex_lock(&win_mu);
+    for (int i = 0; i < 2; i++) if (win[i].d) direct_go(win[i].d);
+    pthread_mutex_unlock(&win_mu);
+}
+
 static void *present(void *arg) {
     static u32 mine[2][SCREEN_W * SCREEN_H];
     static HiresImage img[2];
@@ -390,10 +445,11 @@ static void *present(void *arg) {
     atomic_store(&present_tid, (int)gettid());
     for (;;) {
         int remaster = want_remaster();
-        int hz = atomic_load(&fast) ? 0 : atomic_load(&opt_smooth), on = atomic_load(&hires_on), idle = 0;
+        int hz = atomic_load(&fast) ? 0 : rate_of(atomic_load(&opt_smooth), remaster), on = atomic_load(&hires_on), idle = 0;
         int calm = on && !softened(remaster);     /* a screen without 3D is the DS's own picture */
         s64 now;
         atomic_store(&wake_wanted, calm && hz && (flat[0] || flat[1]));
+        double since = 0;
         if (on && hz && !atomic_load(&paused)) {
             now = next_vsync(cho, !told);
             told = !now;
@@ -409,8 +465,13 @@ static void *present(void *arg) {
             if (now - last_tick > 4000000 && now - last_tick < 40000000) tick += ((double)(now - last_tick) - tick) * 0.05;
             last_tick = now;
             if (now - drawn < 1000000000LL / hz - 3000000) continue;        /* the display is faster than asked for */
+            since = drawn ? (double)(now - drawn) : 0;
             drawn = now;
+            go_now();
+            evenly = remaster;
         } else {
+            go_now();
+            evenly = 0;
             struct timespec until;
             clock_gettime(CLOCK_REALTIME, &until);
             until.tv_nsec += 100000000; if (until.tv_nsec >= 1000000000) { until.tv_nsec -= 1000000000; until.tv_sec++; }
@@ -470,6 +531,8 @@ static void *present(void *arg) {
             if (count > (by_chip ? 45 : 15) && cost > due * 0.95 && size > (remaster ? 1 : 2)) { size--; count = 0; wait = wait < 1800 ? wait * 2 : wait; }
             else if (count > wait && size < asked % 100 && cost * more(remaster, size) < due * 0.75) { size++; count = 0; }
         }
+        if (since > 0 && remaster) { int top = win[0].w ? win[0].hz : 60; rate_seen(since, 1e9 / (hz < top ? hz : top), chip_ms * 1e6); }
+        if (hz) hint_work(&draw_hint, 1000000000LL / hz, t1 - t0);
         early = 0;
         if (t1 - mark > 500000000LL) {
             atomic_store(&pic_fps10, (int)(pics * 10000000000LL / (t1 - mark)));
@@ -525,25 +588,12 @@ static void place(int load_pct) {
     /* asked again while it holds: Android resets it when the app changes group, and a parked core refuses */
     /* a remastered scene is put together by the drawing thread: it goes where the machine goes */
     int tid = atomic_load(&present_tid);
-    if (tid && (want || state == 2) && (want_remaster() || !want)) sched_setaffinity(tid, sizeof large, want ? &large : &all);
+    static int drawer;                      /* it is on them */
+    int draw = want_remaster();
+    if (tid && draw != drawer && !sched_setaffinity(tid, sizeof large, draw ? &large : &all)) { drawer = draw; fprintf(stderr, "cores: the picture is drawn on %s\n", draw ? "the large ones" : "any"); }
+    else if (tid && draw) sched_setaffinity(tid, sizeof large, &large);
     if (want) { if (!sched_setaffinity(0, sizeof large, &large) && state != 2) { state = 2; fprintf(stderr, "cores: on the large ones (%d%% of a frame%s)\n", load_pct, away ? ", not the top app" : ""); } }
     else if (state == 2 && !sched_setaffinity(0, sizeof all, &all)) { state = 1; fprintf(stderr, "cores: free again\n"); }
-}
-
-/* Android 13's performance hints: the system raises the clocks as soon as frames take too long, not when it
- * notices by itself. Looked up at run time, as the app also runs on Android 11 and 12. */
-static struct { void *session; int (*target)(void *, int64_t); int (*report)(void *, int64_t); } hint;
-static void hint_open(void) {
-    void *h = dlopen("libandroid.so", RTLD_NOW);
-    if (!h) return;
-    void *(*get)(void) = (void *(*)(void))dlsym(h, "APerformanceHint_getManager");
-    void *(*create)(void *, const int32_t *, size_t, int64_t) = (void *(*)(void *, const int32_t *, size_t, int64_t))dlsym(h, "APerformanceHint_createSession");
-    hint.target = (int (*)(void *, int64_t))dlsym(h, "APerformanceHint_updateTargetWorkDuration");
-    hint.report = (int (*)(void *, int64_t))dlsym(h, "APerformanceHint_reportActualWorkDuration");
-    void *m = get && create && hint.target && hint.report ? get() : 0;
-    int32_t tid = (int32_t)gettid();
-    hint.session = m ? create(m, &tid, 1, FRAME_NS) : 0;
-    fprintf(stderr, "performance hints: %s\n", hint.session ? "on" : "not on this device");
 }
 
 /* ---- when it crashes ----
@@ -664,7 +714,6 @@ static void fwd_choose(int most) {
 static void *machine(void *arg) {
     setpriority(PRIO_PROCESS, 0, -8);
     audio_open();
-    hint_open();
     s64 next = now_ns(), mark = next, busy = 0, worst = 0, late = 0, logged = next;
     int frames = 0, was_fast = 0, skip = 0;
     if (g->vcount + 1 == 263) nds_run_to(g, REST);
@@ -733,10 +782,7 @@ static void *machine(void *arg) {
         if (ff) fwd_measure(!g->skip, t1 - t0);
         if (t1 - t0 > worst) worst = t1 - t0;
         if (t1 - t0 > FRAME_NS) late++;
-        if (hint.session) {
-            if (ff != was_fast) hint.target(hint.session, ff ? FRAME_NS / (speed ? speed / 100 : 8) : FRAME_NS);
-            hint.report(hint.session, t1 - t0);
-        }
+        hint_work(&machine_hint, ff ? FRAME_NS / (speed ? speed / 100 : 8) : FRAME_NS, t1 - t0);
         was_fast = ff;
         if (t1 - mark > 500000000LL) {
             atomic_store(&fps10, (int)(frames * 10000000000LL / (t1 - mark)));
@@ -1029,7 +1075,9 @@ FN(jstring, stats)(JNIEnv *e, jclass k) {
             static const char *const detail[5] = {"", "below normal", "normal", "high", "highest"};
             if (want_remaster()) snprintf(what, sizeof what, "remaster, %s detail, %u textures", detail[atomic_load(&now_scale) & 3 ? atomic_load(&now_scale) & 3 : 4], hd_textures());
             else snprintf(what, sizeof what, "picture %dx%s", atomic_load(&now_scale), atomic_load(&opt_remaster) ? " (the GPU can't remaster)" : "");
-            snprintf(m + n, sizeof m - (size_t)n, "\n%s (%s), %.0f fps, %.1f ms each; the game draws 3D at %d fps", what, by, atomic_load(&pic_fps10) / 10.0, atomic_load(&pic_ms10) / 10.0, f3);
+            char of[40] = "";
+            if (atomic_load(&opt_smooth)) snprintf(of, sizeof of, atomic_load(&even_hz) < atomic_load(&opt_smooth) ? " (held at %d, %d is too much)" : " of %d", atomic_load(&even_hz), atomic_load(&opt_smooth));
+            snprintf(m + n, sizeof m - (size_t)n, "\n%s (%s), %.0f fps%s, %.1f ms each; the game draws 3D at %d fps", what, by, atomic_load(&pic_fps10) / 10.0, of, atomic_load(&pic_ms10) / 10.0, f3);
         }
     }
     if (m[0] != '!') {

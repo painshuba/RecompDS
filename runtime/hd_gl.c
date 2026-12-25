@@ -200,7 +200,7 @@ static int M3;                          /* it has them */
 static int W3, H3, WA, HA;              /* the 3D picture's size; contact shading's */
 static float ext3;                      /* half its width in DS pixels */
 static GLuint t_col, t_attr, t_ds, t_out, t_ao, t_ao2, t_sun, t_white, t_rear, fbo_a, fbo_b, f_out, f_ao, f_ao2, f_sun;
-static GLuint t_rec[2], t_line[2], t_i1[2], t_i2[2], f_i1[2], f_i2[2], vbo, vao, vao0;
+static GLuint t_rec[2], t_line[2], t_i1[2], t_i2[2], f_i1[2], f_i2[2], vbo, ebo, vao, vao0;
 #define SUN 2048
 
 static GLuint tex2d(GLenum in, int w, int h, GLenum fmt, GLenum type, const void *px, GLenum filter) {
@@ -321,7 +321,7 @@ int hdgl_open(void *display, void *cfg, void *share) {
         f_i1[e] = target(0, t_i1[e], 0, 0, 0, &bad); f_i2[e] = target(0, t_i2[e], 0, 0, 0, &bad);
     }
     glGenVertexArrays(1, &vao0); glGenVertexArrays(1, &vao); glBindVertexArray(vao);
-    glGenBuffers(1, &vbo); glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glGenBuffers(1, &ebo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo); glGenBuffers(1, &vbo); glBindBuffer(GL_ARRAY_BUFFER, vbo);
     for (GLuint i = 0; i < 5; i++) glEnableVertexAttribArray(i);
     glVertexAttribPointer(4, 3, GL_FLOAT, 0, sizeof(MeshVtx), (void *)offsetof(MeshVtx, f));
     glVertexAttribPointer(0, 3, GL_FLOAT, 0, sizeof(MeshVtx), (void *)offsetof(MeshVtx, p)); glVertexAttribPointer(1, 3, GL_FLOAT, 0, sizeof(MeshVtx), (void *)offsetof(MeshVtx, n));
@@ -419,7 +419,7 @@ static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L
             float v[2][10][6];          /* x, y, w on the picture; place across, along and towards the sun's view */
             int c = 3, now = 0;
             for (int e = 0; e < 3; e++) {
-                const float *p = m->v[i + (u32)e].p, *f = m->v[i + (u32)e].f;
+                const float *p = m->v[m->idx[i + (u32)e]].p, *f = m->v[m->idx[i + (u32)e]].f;
                 float *o = v[0][e];
                 o[0] = p[0] * P[0] + p[1] * P[4] + p[2] * P[8] + P[12]; o[1] = p[0] * P[1] + p[1] * P[5] + p[2] * P[9] + P[13]; o[2] = p[0] * P[3] + p[1] * P[7] + p[2] * P[11] + P[15];
                 o[3] = f[0] * r[0] + f[1] * r[1] + f[2] * r[2]; o[4] = f[0] * u[0] + f[1] * u[1] + f[2] * u[2]; o[5] = f[0] * s[0] + f[1] * s[1] + f[2] * s[2];
@@ -505,6 +505,7 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
     mesh_build(n->geo, disp, S, &m);
     glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo);
     glBufferData(GL_ARRAY_BUFFER, (ptrdiff_t)(m.nv * sizeof *m.v), m.v, GL_STREAM_DRAW);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (ptrdiff_t)(m.ni * sizeof *m.idx), m.idx, GL_STREAM_DRAW);
 
     float L[16] = {0}, texel = 0, l = sqrtf(S->sun[0] * S->sun[0] + S->sun[1] * S->sun[1] + S->sun[2] * S->sun[2]);
     float sun[3] = {S->sun[0] / l, S->sun[1] / l, S->sun[2] / l};
@@ -523,7 +524,7 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
             if (q->late || q->flat || (q->attr >> 4 & 3) == 3) continue;
             if (q->seam == 1 || q->floor == 1 || q->floor == 3) continue;      /* the ground's rows do not quite meet: each would draw a line on the next */
             use_texture(q->tex, q->wrap); glUniform1i(sunp.u[U_HASTEX], q->tex != 0 && q->tex->cutout);
-            glDrawArrays(GL_TRIANGLES, (GLint)q->first, (GLsizei)q->count);
+            glDrawElements(GL_TRIANGLES, (GLsizei)q->count, GL_UNSIGNED_INT, (const void *)(size_t)(q->first * 4));
         }
         glDisable(GL_POLYGON_OFFSET_FILL);
     }
@@ -625,7 +626,7 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
         const float *PP = m.proj[q->proj];
         if (on && PP[11] < 0) { glDepthFunc(GL_LEQUAL); glDepthMask(0); glUniform3f(scene.u[U_PULL], .125f, ten(PP), PP[14]); }
         else { on = 0; glUniform3f(scene.u[U_PULL], q->floor == 1 && PP[11] < 0 ? -.05f : 0, ten(PP), PP[14]); }
-#define DRAW() glDrawArrays(prim, (GLint)q->first, (GLsizei)q->count)
+#define DRAW() glDrawElements(prim, (GLsizei)q->count, GL_UNSIGNED_INT, (const void *)(size_t)(q->first * 4))
         if (mode == 3) {                /* the DS's own shadows: a mask in the stencil's top bit, then the shadow outside it, once */
             glEnable(GL_STENCIL_TEST); glDepthMask(0);
             glUniform1i(scene.u[U_PART], 0);
@@ -661,7 +662,12 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
         if (part_view) glDisable(GL_SCISSOR_TEST);
     }
     glDisable(GL_DEPTH_TEST);
-    if (M3) blit(f_ms, fbo_b, w, h, GL_COLOR_BUFFER_BIT);
+    if (M3) {                           /* the chip works in tiles: what nobody reads again it need not write out */
+        static const GLenum ds[1] = {GL_DEPTH_STENCIL_ATTACHMENT}, all[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_DEPTH_STENCIL_ATTACHMENT};
+        glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, ds);
+        blit(f_ms, fbo_b, w, h, GL_COLOR_BUFFER_BIT);
+        glInvalidateFramebuffer(GL_READ_FRAMEBUFFER, 3, all);
+    }
     if (!(disp & 0xA0)) return t_col;
     full(f_out, w, h, p_post);
     bind(0, t_col); bind(1, t_attr); bind(2, t_ds);

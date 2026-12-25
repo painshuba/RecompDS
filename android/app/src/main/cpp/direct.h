@@ -57,6 +57,7 @@ struct Direct {
     pthread_mutex_t mu;
     ASurfaceControl *c;
     struct { AHardwareBuffer *b; int w, h, gpu, busy, fence; u32 used; } buf[DIRECT_BUFS];
+    ASurfaceTransaction *held;              /* a picture that goes out with direct_go */
     int screen, prompt;                     /* prompt: what is sent now was made just now */
     int last, refs;                         /* the buffer sent last; the owner and every picture on its way */
     u32 seq;
@@ -110,7 +111,10 @@ static Direct *direct_open(ANativeWindow *w, int screen) {
     for (int i = 0; i < DIRECT_BUFS; i++) d->buf[i].fence = -1;
     return d;
 }
+/* sends the picture that was held back */
+static void direct_go(Direct *d) { if (d->held) { sc.apply(d->held); sc.destroy(d->held); d->held = 0; } }
 static void direct_close(Direct *d) {
+    direct_go(d);
     ASurfaceTransaction *t = sc.create();
     if (t) { sc.reparent(t, d->c, 0); sc.apply(t); sc.destroy(t); }
     pthread_mutex_lock(&d->mu);
@@ -152,8 +156,8 @@ static int direct_begin(Direct *d, int w, int h, int gpu, u32 **px, int *stride)
     return k;
 }
 static void direct_cancel(Direct *d, int k) { if (!d->buf[k].gpu) AHardwareBuffer_unlock(d->buf[k].b, 0); pthread_mutex_lock(&d->mu); d->buf[k].busy = 0; pthread_mutex_unlock(&d->mu); }
-/* to: where in the space it goes. fence: what to wait for before showing it, or -1; it is taken over */
-static void direct_end(Direct *d, int k, ARect to, float rate, s64 born, int fence) {
+/* hold: not yet, but with direct_go. to: where in the space it goes. fence: what to wait for before showing it, or -1; it is taken over */
+static void direct_end(Direct *d, int k, ARect to, float rate, s64 born, int fence, int hold) {
     if (!d->buf[k].gpu) AHardwareBuffer_unlock(d->buf[k].b, 0);
     ASurfaceTransaction *t = sc.create();
     DirectSent *s = malloc(sizeof *s);
@@ -168,6 +172,8 @@ static void direct_end(Direct *d, int k, ARect to, float rate, s64 born, int fen
     d->last = k; d->buf[k].used = ++d->seq; d->refs++;
     pthread_mutex_unlock(&d->mu);
     sc.on_complete(t, s, direct_done);
+    direct_go(d);
+    if (hold) { d->held = t; return; }
     sc.apply(t);
     sc.destroy(t);
 }

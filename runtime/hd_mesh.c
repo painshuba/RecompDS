@@ -47,15 +47,15 @@ static V3 corner_n[MAX_TRI * 3];
 static u32 first_tri[GEO_POLYS + 1];
 static MeshVtx out[MAX_OUT];
 static MeshRun runs[GEO_POLYS + 1];
-static u32 nout;
+static u32 idx[MAX_OUT];           /* the triangles, by corner: a curved face shares its own */
+static u32 nout, nidx;
 
 static u32 find_root(u32 i) { while (root_[i] != i) i = root_[i] = root_[root_[i]]; return i; }
 static u32 h32(u32 a, u32 b, u32 c, u32 d) { u32 h = a * 0x9E3779B1u; h = (h ^ h >> 15 ^ b) * 0x85EBCA77u; h = (h ^ h >> 13 ^ c) * 0xC2B2AE3Du; h = (h ^ h >> 16 ^ d) * 0x27D4EB2Fu; return h ^ h >> 15; }
 
 static u8 ground[GEO_POLYS];            /* polygons with a joint: 1 */
 
-static void emit(const Geo *g, V3 p, V3 n, const u32 v[3], const float b[3], float iw, float ih) {
-    if (nout >= MAX_OUT) return;
+static void corner(const Geo *g, V3 p, V3 n, const u32 v[3], const float b[3], float iw, float ih) {
     MeshVtx *o = &out[nout++];
     float s = 0, t = 0, c[3] = {0, 0, 0};
     for (int i = 0; i < 3; i++) {
@@ -67,6 +67,11 @@ static void emit(const Geo *g, V3 p, V3 n, const u32 v[3], const float b[3], flo
     o->uv[0] = s * iw / 16; o->uv[1] = t * ih / 16;
     for (int i = 0; i < 3; i++) o->c[i] = (u8)(c[i] * (255.0f / 63) + .5f);
     o->c[3] = 255;
+}
+static void emit(const Geo *g, V3 p, V3 n, const u32 v[3], const float b[3], float iw, float ih) {
+    if (nout >= MAX_OUT || nidx >= MAX_OUT) return;
+    idx[nidx++] = nout;
+    corner(g, p, n, v, b, iw, ih);
 }
 
 static V3 edge_point(V3 a, V3 b, V3 na) {       /* a third of the way from a to b, pulled into the plane at a */
@@ -106,10 +111,13 @@ static void patch(const Geo *g, const Tri *T, u32 ti, int level, float iw, float
         qb[k][0] = w; qb[k][1] = u; qb[k][2] = v;
         at[i][j] = k;
     }
+    if (nout + (u32)k > MAX_OUT || nidx + (u32)(level * level * 3) > MAX_OUT) return;
+    const u32 base = nout;
+    for (int i = 0; i < k; i++) corner(g, q[i], qn[i], T->v, qb[i], iw, ih);
     for (int i = 0; i < level; i++) for (int j = 0; i + j < level; j++) {
         int a[6] = {at[i][j], at[i + 1][j], at[i][j + 1], 0, 0, 0}, n = 3;
         if (i + j + 1 < level) { a[3] = at[i + 1][j]; a[4] = at[i + 1][j + 1]; a[5] = at[i][j + 1]; n = 6; }
-        for (int m = 0; m < n; m++) emit(g, q[a[m]], qn[a[m]], T->v, qb[a[m]], iw, ih);
+        for (int m = 0; m < n; m++) idx[nidx++] = base + (u32)a[m];
     }
 }
 
@@ -271,11 +279,12 @@ static void draw_joint(const Geo *g, const Joint *J) {
     if (k > .5f) k = .5f;
     V3 q[4] = {p0, p1, add3(p1, mul3(sub3(c, p1), k)), add3(p0, mul3(sub3(c, p0), k))};
     static const u8 order[6] = {0, 1, 2, 0, 2, 3};
-    if (nout + 6 > MAX_OUT) return;
+    if (nout + 6 > MAX_OUT || nidx + 6 > MAX_OUT) return;
     for (int n = 0; n < 6; n++) {
         int m = order[n];
         const GeoVtx *a = &g->vtx[m == 0 || m == 3 ? i0 : i1], *z = &g->vtx[i2];
         float f = m > 1 ? k : 0;
+        idx[nidx++] = nout;
         MeshVtx *o = &out[nout++];
         V3 N = corner_n[find_root(J->b * 3 + (u32)((J->side + (m == 0 || m == 3 ? 0 : 1)) % 3))];
         o->p[0] = q[m].x; o->p[1] = q[m].y; o->p[2] = q[m].z; o->n[0] = N.x; o->n[1] = N.y; o->n[2] = N.z;
@@ -485,7 +494,7 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
         order[i] = key | i;
     }
     qsort(order, g->npoly, sizeof *order, by_key);
-    nout = 0;
+    nout = nidx = 0;
     static int fine = 1;                /* with a gap between the two, or shapes would change back and forth in a scene near the limit */
     if (nt > 7000) fine = 0; else if (nt < 5500) fine = 1;
     int level = !set->round ? 1 : fine ? 3 : 2;
@@ -504,10 +513,10 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
                 MeshRun *last = m->nrun ? &runs[m->nrun - 1] : 0;
                 if (!last || last->seam != 1 || last->tex != t || last->proj != q->proj || last->floor != level_[tri[joint[k].a].poly] || last->viewport != q->viewport || last->wrap != (q->tex >> 16 & 15)) {
                     last = &runs[m->nrun++];
-                    *last = (MeshRun){q->attr & 0x3F1FF8F0u & ~(1u << 14), q->viewport, t, q->proj, 0, 0, 0, (u8)(q->tex >> 16 & 15), 1, {NO_LIMIT, NO_LIMIT, NO_LIMIT, NO_LIMIT}, level_[tri[joint[k].a].poly], 0, nout, 0};
+                    *last = (MeshRun){q->attr & 0x3F1FF8F0u & ~(1u << 14), q->viewport, t, q->proj, 0, 0, 0, (u8)(q->tex >> 16 & 15), 1, {NO_LIMIT, NO_LIMIT, NO_LIMIT, NO_LIMIT}, level_[tri[joint[k].a].poly], 0, nidx, 0};
                 }
                 draw_joint(g, &joint[k]);
-                last->count = nout - last->first;
+                last->count = nidx - last->first;
             }
             if (!late) { o--; continue; }       /* the last one is still to come */
         }
@@ -548,7 +557,7 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
         }
         if (!cur || cur->wrap != wrap || memcmp(cur->lim, lim, 4) || cur->seam != seam || cur->floor != level_[i] || cur->attr != attr || cur->tex != tex || cur->viewport != p->viewport || cur->proj != p->proj || cur->hidden != p->hidden || cur->late != late || cur->flat != fl) {
             cur = &runs[m->nrun++];
-            *cur = (MeshRun){attr, p->viewport, tex, p->proj, p->hidden, late, fl, wrap, seam, {lim[0], lim[1], lim[2], lim[3]}, level_[i], 0, nout, 0};
+            *cur = (MeshRun){attr, p->viewport, tex, p->proj, p->hidden, late, fl, wrap, seam, {lim[0], lim[1], lim[2], lim[3]}, level_[i], 0, nidx, 0};
         }
         if (!cur->count) cur->dark = 1;
         for (u32 v = p->first; v < p->first + (u32)p->n; v++) cur->dark &= g->vtx[v].r < 12 && g->vtx[v].g < 12 && g->vtx[v].b < 12;
@@ -562,8 +571,8 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
                 emit(g, pos[a], (V3){0, 0, 1}, v, one, iw, ih); emit(g, pos[b], (V3){0, 0, 1}, v, two, iw, ih);
             }
         } else for (u32 t = first_tri[i]; t < first_tri[i + 1]; t++) patch(g, &tri[t], t, level, iw, ih);
-        cur->count = nout - cur->first;
+        cur->count = nidx - cur->first;
     }
     for (u32 i = 0; i < nout; i++) mesh_unroll(m->roll, out[i].p, out[i].f);       /* not on the chip, whose arc tangent is too coarse */
-    m->v = out; m->nv = nout; m->run = runs;
+    m->v = out; m->nv = nout; m->idx = idx; m->ni = nidx; m->run = runs;
 }

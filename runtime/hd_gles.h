@@ -18,7 +18,7 @@ enum { GL_POINTS, GL_LINES, GL_TRIANGLES = 4, GL_ZERO = 0, GL_ONE = 1, GL_NONE =
        GL_POLYGON_OFFSET_FILL = 0x8037, GL_TEXTURE_2D = 0xDE1, GL_BYTE = 0x1400, GL_UNSIGNED_BYTE, GL_SHORT, GL_UNSIGNED_SHORT, GL_INT, GL_UNSIGNED_INT, GL_FLOAT, GL_HALF_FLOAT = 0x140B, GL_KEEP = 0x1E00, GL_REPLACE = 0x1E01,
        GL_RED = 0x1903, GL_RGBA = 0x1908, GL_VENDOR = 0x1F00, GL_RENDERER, GL_VERSION, GL_EXTENSIONS, GL_NEAREST = 0x2600, GL_LINEAR, GL_NEAREST_MIPMAP_LINEAR = 0x2702, GL_LINEAR_MIPMAP_LINEAR = 0x2703, GL_TEXTURE_MAG_FILTER = 0x2800,
        GL_TEXTURE_MIN_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_REPEAT = 0x2901, GL_CLAMP_TO_EDGE = 0x812F, GL_MIRRORED_REPEAT = 0x8370, GL_TEXTURE0 = 0x84C0, GL_DEPTH_STENCIL = 0x84F9, GL_UNSIGNED_INT_24_8 = 0x84FA,
-       GL_TEXTURE_MAX_ANISOTROPY = 0x84FE, GL_ARRAY_BUFFER = 0x8892, GL_STREAM_DRAW = 0x88E0, GL_FRAGMENT_SHADER = 0x8B30, GL_VERTEX_SHADER, GL_COMPILE_STATUS = 0x8B81, GL_LINK_STATUS, GL_DEPTH_COMPONENT = 0x1902, GL_DEPTH_COMPONENT24 = 0x81A6,
+       GL_TEXTURE_MAX_ANISOTROPY = 0x84FE, GL_ARRAY_BUFFER = 0x8892, GL_ELEMENT_ARRAY_BUFFER, GL_STREAM_DRAW = 0x88E0, GL_FRAGMENT_SHADER = 0x8B30, GL_VERTEX_SHADER, GL_COMPILE_STATUS = 0x8B81, GL_LINK_STATUS, GL_DEPTH_COMPONENT = 0x1902, GL_DEPTH_COMPONENT24 = 0x81A6,
        GL_TEXTURE_COMPARE_MODE = 0x884C, GL_TEXTURE_COMPARE_FUNC, GL_COMPARE_REF_TO_TEXTURE = 0x884E, GL_DEPTH24_STENCIL8 = 0x88F0, GL_FRAMEBUFFER = 0x8D40, GL_COLOR_ATTACHMENT0 = 0x8CE0, GL_COLOR_ATTACHMENT1, GL_DEPTH_ATTACHMENT = 0x8D00,
        GL_DEPTH_STENCIL_ATTACHMENT = 0x821A, GL_FRAMEBUFFER_COMPLETE = 0x8CD5, GL_RGBA8 = 0x8058, GL_R8 = 0x8229, GL_RGBA16F = 0x881A, GL_RG = 0x8227, GL_R16UI = 0x8234, GL_RG32UI = 0x823C, GL_RGBA32UI = 0x8D70, GL_RED_INTEGER = 0x8D94,
        GL_RG_INTEGER = 0x8228, GL_RGBA_INTEGER = 0x8D99, GL_COLOR_BUFFER_BIT = 0x4000, GL_DEPTH_BUFFER_BIT = 0x100, GL_STENCIL_BUFFER_BIT = 0x400, GL_COLOR = 0x1800, GL_UNPACK_ALIGNMENT = 0xCF5, GL_FUNC_ADD = 0x8006,
@@ -37,6 +37,7 @@ void glUniform1f(GLint, GLfloat); void glUniform1i(GLint, GLint); void glUniform
 void glUniform4f(GLint, GLfloat, GLfloat, GLfloat, GLfloat); void glUniformMatrix4fv(GLint, GLsizei, GLboolean, const GLfloat *); void glUseProgram(GLuint); void glVertexAttribPointer(GLuint, GLint, GLenum, GLboolean, GLsizei, const void *);
 void glBlitFramebuffer(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum); void glRenderbufferStorageMultisample(GLenum, GLsizei, GLenum, GLsizei, GLsizei); void glGenRenderbuffers(GLsizei, GLuint *);
 void glBindRenderbuffer(GLenum, GLuint); void glFramebufferRenderbuffer(GLenum, GLenum, GLenum, GLuint); void glDeleteRenderbuffers(GLsizei, const GLuint *); void glGetIntegerv(GLenum, GLint *);
+void glDrawElements(GLenum, GLsizei, GLenum, const void *); void glInvalidateFramebuffer(GLenum, GLsizei, const GLenum *);
 void glGenQueries(GLsizei, GLuint *); void glBeginQuery(GLenum, GLuint); void glEndQuery(GLenum); void glGetQueryObjectuiv(GLuint, GLenum, GLuint *);
 enum { GL_TIME_ELAPSED_EXT = 0x88BF, GL_QUERY_RESULT = 0x8866, GL_QUERY_RESULT_AVAILABLE = 0x8867 };
 void glViewport(GLint, GLint, GLsizei, GLsizei); void glFlush(void); void glFinish(void);
