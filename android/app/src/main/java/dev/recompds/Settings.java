@@ -88,7 +88,7 @@ final class Settings {
         onOff("hdShading", true, true, "Contact shading and edge light", "Darker where things meet, and a light edge towards the sun.");
         onOff("hdRound", true, true, "Rounder models", "");
         onOff("hdSoften", false, true, "Round off text and sprites", "");
-        onOff("hdWide", true, true, "Widescreen 3D", "3D fills the display. Menus and flat pictures stay 4:3. Not with “Whole pixels only”.");
+        onOff("hdWide", true, true, "Widescreen", "Fills the display all the time. Menus keep their shape; beside them the game goes on, or a soft copy of the picture. Not with “Whole pixels only”.");
 
         section("Sound");
         onOff("sound", true, true, "Sound", "");

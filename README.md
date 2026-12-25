@@ -95,7 +95,7 @@ game's menu (or on a button of your choice), where it changes over at once for t
   keep up, and "Show speed: Everything" says so.
 - **Textures**: original, smooth or painted. They are enlarged by the graphics chip in the frame that first shows them, and kept as PNG.
 - **Round off text and sprites.**
-- **Sun shadows**, **contact shading**, **rounder models**, and **widescreen 3D**, a switch each. For wide screen on the large display in a game with its 3D on the
+- **Sun shadows**, **contact shading**, **rounder models**, and **widescreen**, a switch each. For wide screen on the large display in a game with its 3D on the
   bottom screen, such as Animal Crossing, swap the screens.
 
 Hold a game in the library, then *Create remastered file*, for one `.twinhd` with the game, the textures made so far, the picture settings and the save. It holds the
@@ -104,8 +104,8 @@ game itself: keep it to yourself.
 **Your own textures:** a `.twinhd` is a `.zip`. Take `textures/<name>-painted.png` (or `-smooth`), edit it, and put it back as `textures/<name>.png`, without the ending, at
 1, 2, 4 or 8 times the original's size. Then add the file again. Keep `game.nds` first in the zip.
 
-What to expect: the sun's direction is a guess for games without a profile, and their own blob shadows stay. Wide screen shows what the game sends, so things may appear at the
-sides; menus and flat pictures stay 4:3. Games that show 3D on both screens in turn get no frames in between. Where the graphics chip has no OpenGL ES 3, 3D is drawn as the DS does.
+What to expect: the sun's direction is a guess for games without a profile, and their own blob shadows stay. Widescreen fills the display all the time. 3D at the sides is what the game sends, so things may appear
+there; menus and flat pictures keep their shape in the middle, with the 3D going on beside them, or a soft copy of the picture where there is none. Games that show 3D on both screens in turn get no frames in between. Where the graphics chip has no OpenGL ES 3, 3D is drawn as the DS does.
 
 ### With Remaster off
 

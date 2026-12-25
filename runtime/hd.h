@@ -31,7 +31,7 @@ typedef struct {
     int shading;                /* contact shading and a light edge */
     int shadows;                /* cast by a sun */
     int round;                  /* curved models */
-    int wide;                   /* 3D fills a screen wider than the DS's */
+    int wide;                   /* the picture fills a screen wider than the DS's: with 3D, or where there is none a soft copy of itself */
     /* what a game's profile sets (hd_profile) */
     float sun[3];               /* towards the sun, as the camera sees it: right, up, towards the viewer */
     float crease;               /* the cosine of the sharpest bend that is still smoothed */

@@ -1020,7 +1020,7 @@ static int remastered(Hires *h, const Shot *S, const Geo *a, const Geo *b, float
     for (int i = 0; ok && i < 2; i++) {
         int mine = n.has3d && S->side == i, w = o->view[i][0], hh = o->view[i][1];
         if (S->turns && !mine && h->hd_there[i]) { out[i] = (HiresImage){0, 4, 2}; continue; }     /* its own turn comes next: until then it keeps its last picture */
-        if ((mine || o->hd.smooth2d) && w > 0 && hh > 0) {
+        if ((mine || o->hd.smooth2d || (o->hd.wide && w * 3 > hh * 4 + 12)) && w > 0 && hh > 0) {
             ok = hdgl_screen(&n, &o->hd, i, w, hh);
             h->hd_there[i] = ok;
             out[i] = (HiresImage){0, 4, 2};

@@ -194,13 +194,30 @@ int main(int argc, char **argv) {
     { double side = 0; gpu3d_io_write(s, 0, 0x350, 4, 0x3F1F0000 | 0x4210);       /* solid behind everything: no flat picture reaches the edge */
       for (int i = 0; i < 60; i++) { frame(.7); hires_draw(h, due, &o, im); }
       paint(0, im[0], 1360, 768, 0, px); for (int y = 100; y < 700; y++) for (int x = 0; x < 100; x++) side += (px[y * 1360 + x] & 0xFFFFFF) != 0; int wide = side > 100 * 600 * .9; CHECK(wide, "in a wide space the 3D does not go on at the sides"); if (wide) printf("in a wide space the 3D goes on at the sides\n"); keep("hd_wide", px, 1360, 768); }
-    for (int k = 0; k < 2; k++) {
-        o.hd.smooth2d = k; hires_draw(h, due, &o, im);
+    for (int k = 0; k < 2; k++) {       /* the 2D screen has a soft copy of itself at the sides, or black when that is off */
+        o.hd.wide = !k; hires_draw(h, due, &o, im);
         CHECK(paint(1, im[1], 1360, 768, 0, px), "no 2D screen in a wide space");
-        int dark = 1, lit = 0;
-        for (int y = 0; y < 768; y++) for (int x = 0; x < 1360; x++) { if (x < 166 || x > 1193) dark &= !(px[y * 1360 + x] & 0xFFFFFF); else lit += (px[y * 1360 + x] & 0xFFFFFF) != 0; }
-        CHECK(dark && lit > 500000, "the 2D screen is not in the middle (%d, %d lit)", dark, lit);
+        int side = 0, lit = 0;
+        for (int y = 0; y < 768; y++) for (int x = 0; x < 1360; x++) { int on = (px[y * 1360 + x] & 0xFFFFFF) != 0; if (x < 166 || x > 1193) side += on; else lit += on; }
+        CHECK((k ? !side : side > 166 * 2 * 768 * .98) && lit > 500000, "the 2D screen in a wide space: %d at the sides, %d in the middle", side, lit);
+        keep(k ? "hd_2d_off" : "hd_2d_wide", px, 1360, 768);
     }
+    o.hd.wide = 1;
+    /* a menu opens over the 3D (BG2 before it, over the whole screen), and then the 3D goes: the middle never changes its place, and the sides never jump */
+    { static u32 last[1360 * 768]; u16 bg2; double jump = 0; memcpy(&bg2, &s->io[0][0x0C], 2);
+      for (int i = 0; i < 90; i++) {
+        if (i == 10) io16(0x0C, (u16)(bg2 & ~3)), io16(0x08, 1);          /* the menu */
+        if (i == 40) io32(0, 0x10600);                                    /* no 3D behind it any more */
+        if (i == 70) { io32(0, 0x10708); io16(0x0C, bg2); }
+        frame(.7); hires_draw(h, due, &o, im); paint(0, im[0], 1360, 768, 0, px);
+        CHECK(im[0].gpu == 2, "picture %d is not a wide one", i);
+        double d = 0; for (int y = 0; y < 768; y += 3) for (int x = 0; x < 160; x += 3) d += apart(px + y * 1360 + x, last + y * 1360 + x, 1);
+        d /= 256 * 54; if (i && d > jump) jump = d;
+        if (i == 9 || i == 30 || i == 46 || i == 65 || i == 89) { char nm[40]; snprintf(nm, sizeof nm, "hd_menu%d", i); keep(nm, px, 1360, 768); }
+        memcpy(last, px, sizeof last);
+      }
+      CHECK(jump < 25, "the sides jump by %.1f when a menu opens", jump); printf("when a menu opens and the 3D goes, the sides change by at most %.1f a frame\n", jump); }
+    for (int i = 0; i < 20; i++) { frame(.7); hires_draw(h, due, &o, im); }
     /* the filters and every shader over it */
     paint(0, im[0], 1360, 768, 0, other);
     for (int e = 1; e < EF_OWN; e++) { CHECK(paint(0, im[0], 1360, 768, e, px) && apart(px, other, 1360 * 768) > .5, "shader %d does nothing: %s", e, hires_effect_error(h)); char nm[40]; snprintf(nm, sizeof nm, "hd_shader%d", e); keep(nm, px, 1360, 768); }
