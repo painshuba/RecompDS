@@ -142,6 +142,7 @@ void hires_attach(Nds *s, Hires *h) {
 }
 void hires_time(Hires *h, s64 t) { h->due = t; }
 void hires_remaster(Nds *s, int on) { if (s->hi) s->hi->hd_want = on && atomic_load(&s->hi->hd) >= 0; }
+s64 hires_began(Hires *h) { return atomic_load(&h->hd) > 0 ? hdgl_began() : 0; }
 int hires_remastered(Hires *h) { return atomic_load(&h->hd); }
 
 void hires_polygon(Hires *h, const HiVertex *v, int n, u32 id, u32 attr, u32 tex, u32 pltt, u32 view, int shown, const s32 *proj, const s32 *pos) {

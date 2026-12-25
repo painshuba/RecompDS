@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
-/** The settings pages: for all games, for one game, or both to choose from while one runs. */
+/** The settings pages: for all games, for one game, or while a game runs: what can differ between games is then changed for this one only. */
 final class SettingsView extends LinearLayout {
     private final Look look;
     private final Settings all, game;
@@ -27,15 +27,15 @@ final class SettingsView extends LinearLayout {
     private final ScrollView scroll;
     View here;                          // the chosen section's tab
     private String section;
-    private boolean mine;               // changing the game's own values
+    private final boolean mine;         // only what can differ between games
     private final boolean both;
 
-    /** game: null for the app's settings alone. both: the page can switch between the two. action: for the Data section; null leaves it out. */
+    /** game: null for the app's settings alone. both: every setting shows, and the game's own go to it. action: for the Data section; null leaves it out. */
     SettingsView(Look look, String title, Settings all, Settings game, boolean both, Runnable changed, Consumer<String> action) {
         super(look.c);
         this.look = look; this.all = all; this.game = game; this.both = both; this.changed = changed; this.action = action;
         mine = game != null && !both;
-        section = mine ? "Graphics" : "General";
+        section = game != null ? "Graphics" : "General";
         boolean broad = getResources().getConfiguration().screenWidthDp >= 560;
         setOrientation(broad ? HORIZONTAL : VERTICAL);
         tabs = new LinearLayout(look.c);
@@ -58,12 +58,9 @@ final class SettingsView extends LinearLayout {
         fillPage(-1);
     }
 
-    private Settings values() { return mine ? game : all; }
+    private Settings values(Settings.Item i) { return game != null && i.perGame ? game : all; }
 
     private boolean shows(Settings.Item i) { return i.kind == Settings.ACTION ? action != null : !mine || i.perGame; }
-
-    /** Opens a section with this game's own values. */
-    void own(String to) { mine = game != null; go(to); }
 
     void go(String to) { section = to; fillTabs(); fillPage(-1); scroll.scrollTo(0, 0); }
 
@@ -90,13 +87,6 @@ final class SettingsView extends LinearLayout {
 
     private void fillPage(int focus) {
         page.removeAllViews();
-        if (both) {
-            LinearLayout r = look.row();
-            r.addView(look.pill("All games", !mine, () -> { mine = false; go(section); whose(0); }));
-            r.addView(look.pill("Only this game", mine, () -> { mine = true; if (Settings.SECTIONS.get(section).stream().noneMatch(this::shows)) section = "Graphics"; go(section); whose(1); }), look.after(8));
-            LinearLayout.LayoutParams p = Look.wide(); p.bottomMargin = look.dp(12);
-            page.addView(r, p);
-        }
         boolean keys = false;
         for (Settings.Item i : Settings.SECTIONS.get(section)) {
             if (!shows(i)) continue;
@@ -108,11 +98,10 @@ final class SettingsView extends LinearLayout {
             if (page.getChildCount() - 1 == focus) Look.focus(v);
         }
     }
-    private void whose(int at) { Look.focus(((ViewGroup) page.getChildAt(0)).getChildAt(at)); }
     private void heading(String s) { TextView t = look.text(s, 13, look.quiet, true); t.setPadding(look.dp(4), look.dp(12), 0, look.dp(8)); page.addView(t); }
 
     private View row(Settings.Item i) {
-        Settings s = values();
+        Settings s = values(i);
         LinearLayout r = look.row();
         r.setMinimumHeight(look.dp(52));
         r.setPadding(look.dp(16), look.dp(8), look.dp(16), look.dp(8));
@@ -120,8 +109,8 @@ final class SettingsView extends LinearLayout {
         look.ring(r, 12);
         LinearLayout words = look.column();
         words.addView(look.text(i.title, 15, look.text, true));
-        boolean own = mine && s.has(i.key);
-        String note = own ? "Set for this game. Hold to undo." : i.key.equals("place") ? s.get("place").isEmpty() ? "Inside the app. Compiled code, saves, states and the games' copies." : s.get("place") : i.note;
+        boolean own = s == game && s.has(i.key);
+        String note = own ? "Changed for this game. Hold to go back to your usual setting." : i.key.equals("place") ? s.get("place").isEmpty() ? "Inside the app. Compiled code, saves, states and the games' copies." : s.get("place") : i.note;
         if (!note.isEmpty()) words.addView(look.text(note, 13, own ? look.accent : look.quiet, false));
         r.addView(words, Look.share());
         if (i.kind == Settings.SWITCH) r.addView(toggle(s.on(i.key)), sized(46, 26));
@@ -149,10 +138,10 @@ final class SettingsView extends LinearLayout {
         return f;
     }
 
-    private void store(Settings.Item i, String value, int at) { values().set(i.key, value); fillPage(at); changed.run(); }
+    private void store(Settings.Item i, String value, int at) { values(i).set(i.key, value); fillPage(at); changed.run(); }
 
     private void tapped(Settings.Item i, int at) {
-        Settings s = values();
+        Settings s = values(i);
         switch (i.kind) {
             case Settings.SWITCH: store(i, s.on(i.key) ? "0" : "1", at); break;
             case Settings.LIST:
@@ -188,7 +177,7 @@ final class SettingsView extends LinearLayout {
     }
     /** A button does one thing: whatever else used it loses it. */
     private void take(int code) {
-        Settings s = values();
+        Settings s = game != null ? game : all;
         for (Settings.Item k : Settings.SECTIONS.get("Controls")) if (k.kind == Settings.KEY && s.number(k.key) == code) s.set(k.key, "0");
     }
 }

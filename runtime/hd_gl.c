@@ -5,6 +5,7 @@
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <time.h>
 #include "hd_int.h"
 #include "hd_gles.h"
 
@@ -36,13 +37,14 @@ static const char fs_scene[] = PREC
 " vec3 ux=vec3((3.-2.*f.x)/a0.x-2.,(3.+f.x)/7.,f.x/a2.x+2.),uy=vec3((3.-2.*f.y)/a0.y-2.,(3.+f.y)/7.,f.y/a2.y+2.),wx=vec3(a0.x,a1.x,a2.x),wy=vec3(a0.y,a1.y,a2.y);float s=0.;\n"
 " for(int y=0;y<3;y++)for(int x=0;x<3;x++)s+=wx[x]*wy[y]*texture(sh,vec3((b+vec2(ux[x],uy[y])+.5-.5)*smap,p.z));return s/144.;}\n"
 "void main(){\n"
-"\n#ifdef SAMPLES\n"
+"\n#if defined(SAMPLES)&&!defined(SOLID)\n"
 " gl_SampleMask[0]=15;\n"
 "#endif\n"
 " vec4 x=vec4(1.);vec3 v=col.rgb;float a=alpha;\n"
 " if(mode==2)v=toon[int(col.r*31.+.5)];\n"
 " vec3 r=v;\n"
 " if(hastex==1){x=texture(tex,clamp(t,lim.xy,lim.zw));\n"
+"\n#ifndef SOLID\n"
 "  if(cutout==1){\n"
 "#ifdef SAMPLES\n"
 /* the edge of a cut-out picture runs through the pixel: it covers that share of its samples */
@@ -51,9 +53,12 @@ static const char fs_scene[] = PREC
 "   x.a=x.a<.5?0.:1.;\n"
 "#endif\n"
 "  }\n"
+"#endif\n"
 "  if(mode==1)r=mix(v,x.rgb,x.a);else{r=v*x.rgb;a*=x.a;if(mode==2&&high==1)r=min(r+v,1.);}}\n"
+"\n#ifndef SOLID\n"
 " if(a<=ref)discard;\n"
 " if(part==1&&a<.985)discard;if(part==2&&a>=.985)discard;\n"
+"#endif\n"
 " vec3 N=normalize(vn);\n"
 " if(lit==1&&shade>0.){float d=dot(normalize(fn),sun),s=1.;\n"
 "  if(all(greaterThan(sp,vec3(0.)))&&all(lessThan(sp,vec3(1.)))){s=soft(sp);vec2 e=min(sp.xy,1.-sp.xy);s=mix(1.,s,smoothstep(0.,.05,min(e.x,e.y)));}\n"
@@ -170,14 +175,16 @@ static int depth_w, es32;             /* es32: OpenGL ES 3.2, which can smooth e
 float gl_noise;                         /* tests: depths off by up to this much, in distance, to find surfaces that share a place */
 enum { U_P, U_VP, U_L, U_BIAS, U_TOON, U_MODE, U_HASTEX, U_HIGH, U_CUTOUT, U_PART, U_WBUF, U_LIT, U_ALPHA, U_REF, U_ID, U_SHADE, U_SMAP, U_SUN, U_PULL, U_LIM, U_NOISE, U_ROLL, U_GROUND, U_OWN, U_SUNV };
 static const char *const scene_names[] = {"P", "vp", "L", "bias", "toon", "mode", "hastex", "high", "cutout", "part", "wbuf", "lit", "alpha", "ref", "id", "shade", "smap", "sun", "pull", "lim", "noise", "roll", "ground", "own", "sunv", 0};
-static Prog scenes[2], sunp;            /* scenes[1] writes the DS's own kind of depth, which is slower */
+static Prog scenes[3], sunp;            /* scenes[1] writes the DS's own kind of depth, which is slower; [2] is for what has no holes: a chip can then
+                                         * leave out what lies hidden before it is drawn */
+static int solid_only;
 static GLuint p_up, p_kuw, f_tex, t_mid, p_ao, p_blur, p_shade, p_post, p_rear, p_grow, p_screen;
 
 static GLuint shader(GLenum kind, const char *src) {
     GLuint s = glCreateShader(kind);
     GLint ok = 0;
-    const char *part[2] = {src[0] == '#' ? "" : es32 ? depth_w ? "#version 320 es\n#define SAMPLES\n#define DEPTHW\n" : "#version 320 es\n#define SAMPLES\n" : depth_w ? VERSION "#define DEPTHW\n" : VERSION, src};
-    glShaderSource(s, 2, part, 0); glCompileShader(s); glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    const char *part[3] = {src[0] == '#' ? "" : es32 ? depth_w ? "#version 320 es\n#define SAMPLES\n#define DEPTHW\n" : "#version 320 es\n#define SAMPLES\n" : depth_w ? VERSION "#define DEPTHW\n" : VERSION, solid_only ? "#define SOLID\n" : "", src};
+    glShaderSource(s, 3, part, 0); glCompileShader(s); glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
     if (!ok) { char l[800] = ""; glGetShaderInfoLog(s, sizeof l, 0, l); fprintf(stderr, "hd: a shader does not compile: %s\n%.200s\n", l, src + sizeof HEAD - 1); return 0; }
     return s;
 }
@@ -275,6 +282,9 @@ static void clock_read(void) {
     }
 }
 
+static s64 began;
+static s64 now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
+s64 hdgl_began(void) { s64 t = began; began = 0; return t; }
 static int current(void) { return eglMakeCurrent(dpy, idle, idle, ctx); }
 int hdgl_open(void *display, void *cfg, void *share) {
     const EGLint three[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE}, tiny[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
@@ -292,10 +302,13 @@ int hdgl_open(void *display, void *cfg, void *share) {
         es32 = f && (p_pick = program(vs_pick, fs_pick));
         if (es32) sampler(p_pick, "t", 0);
     }
-    for (depth_w = 0; depth_w < 2; depth_w++) {
-        if (!(scenes[depth_w].p = program(vs_scene, fs_scene))) { if (!es32) goto no; es32 = 0; depth_w = -1; continue; }      /* without the smooth edges, then */
-        for (int i = 0; scene_names[i]; i++) scenes[depth_w].u[i] = uni(scenes[depth_w].p, scene_names[i]);
-        sampler(scenes[depth_w].p, "tex", 0); sampler(scenes[depth_w].p, "sh", 1);
+    for (int k = 0; k < 3; k++) {
+        depth_w = k == 1; solid_only = k == 2;
+        scenes[k].p = program(vs_scene, fs_scene);
+        solid_only = 0;
+        if (!scenes[k].p) { if (!es32) goto no; es32 = 0; k = -1; continue; }      /* without the smooth edges, then */
+        for (int i = 0; scene_names[i]; i++) scenes[k].u[i] = uni(scenes[k].p, scene_names[i]);
+        sampler(scenes[k].p, "tex", 0); sampler(scenes[k].p, "sh", 1);
     }
     depth_w = 0;
     if (!(p_up = program(vs_full, fs_up)) || !(p_kuw = program(vs_full, fs_kuw)) || !(sunp.p = program(vs_sun, fs_sun)) || !(p_ao = program(vs_full, fs_ao)) || !(p_blur = program(vs_full, fs_blur)) || !(p_shade = program(vs_full, fs_shade)) ||
@@ -497,12 +510,13 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
     which_view = n->turns && n->line[0][96].screen == 1;
     scene_view(which_view); scene_step(n->step);
     if (S->indoors && !(rd32r(n->regs + 0x50) & 0x7FFF)) S->shadows = 0;
-    if (size3d(w, h, es32 && set->scale < 4)) return 0;
+    if (size3d(w, h, es32 && (set->scale < 4 || (set->percent && set->percent <= 100)))) return 0;
     const GLuint f_a = M3 ? f_ms : fbo_a, f_b = M3 ? f_msb : fbo_b;
     hd_tex_custom(n->geo->tex, n->geo->npoly, S->textures);
     for (u32 i = 0; i < n->geo->npoly; i++) if (n->geo->tex[i]) make_texture(n->geo->tex[i], S->textures);
     pthread_mutex_lock(&dead_mu); if (ndead) glDeleteTextures((GLsizei)ndead, dead); ndead = 0; pthread_mutex_unlock(&dead_mu);
     mesh_build(n->geo, disp, S, &m);
+    if (!began) began = now_ns();
     glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo);
     glBufferData(GL_ARRAY_BUFFER, (ptrdiff_t)(m.nv * sizeof *m.v), m.v, GL_STREAM_DRAW);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, (ptrdiff_t)(m.ni * sizeof *m.idx), m.idx, GL_STREAM_DRAW);
@@ -544,7 +558,6 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
         if (!own_depth) { float wc = zclear * 4096, z = (P0[14] / (wc > 1e-3f ? wc : 1e-3f) - ten(P0)) * .5f + .5f; zclear = z < 0 ? 0 : z > 1 ? 1 : z; }
     }
     if (gl_noise > 0 && wbuf) { own_depth = 1; zclear = (float)((cd * 0x200 + (cd == 0x7FFF ? 0x1FF : 0)) / 16777215.0); }
-    Prog scene = scenes[own_depth];
     glBindFramebuffer(GL_FRAMEBUFFER, f_a); glViewport(0, 0, w, h); glStencilMask(255);
     glClearBufferfv(GL_COLOR, 0, c0); glClearBufferfv(GL_COLOR, 1, a0); glClearBufferfi(GL_DEPTH_STENCIL, 0, zclear, 0);
     if (disp & 0x4000) {
@@ -558,17 +571,21 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
         glBindFramebuffer(GL_FRAMEBUFFER, f_a);
     }
 
-    glBindVertexArray(vao); glUseProgram(scene.p);
-    glUniformMatrix4fv(scene.u[U_L], 1, 0, L); glUniform1f(scene.u[U_BIAS], texel * 1.5f); glUniform1f(scene.u[U_SMAP], 1.0f / SUN);
-    glUniform3fv(scene.u[U_SUN], 1, sun); glUniform3fv(scene.u[U_SUNV], 1, sun); glUniform3fv(scene.u[U_ROLL], 1, m.roll);
     float light = m.light * 1.6f;                       /* the game darkens its colours at night: then the sun, or moon, casts less */
-    glUniform1f(scene.u[U_SHADE], cast ? S->strength * m.fade * (light > 1 ? 1 : light) : 0);
     float toon[96];
     for (int i = 0; i < 32; i++) { u32 c = rd16r(n->regs + 0x80 + 2 * i); toon[i * 3] = five(c); toon[i * 3 + 1] = five(c >> 5); toon[i * 3 + 2] = five(c >> 10); }
-    glUniform3fv(scene.u[U_TOON], 32, toon);
-    glUniform1i(scene.u[U_HIGH], disp >> 1 & 1);
-    glUniform1f(scene.u[U_REF], disp & 4 ? five(n->regs[0x40]) + .001f : .012f);
-    glUniform1f(scene.u[U_NOISE], gl_noise);
+    glBindVertexArray(vao);
+    Prog scene = scenes[own_depth];
+    for (int k = own_depth ? 1 : 2; k >= 0; k -= 2) {       /* the ones this picture is drawn with */
+        scene = scenes[k]; glUseProgram(scene.p);
+        glUniformMatrix4fv(scene.u[U_L], 1, 0, L); glUniform1f(scene.u[U_BIAS], texel * 1.5f); glUniform1f(scene.u[U_SMAP], 1.0f / SUN);
+        glUniform3fv(scene.u[U_SUN], 1, sun); glUniform3fv(scene.u[U_SUNV], 1, sun); glUniform3fv(scene.u[U_ROLL], 1, m.roll);
+        glUniform1f(scene.u[U_SHADE], cast ? S->strength * m.fade * (light > 1 ? 1 : light) : 0);
+        glUniform3fv(scene.u[U_TOON], 32, toon);
+        glUniform1i(scene.u[U_HIGH], disp >> 1 & 1);
+        glUniform1f(scene.u[U_REF], disp & 4 ? five(n->regs[0x40]) + .001f : .012f);
+        glUniform1f(scene.u[U_NOISE], gl_noise);
+    }
     bind(1, t_sun);
     glLineWidth((float)h / 192.0f);
     int late = 0, edges = disp >> 5 & 1;
@@ -602,6 +619,9 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
         if (cast && m.fade > .98f && (q->attr >> 4 & 3) == 3 && q->dark) continue;            /* the game's own, where the sun casts better ones */
         u32 alpha = q->attr >> 16 & 31, mode = q->attr >> 4 & 3, id = q->attr >> 24 & 63;
         int line = q->flat >> 1 & 1;
+        /* nothing in it to see through: no alpha is asked for */
+        int whole = !own_depth && !q->late && !line && mode != 3 && q->seam != 1 && alpha == 31 && (!q->tex || (q->tex->cutout && !q->tex->holes && !q->tex->lv[0])) && (!(disp & 4) || (n->regs[0x40] & 31) < 31);
+        if (scene.p != scenes[whole ? 2 : own_depth].p) { scene = scenes[whole ? 2 : own_depth]; glUseProgram(scene.p); }
         glUniformMatrix4fv(scene.u[U_P], 1, 0, m.proj[q->proj]);
         /* the viewport on the wider picture */
         float x1 = (float)(q->viewport & 255), y1 = (float)(q->viewport >> 8 & 255), vw = (float)(q->viewport >> 16 & 255) - x1 + 1, vh = (float)(q->viewport >> 24) - y1 + 1;
@@ -767,7 +787,7 @@ static float width_of(const HdSnap *n, const HdSettings *S, int e, int screen, i
 static void room(const HdSettings *S, float ex, int w, int h, int *W, int *H) {
     static const float more[5] = {1, .7f, 1, 1.5f, 2};
     float s = (float)w / (ex * 2) < (float)h / 192 ? (float)w / (ex * 2) : (float)h / 192;
-    s *= more[S->scale < 1 || S->scale > 4 ? 2 : S->scale];
+    s *= S->percent ? (float)S->percent / 100 : more[S->scale < 1 || S->scale > 4 ? 2 : S->scale];
     if (s > 2160 / 192.0f) s = 2160 / 192.0f;
     if (s < 1) s = 1;
     *W = (int)(ex * 2 * s) & ~3; *H = (int)(192 * s) & ~3;
@@ -812,6 +832,7 @@ int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) 
     if (pw > w) pw = w;
     if (ph > h) ph = h;
     clock_read(); clock_in();
+    if (!began) began = now_ns();
     glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_SCISSOR_TEST); glColorMask(1, 1, 1, 1);
     if (pic[screen].w != pw || pic[screen].h != ph) {
         if (pic[screen].t) glDeleteTextures(1, &pic[screen].t);

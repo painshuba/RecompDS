@@ -458,28 +458,13 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
         tiles.add(tile("Resume", "", true, this::back));
         tiles.add(tile("Save state", "", false, () -> open(statesPage(true))));
         tiles.add(tile("Load state", "", false, () -> open(statesPage(false))));
-        tiles.add(tile("Fast forward", fast ? "On" : "Off", false, () -> { setFast(!fast); closeMenu(); }));
-        tiles.add(tile("Swap screens", "", false, () -> { swapScreens(); closeMenu(); }));
         tiles.add(tile("Remaster", remastered() ? "On" : "Off", false, () -> { otherPicture(); closeMenu(); }));
-        tiles.add(tile("Remaster settings", "", false, () -> {
-            SettingsView v = new SettingsView(look, title, all, set, true, this::apply, null);
-            v.own("Remaster");
-            v.setBackgroundColor(look.back);
-            open(v);
-        }));
-        tiles.add(tile("Screenshot", "", false, () -> { screenshot(); closeMenu(); }));
         tiles.add(tile("Settings", "", false, () -> {
             SettingsView v = new SettingsView(look, title, all, set, true, this::apply, null);
             v.setBackgroundColor(look.back);
             open(v);
         }));
-        tiles.add(tile("Cheats", "", false, () -> { CheatsView v = new CheatsView(look, game, this::cheats); v.setBackgroundColor(look.back); open(v); }));
-        tiles.add(tile(lid ? "Open the lid" : "Close the lid", "", false, () -> { shortcut("lid"); closeMenu(); }));
-        tiles.add(tile("Reset", "", false, () -> confirm("Reset the game?", "It starts from the beginning, with what you saved in it.", "Reset", () -> {
-            String e = Native.state(Native.RESET, "");
-            if (e != null) say("That did not work: " + e + ".");
-            closeMenu();
-        })));
+        tiles.add(tile("Screenshot", "", false, () -> { screenshot(); closeMenu(); }));
         tiles.add(tile("Quit", "", false, () -> { if (set.on("autoSave")) finish(); else confirm("Quit the game?", "What you did since you last saved in the game is lost.", "Quit", this::finish); }));
         boolean broad = getResources().getConfiguration().screenWidthDp >= 560;
         rows(body, tiles, broad ? 3 : 2, 8);

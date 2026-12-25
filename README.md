@@ -56,6 +56,9 @@ Android asks for "All files access" for this. Compiled code in such a folder is 
 
 ## Playing
 
+Back opens the menu: resume, save state, load state, Remaster on or off, settings, screenshot, quit. Settings changed there are for the game being played; the library's own Settings are
+what every game starts from. Fast forward, swapping the screens and closing the lid are on buttons (Settings > Controls), and cheats are under a game's options in the library.
+
 The D-pad or left stick moves through the menus, A chooses and B goes back.
 
 
@@ -81,14 +84,15 @@ one large, one above the other, or one at a time. Filters: sharp, smooth, LCD gr
 ## Picture
 
 TwinNative draws the picture, with everything under **Settings > Graphics**. **Remaster** is a switch on top of that, for all games or one: in **Settings > Remaster**, and in the
-game's menu (or on a button of your choice), where it changes over at once. Frame rate, screen shaders, filters and quick pictures work the same with it on or off.
+game's menu (or on a button of your choice), where it changes over at once for that game. Frame rate, screen shaders, filters and quick pictures work the same with it on or off.
 
 ### Remaster
 
-**Settings > Remaster**, or *Remaster settings* in the game's menu:
+**Settings > Remaster**, also in the menu while a game stands behind it:
 
 - **Remaster**: on or off.
-- **Detail**: normal (the display's own resolution), high or highest.
+- **Detail**: normal (the display's own resolution), high or highest. With "Lower it when needed" on, the resolution eases off in small steps while the graphics chip can't
+  keep up, and "Show speed: Everything" says so.
 - **Textures**: original, smooth or painted. They are enlarged by the graphics chip in the frame that first shows them, and kept as PNG.
 - **Round off text and sprites.**
 - **Sun shadows**, **contact shading**, **rounder models**, and **widescreen 3D**, a switch each. For wide screen on the large display in a game with its 3D on the

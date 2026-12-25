@@ -65,6 +65,7 @@ void hires_rest(Hires *h);           /* nothing was painted for a while: keep no
 int hires_straight(Hires *h);        /* `hardware` works */
 /* -1: the graphics chip was asked for and can't; 0: not used; 1: used. ms: its time for a picture, 0 when not known. The drawing thread only. */
 int hires_gpu(Hires *h, double *ms, const char **name);
+s64 hires_began(Hires *h);               /* the drawing thread: when the chip got the first of a remastered picture's work, since the last call; 0: none */
 int hires_remastered(Hires *h);          /* -1: not on this device; 0: not tried yet; 1: it works. Any thread */
 /* For the display: 3D frames a second the game makes (0: no 3D), and what share of its polygons were followed. */
 void hires_info(Hires *h, int *fps3d, int *matched_pct);

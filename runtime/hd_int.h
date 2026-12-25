@@ -98,6 +98,7 @@ typedef struct { u32 tex; int w, h; } HdPicture;                    /* its first
 int hdgl_screen(const HdSnap *n, const HdSettings *set, int screen, int w, int h);      /* 0 when it failed */
 HdPicture hdgl_picture(int screen);
 double hdgl_spent(void);                                /* the chip's time since the last call, in ms */
+s64 hdgl_began(void);                                   /* when the chip was given the first of what was drawn since the last call; 0: nothing */
 void gl_forget(u32 name);                               /* a texture's name to delete; any thread */
 
 /* gpu3d_render.c */

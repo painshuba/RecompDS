@@ -13,6 +13,8 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/sync_file.h>
+#include <sys/ioctl.h>
 #include <math.h>
 #include <jni.h>
 #include <pthread.h>
@@ -248,6 +250,35 @@ static void fill(int i, HiresImage img, u32 *px, int stride, int size, int fx, i
  * two, now a little more and now less, and would come one refresh late now and then. So each goes out when the next one is begun: they are all
  * equally late. The drawing thread only. */
 static int evenly;
+/* How long the graphics chip really takes for a remastered picture. Its own timer leaves much out on a chip that works in tiles: at the highest
+ * detail it said 7 ms while pictures piled up. So the fence of each picture tells when it was done. The drawing thread only. */
+static struct { struct { int fd; s64 began; } wait[8]; int n, fd; s64 last; double ns, behind; } chip = {.fd = -1};     /* fd: this round's; ns: on average; behind: how often one wasn't done when the next was begun, 0 to 1 */
+static s64 fence_done(int fd) {             /* 0: not yet */
+    struct pollfd p = {fd, POLLIN, 0};
+    if (poll(&p, 1, 0) == 0) return 0;
+    struct sync_fence_info f[8];
+    struct sync_file_info i = {.num_fences = 8, .sync_fence_info = (__u64)(uintptr_t)f};
+    s64 t = 0;
+    if (!ioctl(fd, SYNC_IOC_FILE_INFO, &i)) for (u32 k = 0; k < i.num_fences && k < 8; k++) if ((s64)f[k].timestamp_ns > t) t = (s64)f[k].timestamp_ns;
+    return t ? t : now_ns();
+}
+static void chip_drop(void) { close(chip.wait[0].fd); chip.n--; memmove(chip.wait, chip.wait + 1, (size_t)chip.n * sizeof *chip.wait); }
+static void chip_read(int next) {           /* next: another picture is begun now */
+    while (chip.n) {
+        s64 t = fence_done(chip.wait[0].fd), from = chip.wait[0].began > chip.last ? chip.wait[0].began : chip.last;
+        if (!t) break;
+        if (t > from && t - from < 500000000) chip.ns = chip.ns ? chip.ns + ((double)(t - from) - chip.ns) * 0.12 : (double)(t - from);
+        chip.last = t;
+        chip_drop();
+    }
+    if (next) chip.behind += ((chip.n > 0) - chip.behind) * 0.05;
+}
+static void chip_watch(s64 began) {         /* this round's picture is on its way */
+    if (chip.fd < 0) return;
+    if (!began) { close(chip.fd); chip.fd = -1; return; }
+    if (chip.n == 8) chip_drop();
+    chip.wait[chip.n].fd = chip.fd; chip.wait[chip.n++].began = began; chip.fd = -1;
+}
 /* How many a second are really drawn. Those that can't be made in time in most cases are worse than fewer that can: 92 a second on a display of 120
  * stutter, 60 don't. After a while the higher number is tried again. */
 static struct { int hz, asked, n, late, calm, wait; } even = {.wait = 1200};
@@ -296,7 +327,11 @@ static int blit(int i, HiresImage img, float rate, s64 born, int prompt) {
                 HiresPaint p = how(i, img, size, fx, fit, pw, ph);
                 p.hardware = win[i].d->buf[k].b; p.fence = &fence;
                 chip_painted = 1;
-                if (hires_paint(hi, &p)) { direct_end(win[i].d, k, to, rate, born, fence, evenly && !prompt); return 1; }
+                if (hires_paint(hi, &p)) {
+                    if (img.gpu == 2 && fence >= 0) { if (chip.fd >= 0) close(chip.fd); chip.fd = fcntl(fence, F_DUPFD_CLOEXEC, 0); }
+                    direct_end(win[i].d, k, to, rate, born, fence, evenly && !prompt);
+                    return 1;
+                }
                 if (fence >= 0) close(fence);
                 direct_cancel(win[i].d, k);
                 fprintf(stderr, "screen %d: the graphics chip's picture is copied\n", i);
@@ -372,21 +407,33 @@ static s64 next_vsync(AChoreographer *c, int tell) {
     return vsync_at ? vsync_at : now_ns();
 }
 
+static int percent(int size);
 static HiresOptions options(int remaster, int size, int hz) {
     HiresOptions o = {.scale = atomic_load(&opt_scale), .smooth = hz, .soften = atomic_load(&opt_soften), .gpu = atomic_load(&opt_gpu), .textures = atomic_load(&opt_textures), .remaster = remaster};
     if (!remaster) { o.scale = size; return o; }
     pthread_mutex_lock(&frame_mu); o.hd = opt_hd; pthread_mutex_unlock(&frame_mu);
-    o.hd.scale = size;
+    o.hd.percent = percent(size);
     pthread_mutex_lock(&win_mu); for (int i = 0; i < 2; i++) space(i, &o.view[i][0], &o.view[i][1]); pthread_mutex_unlock(&win_mu);
     return o;
 }
-/* The size a picture is drawn at: 1 to 8 times the DS's, or a remastered one's detail. */
-static int wanted(int remaster) { if (!remaster) return atomic_load(&opt_scale); pthread_mutex_lock(&frame_mu); int d = opt_hd.scale; pthread_mutex_unlock(&frame_mu); return d; }
+/* The size a picture is drawn at: 1 to 8 times the DS's; or for a remastered one a step, of which each detail has some, the highest being all of it. In percent
+ * of the display's resolution: up to 100 with smoothed edges, and so is all of `high`. */
+static const int steps[5][6] = {{0}, {1, 70}, {3, 70, 85, 100}, {5, 70, 85, 100, 125, 150}, {5, 70, 100, 140, 170, 200}};     /* how many; then they */
+static int detail(void) { pthread_mutex_lock(&frame_mu); int d = opt_hd.scale; pthread_mutex_unlock(&frame_mu); return d < 1 || d > 4 ? 2 : d; }
+static int percent(int size) { const int *t = steps[detail()]; return t[size < 1 ? 1 : size > t[0] ? t[0] : size]; }
+static int wanted(int remaster) { return remaster ? steps[detail()][0] : atomic_load(&opt_scale); }
 static int softened(int remaster) { if (!remaster) return atomic_load(&opt_soften); pthread_mutex_lock(&frame_mu); int d = opt_hd.smooth2d; pthread_mutex_unlock(&frame_mu); return d; }
 static double more(int remaster, int size) {     /* how much more there is to draw one size up */
-    static const double r[5] = {1, .7, 1, 1.5, 2};
-    double k = remaster ? r[size + 1 > 4 ? 4 : size + 1] / r[size > 4 ? 4 : size] : (double)(size + 1) / size;
+    double k = remaster ? (double)percent(size + 1) / percent(size) : (double)(size + 1) / size;
     return k * k;
+}
+/* One size less when a picture takes too long, and back up when there is room. ns: what one takes, on average since the last change. */
+typedef struct { int size, asked, count, wait; double cost; } Fit;
+static void fit(Fit *f, int remaster, int want, int patience, double ns, double due, double behind) {
+    f->cost = f->count++ ? f->cost + (ns - f->cost) * 0.1 : ns;
+    int late = f->cost > due * (remaster ? 0.88 : 0.95) || (remaster && behind > 0.3);
+    if (f->count > patience && late && f->size > (remaster ? 1 : 2)) { f->size--; f->count = 0; f->wait = f->wait < 1800 ? f->wait * 2 : f->wait; }
+    else if (f->count > f->wait && !late && f->size < want && f->cost * more(remaster, f->size) < due * 0.75) { f->size++; f->count = 0; }
 }
 
 /* the screens that are the DS's own picture, ahead of everything that takes longer */
@@ -434,7 +481,7 @@ static void *present(void *arg) {
     static HiresImage img[2];
     u32 seen = 0, seen_ahead = 0; s64 born = 0, early = 0; int told = 0;       /* early: the processor's time for a layer drawn ahead */
     int flat[2] = {0, 0};                   /* no 3D on this screen in the last picture: it needs nothing drawn anew and need not wait */
-    int size = 0, asked = 0, count = 0, wait = 120; double cost = 0;      /* the size in use, the one it follows, pictures since the last change, how long before trying a larger one; ns a picture */
+    Fit now_fit = {0, 0, 0, 120, 0};        /* the size in use, the one it follows, pictures since the last change, how long before trying a larger one */
     double tick = 1e9 / 60; s64 last_tick = 0;      /* what the upper display really refreshes at, whatever was asked of it */
     int unused = 0;                         /* rounds without a picture from the graphics chip */
     int was = 0, pics = 0; s64 drawn = 0, mark = now_ns(), busy = 0;
@@ -467,6 +514,7 @@ static void *present(void *arg) {
             if (now - drawn < 1000000000LL / hz - 3000000) continue;        /* the display is faster than asked for */
             since = drawn ? (double)(now - drawn) : 0;
             drawn = now;
+            if (remaster) chip_read(1);
             go_now();
             evenly = remaster;
         } else {
@@ -483,7 +531,7 @@ static void *present(void *arg) {
             now = now_ns();
             drawn = 0;
             if (only && atomic_load(&running)) {        /* the picture's 3D, while the machine makes the rest of it */
-                if (on) { HiresOptions o = options(remaster, size, hz); if (size && hires_ahead(atomic_load(&hires), &o)) early = now_ns() - now; }
+                if (on && now_fit.size) { HiresOptions o = options(remaster, now_fit.size, hz); if (hires_ahead(atomic_load(&hires), &o)) early = now_ns() - now; }
                 continue;
             }
         }
@@ -499,10 +547,10 @@ static void *present(void *arg) {
         int plain = on && !softened(remaster);
         if (plain && came) flats(mine, flat, now, born);
         if (on) {
-            int want = wanted(remaster), key = want + remaster * 100;
-            if (key != asked || !atomic_load(&opt_adapt)) { asked = key; size = want; count = 0; wait = 120; cost = 0; }
-            atomic_store(&now_scale, size);
-            HiresOptions o = options(remaster, size, hz);
+            int want = wanted(remaster), key = remaster ? 100 + detail() : want;
+            if (key != now_fit.asked || !atomic_load(&opt_adapt)) now_fit = (Fit){want, key, 0, 120, 0};
+            atomic_store(&now_scale, remaster ? percent(now_fit.size) : now_fit.size);
+            HiresOptions o = options(remaster, now_fit.size, hz);
             fresh = hires_draw(atomic_load(&hires), now, &o, img) || !was;
             if (!img[0].px && !img[0].gpu) continue;
         } else for (int i = 0; i < 2; i++) img[i] = (HiresImage){mine[i], 1, 0};
@@ -521,15 +569,19 @@ static void *present(void *arg) {
         if (fresh) { pics++; busy += t1 - t0 + early; }
         int drew = hz || early;
         double chip_ms = 0; const char *chip_name;
-        int chip = on ? hires_gpu(atomic_load(&hires), &chip_ms, &chip_name) : 0, by_chip = on && (img[0].gpu || img[1].gpu);
+        int has = on ? hires_gpu(atomic_load(&hires), &chip_ms, &chip_name) : 0, by_chip = on && (img[0].gpu || img[1].gpu);
         if (chip_painted) unused = chip_painted = 0; else if (atomic_load(&hires) && ++unused == 20) hires_rest(atomic_load(&hires));
-        atomic_store(&gpu_on, chip < 0 ? -1 : by_chip); atomic_store(&gpu_us, (int)(chip_ms * 1000));
-        if ((by_chip ? fresh && chip_ms > 0 : drew) && on && img[0].scale + img[1].scale > 2 && asked > 1) {
+        if (remaster) {
+            chip_watch(hires_began(atomic_load(&hires))); chip_read(0);
+            if (chip.ns > chip_ms * 1e6) chip_ms = chip.ns * 1e-6;
+        }
+        atomic_store(&gpu_on, has < 0 ? -1 : by_chip); atomic_store(&gpu_us, (int)(chip_ms * 1000));
+        if ((by_chip ? fresh && chip_ms > 0 : drew) && on && img[0].scale + img[1].scale > 2 && now_fit.asked > 1) {
             double due = 1e9 / (hz ? hz : 60), t = by_chip ? chip_ms * 1e6 : (double)(t1 - t0 + early);
             if (hz && tick > due) due = tick;
-            cost = count++ ? cost + (t - cost) * 0.1 : t;
-            if (count > (by_chip ? 45 : 15) && cost > due * 0.95 && size > (remaster ? 1 : 2)) { size--; count = 0; wait = wait < 1800 ? wait * 2 : wait; }
-            else if (count > wait && size < asked % 100 && cost * more(remaster, size) < due * 0.75) { size++; count = 0; }
+            int before = now_fit.size;
+            fit(&now_fit, remaster, wanted(remaster), by_chip ? 45 : 15, t, due, chip.behind);
+            if (now_fit.size != before) chip.behind = chip.ns = 0;         /* what the other size left waiting says nothing about this one */
         }
         if (since > 0 && remaster) { int top = win[0].w ? win[0].hz : 60; rate_seen(since, 1e9 / (hz < top ? hz : top), chip_ms * 1e6); }
         if (hz) hint_work(&draw_hint, 1000000000LL / hz, t1 - t0);
@@ -792,7 +844,7 @@ static void *machine(void *arg) {
                 if (hi) {
                     int f3, pct;
                     hires_info(atomic_load(&hires), &f3, &pct);
-                    fprintf(stderr, "picture: %s%dx of %dx, chip %d (%.1f ms), smooth %d, soften %d: %.1f pictures a second, %.1f ms each; the game's 3D %d a second, %d%% followed\n", want_remaster() ? "remastered, " : "", atomic_load(&now_scale), want_remaster() ? wanted(1) : atomic_load(&opt_scale), atomic_load(&gpu_on), atomic_load(&gpu_us) / 1000.0, atomic_load(&opt_smooth),
+                    fprintf(stderr, "picture: %s%d of %d, chip %d (%.1f ms), smooth %d, soften %d: %.1f pictures a second, %.1f ms each; the game's 3D %d a second, %d%% followed\n", want_remaster() ? "remastered, " : "", atomic_load(&now_scale), want_remaster() ? steps[detail()][steps[detail()][0]] : atomic_load(&opt_scale), atomic_load(&gpu_on), atomic_load(&gpu_us) / 1000.0, atomic_load(&opt_smooth),
                             atomic_load(&opt_soften), atomic_load(&pic_fps10) / 10.0, atomic_load(&pic_ms10) / 10.0, f3, pct);
                 }
                 fprintf(stderr, "frame %u: %.1f fps, %.0f%% of a frame, worst %.1f ms, %lld late, interpreted %llu + %llu\n", n, atomic_load(&fps10) / 10.0, atomic_load(&load10) / 10.0,
@@ -1071,9 +1123,11 @@ FN(jstring, stats)(JNIEnv *e, jclass k) {
             char by[40] = "CPU";
             if (atomic_load(&gpu_on) > 0) snprintf(by, sizeof by, "GPU %.1f ms", atomic_load(&gpu_us) / 1000.0);
             else if (atomic_load(&opt_gpu)) snprintf(by, sizeof by, "%s", atomic_load(&gpu_on) < 0 ? "CPU, the GPU can't" : "2D");
-            char what[60];
-            static const char *const detail[5] = {"", "below normal", "normal", "high", "highest"};
-            if (want_remaster()) snprintf(what, sizeof what, "remaster, %s detail, %u textures", detail[atomic_load(&now_scale) & 3 ? atomic_load(&now_scale) & 3 : 4], hd_textures());
+            char what[110];
+            static const char *const names[5] = {"", "low", "normal", "high", "highest"};
+            int d = detail(), full = steps[d][steps[d][0]], now = atomic_load(&now_scale); char less[40] = "";
+            if (now < full) snprintf(less, sizeof less, ", eased to %d%% of it", now * 100 / full);
+            if (want_remaster()) snprintf(what, sizeof what, "remaster, %s detail%s, %u textures", names[d], less, hd_textures());
             else snprintf(what, sizeof what, "picture %dx%s", atomic_load(&now_scale), atomic_load(&opt_remaster) ? " (the GPU can't remaster)" : "");
             char of[40] = "";
             if (atomic_load(&opt_smooth)) snprintf(of, sizeof of, atomic_load(&even_hz) < atomic_load(&opt_smooth) ? " (held at %d, %d is too much)" : " of %d", atomic_load(&even_hz), atomic_load(&opt_smooth));

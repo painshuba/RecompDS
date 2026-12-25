@@ -25,6 +25,7 @@ typedef struct {
 enum { HD_TEX_ORIGINAL, HD_TEX_SMOOTH, HD_TEX_PAINTED };
 typedef struct {
     int scale;                  /* 1 to 4: 0.7, 1, 1.5 or 2 times the screen's own resolution */
+    int percent;                /* or this much of it, when not 0: a step below what `scale` asks for */
     int textures;               /* HD_TEX_* */
     int smooth2d;               /* round off the steps in sprites, backgrounds and text */
     int shading;                /* contact shading and a light edge */
