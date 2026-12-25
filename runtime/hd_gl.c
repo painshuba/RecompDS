@@ -146,7 +146,7 @@ static const char fs_grow[] = HEAD
 " uint kh=key(H),kv=key(V);o=(kh==kv&&kv!=key(V2)&&kh!=key(H2))?H:e;}";
 
 static const char fs_screen[] = HEAD
-"out vec4 o;uniform usampler2D rec,line,idx;uniform sampler2D c3,blur;uniform vec4 v;uniform vec2 ext;uniform float side3;uniform int smooth2,has3,old;\n"
+"out vec4 o;uniform usampler2D rec,line,idx;uniform sampler2D c3,blur;uniform vec4 v;uniform vec2 ext;uniform float side3,whole;uniform int smooth2,has3,old;\n"
 "vec3 c5(uint c){vec3 k=vec3(float(c&31u),float((c>>5)&31u),float((c>>10)&31u));return floor(k*8.+k/4.)/255.;}\n"
 "vec3 show(uvec2 r,uvec4 H,vec4 t){\n"
 " uint id1=r.y&255u,id2=(r.y>>8)&255u,ps=(r.y>>16)&255u,fl=r.y>>24;vec3 c1=c5(r.x),c2=c5(r.x>>16);bool d3=false;float a=t.a;\n"
@@ -171,10 +171,13 @@ static const char fs_screen[] = HEAD
 "  k=clamp(k,ivec2(0),ivec2(256,192)*int(q)-1);vec3 c;\n"
 "  {if(q>1.){uint j=texelFetch(idx,k,0).r;k=ivec2(int(j&255u),int(j>>8));}uvec2 R=texelFetch(rec,k,0).xy;\n"
 /* beside the DS's own picture: a plain bar goes on, but part of a drawing would be drawn out into stripes: there the 3D goes on, whatever lies before it */
-"   if(abs(d.x-128.)>128.&&has3==1&&(R.y>>16&255u)!=0u){uvec2 J=texelFetch(rec,ivec2(k.x<128?k.x+5:k.x-5,k.y),0).xy;bool bar=(R.y&255u)==5u&&(R.y>>16&255u)==3u;if((!bar&&(R.y>>24&13u)!=0u)||J.x!=R.x||J.y!=R.y)R.y&=0xFF00FFFFu;}\n"
+/* A veil that a menu or a visor draws over everything goes on as well: all the way when it covers the whole height, else fading out. */
+"   float veil=0.;if(abs(d.x-128.)>128.&&has3==1&&(R.y>>16&255u)!=0u){uvec2 J=texelFetch(rec,ivec2(k.x<128?k.x+5:k.x-5,k.y),0).xy;uint B=H.x,i1=R.y&255u,fl=R.y>>24;\n"
+"    bool same=J.x==R.x&&((J.y^R.y)&0xFDFFFFFFu)==0u,bar=i1==5u&&(R.y>>16&255u)==3u,thin=(R.y>>16&255u)==1u&&((B>>8)&1u)!=0u&&((i1==4u&&(fl&12u)!=0u)||((fl&1u)!=0u&&((H.y>>1)&3u)==1u&&((B>>i1)&1u)!=0u));\n"
+"    if(same&&thin)veil=mix(1.-smoothstep(0.,60.,abs(d.x-128.)-128.),1.,whole);if(!(same&&bar)&&(veil<=0.||!thin))R.y&=0xFF00FFFFu;}\n"
 /* some games hide the outermost column of the 3D, which is seen on no DS but would be a black line in the middle of this picture */
-"   else if(ext.x>128.&&abs(d.x-128.)>125.&&has3==1&&(R.y&0xFF00FFu)==0x30005u){uvec2 J=texelFetch(rec,ivec2(k.x<128?k.x+5:k.x-5,k.y),0).xy;if((J.y>>16&255u)==0u)R=J;}\n"
-"   c=show(R,H,t);}\n"
+"   else if(ext.x>128.&&abs(d.x-128.)<=128.&&abs(d.x-128.)>125.&&has3==1&&(R.y&0xFF00FFu)==0x30005u){uvec2 J=texelFetch(rec,ivec2(k.x<128?k.x+5:k.x-5,k.y),0).xy;if((J.y>>16&255u)==0u)R=J;}\n"
+"   c=show(R,H,t);if(veil>0.&&veil<1.)c=mix(show(uvec2(R.x,R.y&0xFF00FFFFu),H,t),c,veil);}\n"
 "  s+=c*m;}\n"
 /* where there is no 3D to go on with, a soft copy of the picture fills the sides */
 /* ... while the last of it goes, if it has just stopped */
@@ -495,7 +498,7 @@ static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L
     for (u32 i = 0; i < n; i++) if (seen[i].w <= cut || !cut) for (int x = 0; x < 2; x++) { if (seen[i].lo[x] < lo[x]) lo[x] = seen[i].lo[x]; if (seen[i].hi[x] > hi[x]) hi[x] = seen[i].hi[x]; }
     float sx = hi[0] - lo[0], sy = hi[1] - lo[1], sz = hi[2] - lo[2];
     if (sx <= 0 || sy <= 0 || sz <= 0) return 0;
-    /* In steps, so that someone who walks does not move the map a little under everything else's shadow: the size by quarters of a doubling, with
+    /* In steps, so that someone who walks does not move the map a little under everything else's shadow: the size by halves of a doubling, with
      * room to shrink before it does, and the place by whole texels. */
     static float all_was[2][2], last[2];
     float *was = all_was[which_view];
@@ -506,8 +509,8 @@ static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L
         home[0] = (float)(gone[0] * r[0] + gone[1] * r[2]); home[1] = (float)(gone[0] * u[0] + gone[1] * u[2]);
     } else for (int k = 0; k < 3; k++) { home[0] += m->home[k] * r[k]; home[1] += m->home[k] * u[k]; }
     for (int i = 0; i < 2; i++) {
-        float *v = i ? &sy : &sx, step = exp2f(ceilf(log2f(*v * 1.02f) * 4) / 4);
-        if (step < was[i] && *v > was[i] * .5f) step = was[i];
+        float *v = i ? &sy : &sx, step = exp2f(ceilf(log2f(*v * 1.02f) * 2) / 2);
+        if (step < was[i] && *v > was[i] * .45f) step = was[i];
         hd_moved[i] += was[i] != step;
         was[i] = *v = step;
         float t = step / SUN, o = home[i] - floorf(home[i] / t) * t, c = floorf(((hi[i] + lo[i]) / 2 - o) / t) * t + o;
@@ -775,7 +778,7 @@ static int engine_of(const HdSnap *n, int screen, int *is3d) {
 /* Whether a screen's 3D can go on at its sides: not where it does not reach the edge itself (a level drawn in 2D with figures in 3D, a small window). What
  * lies before it does not matter: a menu that opens must not change the picture round it. The answer changes over some frames, never at once:
  * 0 to 1, how much of the sides is 3D. */
-static struct { u32 at, since; int wide, known; float side; } was[2];
+static struct { u32 at, since; int wide, known; float side, veil; } was[2];
 static float sides(const HdSnap *n, int e, int screen, int is3d) {
     if (was[screen].known && n->frame == was[screen].at) return was[screen].side;
     int flat = 0;
@@ -814,15 +817,22 @@ static float sides(const HdSnap *n, int e, int screen, int is3d) {
             }
         }
     }
+    /* a veil over the 3D at both edges, on nearly every line? */
+    int thin = 0;
+    for (int y = 0; y < 192; y++) for (int k = 0; k < 2; k++) {
+        const HdRec *r = &n->rec[e][y][k ? 255 : 0], *q = &n->rec[e][y][k ? 250 : 5]; const HdLine *l = &n->line[e][y];
+        thin += r->pos3d == 1 && r->c1 == q->c1 && r->id1 == q->id1 && (l->bldcnt >> 8 & 1) && ((r->id1 == 4 && (r->fl & (HD_SEMI | HD_OBJALPHA))) || ((r->fl & HD_FX) && l->effect == 1 && (l->bldcnt >> r->id1 & 1)));
+    }
     int drawn = 0;
     for (int s = 0; s < 192; s++) drawn += row[0][s] + row[1][s];
     int limit = was[screen].wide ? 192 : 134, now = is3d && flat < limit && drawn < limit + 130;
     u32 gone = n->frame - was[screen].at;
-    if (!was[screen].known || gone > 20) { was[screen].wide = now; was[screen].side = (float)now; was[screen].since = n->frame; }
+    if (!was[screen].known || gone > 20) { was[screen].wide = now; was[screen].side = (float)now; was[screen].veil = thin > 340; was[screen].since = n->frame; }
     else {
         if (now == was[screen].wide) was[screen].since = n->frame;
         else if (n->frame - was[screen].since >= 4) { was[screen].wide = now; was[screen].since = n->frame; }
         float to = (float)was[screen].wide, by = (float)gone / 12;
+        was[screen].veil = thin > 340 ? fminf(was[screen].veil + by, 1) : fmaxf(was[screen].veil - by, 0);
         was[screen].side = was[screen].side < to ? fminf(was[screen].side + by, to) : fmaxf(was[screen].side - by, to);
     }
     was[screen].known = 1; was[screen].at = n->frame;
@@ -871,7 +881,7 @@ int hdgl_layer(HdSnap *n, const HdSettings *S, int screen, int w, int h, int ahe
 }
 
 /* ---- a screen, 2D and 3D together ---- */
-static struct { GLuint t, f; int w, h, there, e; u32 layer; float side, ex; int old, soft2, three; GLuint small, soft, fsmall, fsoft; int begun; } pic[2];
+static struct { GLuint t, f; int w, h, there, e; u32 layer; float side, ex, veil; int old, soft2, three; GLuint small, soft, fsmall, fsoft; int begun; } pic[2];
 HdPicture hdgl_picture(int i) { return (HdPicture){pic[i & 1].t, pic[i & 1].w, pic[i & 1].h}; }
 int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) {
     int is3d, e = engine_of(n, screen, &is3d), any = 0, bad = 0;
@@ -899,14 +909,14 @@ int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) 
     }
     int news = notes(n, e, S);
     /* a screen where nothing has changed keeps its picture; the soft sides need some more to settle */
-    if (!news && pic[screen].there > 24 && pic[screen].e == e && pic[screen].layer == (t3 || old ? layers : 0) && pic[screen].side == side && pic[screen].ex == ex && pic[screen].old == old && pic[screen].soft2 == S->smooth2d && pic[screen].three == (t3 != 0)) { clock_out(); return 1; }
-    if (news || pic[screen].e != e || pic[screen].layer != (t3 || old ? layers : 0) || pic[screen].side != side || pic[screen].ex != ex || pic[screen].old != old || pic[screen].soft2 != S->smooth2d || pic[screen].three != (t3 != 0)) pic[screen].there = side < 1 ? 0 : 24;
-    pic[screen].there++; pic[screen].e = e; pic[screen].layer = t3 || old ? layers : 0; pic[screen].side = side; pic[screen].ex = ex; pic[screen].old = old; pic[screen].soft2 = S->smooth2d; pic[screen].three = t3 != 0;
+    if (!news && pic[screen].there > 24 && pic[screen].e == e && pic[screen].layer == (t3 || old ? layers : 0) && pic[screen].side == side && pic[screen].veil == was[screen].veil && pic[screen].ex == ex && pic[screen].old == old && pic[screen].soft2 == S->smooth2d && pic[screen].three == (t3 != 0)) { clock_out(); return 1; }
+    if (news || pic[screen].e != e || pic[screen].layer != (t3 || old ? layers : 0) || pic[screen].side != side || pic[screen].veil != was[screen].veil || pic[screen].ex != ex || pic[screen].old != old || pic[screen].soft2 != S->smooth2d || pic[screen].three != (t3 != 0)) pic[screen].there = side < 1 ? 0 : 24;
+    pic[screen].there++; pic[screen].e = e; pic[screen].layer = t3 || old ? layers : 0; pic[screen].side = side; pic[screen].veil = was[screen].veil; pic[screen].ex = ex; pic[screen].old = old; pic[screen].soft2 = S->smooth2d; pic[screen].three = t3 != 0;
     int again = ex > 128 && side < 1 && !pic[screen].begun;      /* the first one with such sides has no picture before it to take them from */
 draw:
     full(pic[screen].f, pw, ph, p_screen);
     bind(0, t_rec[e]); bind(1, t_line[e]); bind(2, t_i2[e]); bind(3, t3 ? t3 : old ? t_three : t_white); glUniform1i(uni(p_screen, "old"), old); bind(4, pic[screen].soft ? pic[screen].soft : t_white);
-    glUniform1f(uni(p_screen, "side3"), side);
+    glUniform1f(uni(p_screen, "side3"), side); glUniform1f(uni(p_screen, "whole"), was[screen].veil);
     glUniform4f(uni(p_screen, "v"), (float)pw / 2, (float)ph / 2, (float)ph / 192, 0); glUniform2f(uni(p_screen, "ext"), ex, ext3 > 0 ? ext3 : 128);
     glUniform1i(uni(p_screen, "smooth2"), S->smooth2d); glUniform1i(uni(p_screen, "has3"), t3 != 0);
     glDrawArrays(GL_TRIANGLES, 0, 3);

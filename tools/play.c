@@ -145,6 +145,20 @@ int main(int argc, char **argv) {
             printf("%u runs, %u triangles, %u corners:", m->nrun, tris, m->nv); for (int k = 0; k < 10; k++) printf(" %s %u (%u alone)", nm[k], c[k], one[k]); printf("\n"); (void)big;
         }
         else if (sscanf(l, "both %499s", a) == 1) for (x = 0; x < 2; x++) { snprintf(b, sizeof b, "%s_%d.png", a, x); hd(b, x); }       /* the pictures there are, both screens */
+        else if (sscanf(l, "roam %d %d", &x, &y) == 2) {       /* N frames of random play, from the seed Y: how often something about the light or a shape changes at once */
+            static const char *const mv[] = {"U", "U", "UE", "UW", "E", "W", "D", "Ua", "Ub", "a", "b", "r", "l", "Uy", "Ux", ""};
+            srand((unsigned)y); memset(hd_moved, 0, sizeof hd_moved); mesh_flips = 0; u32 was[8] = {0}; float fade = 0; int swings = 0;
+            for (int i = 0, k = 0; i < x; i++) {
+                if (!k--) { s->keys = keys_of(mv[rand() % 16]); k = 5 + rand() % 50; }
+                step(); draw(due);
+                const Mesh *m = hdgl_mesh();
+                if ((m->fade > 0) != (fade > 0) && i > 5) swings++;
+                fade = m->fade;
+                if (memcmp(was, hd_moved, sizeof was)) { if (i > 40) printf("  @%u: size %u %u up %u lost %u closed %u bodies %u sun %u unsure %u, fade %.2f, closed %.2f, sky %.0f\n", s->frame, hd_moved[0], hd_moved[1], hd_moved[2], hd_moved[3], hd_moved[4], hd_moved[5], hd_moved[6], hd_moved[7], m->fade, m->closed, m->sky); memcpy(was, hd_moved, sizeof was); }
+            }
+            s->keys = 0;
+            printf("  roam: sun on or off %d times; faces to flat %u\n", swings, mesh_flips);
+        }
         else if (!strncmp(l, "runs", 4)) {
             const Mesh *m = hdgl_mesh();
             for (u32 i = 0; i < m->nrun; i++) { const MeshRun *q = &m->run[i]; const float *p = m->v[m->idx[q->first]].p; printf("  %u: mode %u alpha %u id %u attr %x%s%s floor %d flat %d seam %d tex %s %ux%u holes %d cut %d white %d, %u triangles at %.2f %.2f %.2f\n", i, q->attr >> 4 & 3, q->attr >> 16 & 31, q->attr >> 24 & 63, q->attr & 0xFFFF, q->late ? " late" : "", q->hidden ? " hidden" : "", q->floor, q->flat, q->seam, q->tex ? "yes" : "no", q->tex ? q->tex->w : 0, q->tex ? q->tex->h : 0, q->tex ? q->tex->holes : 0, q->tex ? q->tex->cutout : 0, q->tex ? q->tex->white : 0, q->count / 3, p[0], p[1], p[2]); }

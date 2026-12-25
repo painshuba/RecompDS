@@ -71,7 +71,7 @@ static struct Seen {
     float up_age;
     Pose cam;                           /* the world, in front of the camera */
     int have_cam, have_up, closed;
-    float up_w[3], sun_w[3], fade, dark, body;
+    float up_w[3], sun_w[3], fade, dark, body, turn_age;
     struct { u32 sig, seen; } sky[8];   /* parts that were it */
     int shell;
 } seen[2], *C = &seen[0];
@@ -366,10 +366,14 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
         turn(&C->cam, C->up_w, m->up); unit(m->up);
         memcpy(m->home, C->cam.t, sizeof m->home);
         float f = closed(g, pos, use, m->sun, m->up, land);
-        C->dark = C->dark <= 0 ? f : C->dark + (f - C->dark) * (1 - powf(.8f, step_));
+        /* A new place is a room or is not. Within it that hardly changes, though what the camera sees of it does: the sun is not to go out behind
+         * a hill or a row of trees. Under a sky it takes a real roof. */
+        int fresh = C->dark <= 0, had = C->closed;
+        C->dark = fresh ? f + 1e-6f : C->dark + (f - C->dark) * (1 - powf(.8f, step_));
         m->closed = C->dark;
-        int had = C->closed;
-        if (C->dark > .6f) C->closed = 1; else if (C->dark < .45f) C->closed = 0;
+        if (fresh) { C->closed = f > (m->sky > 0 ? .85f : .6f); C->turn_age = 0; }
+        else if (C->closed ? C->dark < (m->sky > 0 ? .5f : .3f) : C->dark > (m->sky > 0 ? .93f : .8f)) { if ((C->turn_age += step_) > 45) { C->closed = !C->closed; C->turn_age = 0; } }
+        else C->turn_age = 0;
         hd_moved[4] += had != C->closed;
         float want = C->closed ? 0 : 1;
         if (C->fade <= 0) C->fade = 0;
