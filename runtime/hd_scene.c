@@ -390,8 +390,8 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
         int fresh = C->dark <= 0, had = C->closed;
         C->dark = fresh ? f + 1e-6f : C->dark + (f - C->dark) * (1 - powf(.8f, step_));
         m->closed = C->dark;
-        if (fresh) { C->closed = f > (m->sky > 0 ? .85f : .6f); C->turn_age = 0; }
-        else if (C->closed ? C->dark < (m->sky > 0 ? .5f : .3f) : C->dark > (m->sky > 0 ? .93f : .8f)) { if ((C->turn_age += step_) > 45) { C->closed = !C->closed; C->turn_age = 0; } }
+        if (fresh) { C->closed = f > (m->sky > 0 ? .85f : .55f); C->turn_age = 0; }
+        else if (C->closed ? C->dark < (m->sky > 0 ? .5f : .4f) : C->dark > (m->sky > 0 ? .93f : .8f)) { if ((C->turn_age += step_) > 45) { C->closed = !C->closed; C->turn_age = 0; } }
         else C->turn_age = 0;
         hd_moved[4] += had != C->closed;
         float want = C->closed ? 0 : 1;

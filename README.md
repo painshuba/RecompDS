@@ -104,7 +104,7 @@ game itself: keep it to yourself.
 **Your own textures:** a `.twinhd` is a `.zip`. Take `textures/<name>-painted.png` (or `-smooth`), edit it, and put it back as `textures/<name>.png`, without the ending, at
 1, 2, 4 or 8 times the original's size. Then add the file again. Keep `game.nds` first in the zip.
 
-What to expect: the sun's direction is a guess for games without a profile, and their own blob shadows stay. Widescreen fills the display all the time. 3D at the sides is what the game sends, so things may appear
+What to expect: the sun's direction is a guess for games without a profile, and their own blob shadows stay. The sky, a camera's cut and a closed room are told from the scene itself, in any game. Widescreen fills the display all the time. 3D at the sides is what the game sends, so things may appear
 there; menus and flat pictures keep their shape in the middle, with the 3D going on beside them, or a soft copy of the picture where there is none. Games that show 3D on both screens in turn get no frames in between. Where the graphics chip has no OpenGL ES 3, 3D is drawn as the DS does.
 
 ### With Remaster off
@@ -178,7 +178,7 @@ with `at(uv)` for the picture, `from` for its size in pixels, `to` for the displ
 ## Tests
 
 `make test` on Linux, with clang, lld, llvm, zlib, Mesa's EGL and OpenGL ES, and Pillow: random code compiled against interpreted, every generated instruction
-against LLVM's assembler, overlays, save chips, save states and rewind, cheat codes, the enlarged picture against the DS's, the graphics chip's against the processor's (Mesa's software one will do), the remastered picture against the DS's, its camera and sun, and its frames in between, damaged files, and a homebrew program on the whole machine. On a PC the ARM64 code
+against LLVM's assembler, overlays, save chips, save states and rewind, cheat codes, the enlarged picture against the DS's, the graphics chip's against the processor's (Mesa's software one will do), the remastered picture against the DS's, its camera and sun, and its frames in between, damaged files, and a homebrew program on the whole machine. `build/play` (`make build/play`) plays a game of yours from a script and looks for flicker, sudden changes of the light, and where the time goes. On a PC the ARM64 code
 runs in a simulator (`tests/a64sim.c`); on an ARM64 machine it runs directly.
 
 ## Credits
