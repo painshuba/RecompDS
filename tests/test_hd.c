@@ -126,8 +126,9 @@ static double off_by(int k, int *worst) {
     return sum / (256 * 192 * 3);
 }
 static double apart(const u32 *a, const u32 *b, int n) { double d = 0; for (int i = 0; i < n; i++) for (int c = 0; c < 24; c += 8) d += abs((int)(a[i] >> c & 255) - (int)(b[i] >> c & 255)); return d / n / 3; }
-static volatile int playing;
-static void *play(void *n) { for (int i = 0; i < *(int *)n; i++) { for (int k = 0; k < 4; k++) pal(k, 3 + i % 8, (u16)(rnd() & 0x7FFF)); hires_remaster(s, i % 50 < 40); frame(i % 2 ? -1000 : i * .02); usleep(300); } playing = 0; return 0; }
+static _Atomic int playing;
+/* until enough pictures were drawn, however slow the chip is */
+static void *play(void *n) { for (int i = 0; playing; i++) { for (int k = 0; k < 4; k++) pal(k, 3 + i % 8, (u16)(rnd() & 0x7FFF)); hires_remaster(s, i % 50 < 40); frame(i % 2 ? -1000 : i * .02); usleep(300); } return n; }
 
 int main(int argc, char **argv) {
     static u8 rom[0x200] = "HDTEST";
@@ -258,16 +259,16 @@ int main(int argc, char **argv) {
       CHECK(n > 50000, "the texture painted by hand is not used (%d red pixels)", n); }
 
     /* the machine and the picture on threads of their own, everything changing */
-    { int n = 240, pics = 0; pthread_t th; playing = 1; pthread_create(&th, 0, play, &n);
-      for (int i = 0; playing; i++) {
+    { int pics = 0; pthread_t th; playing = 1; pthread_create(&th, 0, play, 0);
+      for (int i = 0; i < 400 && pics < 40; i++) {
         o.hd.scale = 1 + i / 5 % 4; o.hd.textures = i / 7 % 3; o.hd.smooth2d = i & 1; o.hd.shading = i >> 1 & 1; o.hd.shadows = i >> 2 & 1; o.hd.round = i >> 3 & 1; o.hd.wide = i >> 4 & 1; o.smooth = i / 20 % 3 * 60; o.remaster = i % 23 != 0;
         o.view[0][0] = 480 + i % 5 * 60; o.view[0][1] = o.view[1][1] = 300; o.view[1][0] = i % 3 ? 400 : 0;
         s64 now = 1000000000 + (s64)i * FR;
         pics += hires_draw(h, now, &o, im); hires_ahead(h, &o);
         for (int k = 0; k < 2; k++) if (im[k].px || im[k].gpu) paint(k, im[k], 600, 300, i % 8, px);
       }
-      pthread_join(th, 0);
-      CHECK(pics > 5 && hires_remastered(h) > 0, "%d pictures from a running game", pics);
+      playing = 0; pthread_join(th, 0);
+      CHECK(pics >= 40 && hires_remastered(h) > 0, "%d pictures from a running game", pics);
       printf("%d pictures while the game ran on another thread\n", pics); }
     hd_stop();
     FILE *l = popen("ls build/hd_tex/*-painted.png", "r");
