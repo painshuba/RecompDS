@@ -257,10 +257,12 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     /* bars of sprites from edge to edge */
     static u8 bar[SCREEN_H]; memset(bar, 0, sizeof bar);
     if (!over && !comb) for (int y = 0, from = 0; y <= SCREEN_H; y++) {
-        const HdRec *r = rec[y < SCREEN_H ? y : 0]; int x = 0;
-        if (y < SCREEN_H && r[0].id1 == 4) for (x = 4; x <= SCREEN_W; x += 4) if (r[x - (x == SCREEN_W)].id1 != 4 || r[x - (x == SCREEN_W)].c1 != r[0].c1 || r[x - (x == SCREEN_W)].fl != r[0].fl) break;
-        if (x > SCREEN_W) continue;
-        if (y - from >= 6) memset(bar + from, 1, (size_t)(y - from));
+        const HdRec *r = rec[y < SCREEN_H ? y : 0]; int like = 0;
+        #define LIKE(x) (r[x].id1 == 4 && r[x].c1 == r[0].c1 && r[x].fl == r[0].fl)
+        if (y < SCREEN_H && LIKE(0) && LIKE(4) && LIKE(8) && LIKE(247) && LIKE(251) && LIKE(255)) for (int x = 12; x < 244; x += 4) like += LIKE(x);
+        #undef LIKE
+        if (like > 28) continue;                /* half of it: there may be text on it */
+        if (y - from >= 6 || (!from && y)) memset(bar + from, 1, (size_t)(y - from));
         from = y + 1;
     }
     int bad[2] = {0, 0}, framed = 0; const int all = 2 * SCREEN_H;
