@@ -218,6 +218,44 @@ static void tables(Walk *k, int si, u32 pc, int t, const Ins *in, const u32 *his
     }
 }
 
+/* Tables of distances, read back from the jump itself: the walk may have come in just before it. How long one is, the compare in front tells, or else
+ * that it ends where the nearest of its targets begins. */
+static u32 back(const Seg *s, u32 pc, u32 n) { return has(s, pc - n, 4) && pc - n < pc ? g32(s->data + (pc - n - s->addr)) : 0; }
+static void distances(Walk *k, int si, u32 pc, int t, u32 w, int sure) {
+    Seg *s = &k->r->seg[si];
+    u32 table = 0, from = 0, size = 0, end = ~0u; int n = -1, sign = 0;
+    if (t) {            /* add rN, pc; ldrh rN, [rN, #x]; lsl, asr by 16; add rN, pc; bx rN: from there, with the state in bit 0 */
+        u32 h[6], rn = (w >> 3) & 15;
+        if ((w & 0xFFC7) != 0x4700 || !has(s, pc - 10, 10) || pc < 10) return;
+        for (u32 i = 0; i < 5; i++) h[i] = g16(s->data + (pc - 10 + 2 * i - s->addr));
+        if (h[0] != (0x4478 | rn) || (h[1] & 0xF83F) != (0x8800 | rn << 3 | rn) || h[2] != (0x0400 | rn << 3 | rn) || h[3] != (0x1400 | rn << 3 | rn) || h[4] != h[0]) return;
+        table = pc - 6 + (h[1] >> 6 & 31) * 2; from = pc + 2; size = 2; sign = 1;
+        for (u32 i = 12; i < 28 && n < 0 && has(s, pc - i, 2); i += 2) { u32 c = g16(s->data + (pc - i - s->addr)); if ((c >> 11) == 5) n = (int)(c & 0xFF); }
+    } else if ((w & 0x0FFFFFF0) == 0x008FF000) {        /* add rM, pc, rI, lsl #1; ldrh rN, [rM, #x]; add pc, pc, rN */
+        u32 l = back(s, pc, 4), a = back(s, pc, 8);
+        if ((l & 0x0FF000B0) != 0x01D000B0 || (l >> 12 & 15) != (w & 15) || (a & 0x0FFF0FF0) != 0x008F0080 || (a >> 12 & 15) != (l >> 16 & 15)) return;
+        table = pc + ((l >> 4 & 0xF0) | (l & 15)); from = pc + 8; size = 2; sign = l >> 6 & 1;
+        for (u32 i = 12; i < 44 && n < 0; i += 4) { u32 c = back(s, pc, i); if ((c & 0x0FF0FF00) == 0x03500000) n = (int)(c & 0xFF); }
+    } else if ((w & 0x0FF0FFF0) == 0x0080F000) {        /* add rT, pc, #x; ldr rN, [rT, rI, lsl #2]; add pc, rN, rT: from the table on */
+        u32 l = back(s, pc, 4), rt = l >> 16 & 15, rn = l >> 12 & 15, p = w >> 16 & 15, q = w & 15;
+        if ((l & 0x0FF00FF0) != 0x07900100 || !((p == rt && q == rn) || (p == rn && q == rt))) return;
+        for (u32 i = 8; i < 20 && !table; i += 4) {     /* or sub, and with something between the two */
+            u32 a = back(s, pc, i), x = ror32(a & 0xFF, (a >> 8 & 15) * 2);
+            if ((a & 0x0F3FF000) == (0x020F0000 | rt << 12) && ((a >> 22 & 3) == 2 || (a >> 22 & 3) == 1)) table = from = pc - i + 8 + (a & 1u << 23 ? x : 0u - x);
+        }
+        if (!table) return;
+        size = 4;
+    } else return;
+    for (int i = 0; i < 1024 && (n < 0 || i <= n) && table + size <= end && has(s, table, size); i++, table += size) {
+        u32 v = size == 4 ? g32(s->data + (table - s->addr)) : g16(s->data + (table - s->addr)), a = from + (sign ? (u32)sx(v, 16) : v);
+        int th = t && (a & 1);
+        a &= ~(u32)t;
+        if (!has(s, a, th ? 2 : 4) || (!th && (a & 3))) break;
+        if (a > table && a < end) end = a;
+        go(k, si, a, th, sure);
+    }
+}
+
 static void walk(Walk *k) {
     while (k->n) {
         Work w = k->w[--k->n];
@@ -232,7 +270,7 @@ static void walk(Walk *k) {
             if ((*m & vis) && (!w.sure || (*m & M_SURE))) break;
             *m |= vis;
             if (w.sure) { *m |= M_SURE; if (in.len == 4) m[1] |= M_SURE; }
-            if (in.flow == FLOW_RET && !t && nh && hist[nh - 1] == 0xE1A0E00F) in.flow = FLOW_ICALL;    /* mov lr, pc before it */
+            if (in.flow == FLOW_RET && !t && back(s, a, 4) == 0xE1A0E00F) in.flow = FLOW_ICALL;        /* mov lr, pc before it, even where the walk begins here */
             /* literals */
             u32 lit = 0;
             if (t && (in.w >> 11) == 9) lit = ((a + 4) & ~3u) + (in.w & 0xFF) * 4;
@@ -242,7 +280,12 @@ static void walk(Walk *k) {
                 u32 v = a + 8 + ror32(in.w & 0xFF, ((in.w >> 8) & 15) * 2) - 4;
                 if (has(s, v, 4) && !(v & 3)) go(k, w.seg, v, 0, 0);
             }
-            if (in.flow == FLOW_RET) tables(k, w.seg, a, t, &in, hist, nh, w.sure);
+            if (!t && (in.w & 0xFFFFF000) == 0xE28FE000) go(k, w.seg, a + 8 + ror32(in.w & 0xFF, ((in.w >> 8) & 15) * 2), 0, w.sure);      /* add lr, pc: where a call comes back to */
+            else if (!t && ((in.w & 0x0FFF0000) == 0x028F0000 || (in.w & 0x0FFF0000) == 0x024F0000) && (in.w >> 28) != 15) {      /* the place of something near: a table, or code that is jumped to */
+                u32 x = ror32(in.w & 0xFF, ((in.w >> 8) & 15) * 2), to = in.w & (1u << 23) ? a + 8 + x : a + 8 - x;
+                if (!(to & 3) && has(s, to, 4)) candidate(k, w.seg, to);
+            }
+            if (in.flow == FLOW_RET) { tables(k, w.seg, a, t, &in, hist, nh, w.sure); distances(k, w.seg, a, t, in.w, w.sure); }
             if (in.has_target) go(k, w.seg, in.target, in.target_t, w.sure);
             u32 next = a + (u32)in.len;
             if ((in.flow == FLOW_CALL || in.flow == FLOW_ICALL || in.flow == FLOW_SPLIT) && has(s, next, 2))
