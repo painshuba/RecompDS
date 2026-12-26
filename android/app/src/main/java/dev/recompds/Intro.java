@@ -166,13 +166,20 @@ final class Intro extends View {
     }
     /** A point of a half's inner side, by its height in the open handheld. */
     private void spot(boolean lid, float x, float y) { at(lid, x, y, 0); }
+    // Wide open and seen from the front, nothing is slanted: then the parts are the plain shapes that a GPU draws many of at once, not a path each.
+    private boolean flat;
+    private float px(float x) { return cx + x * s; }
+    private float py(float y) { return cy - (y + up) * s; }
+
     private void box(Canvas c, boolean lid, float x, float y, float w, float h) {
+        if (flat) { c.drawRect(px(x), py(y + h), px(x + w), py(y), paint); return; }
         path.rewind();
         spot(lid, x, y); path.moveTo(pt[0], pt[1]); spot(lid, x + w, y); path.lineTo(pt[0], pt[1]); spot(lid, x + w, y + h); path.lineTo(pt[0], pt[1]); spot(lid, x, y + h); path.lineTo(pt[0], pt[1]);
         path.close();
         c.drawPath(path, paint);
     }
     private void disc(Canvas c, boolean lid, float x, float y, float r) {
+        if (flat) { c.drawCircle(px(x), py(y), r * s, paint); return; }
         path.rewind();
         for (int i = 0; i < 28; i++) { double a = Math.PI * i / 14; spot(lid, x + r * (float) Math.cos(a), y + r * (float) Math.sin(a)); if (i == 0) path.moveTo(pt[0], pt[1]); else path.lineTo(pt[0], pt[1]); }
         path.close();
@@ -180,8 +187,12 @@ final class Intro extends View {
     }
 
     private static final float TILE = .22f;
-    private void round(Canvas c, boolean lid, float x, float y, float w, float h, float r) { plate(lid, x, lid ? y : -y - h, x + w, lid ? y + h : -y, 0, r, r); c.drawPath(path, paint); }
+    private void round(Canvas c, boolean lid, float x, float y, float w, float h, float r) {
+        if (flat) { c.drawRoundRect(px(x), py(y + h), px(x + w), py(y), r * s, r * s, paint); return; }
+        plate(lid, x, lid ? y : -y - h, x + w, lid ? y + h : -y, 0, r, r); c.drawPath(path, paint);
+    }
     private void oval(Canvas c, boolean lid, float x, float y, float rx, float ry) {
+        if (flat) { c.drawOval(px(x - rx), py(y + ry), px(x + rx), py(y - ry), paint); return; }
         path.rewind();
         for (int i = 0; i < 24; i++) { double a = Math.PI * i / 12; spot(lid, x + rx * (float) Math.cos(a), y + ry * (float) Math.sin(a)); if (i == 0) path.moveTo(pt[0], pt[1]); else path.lineTo(pt[0], pt[1]); }
         path.close();
@@ -267,18 +278,19 @@ final class Intro extends View {
     private void pose(float open, float lean) {
         double fold = Math.PI * open, tilt = Math.toRadians(30) * lean;
         foldS = (float) Math.sin(fold); foldC = (float) Math.cos(fold); tiltS = (float) Math.sin(tilt); tiltC = (float) Math.cos(tilt);
+        flat = Math.abs(foldS) < 1e-4f && Math.abs(tiltS) < 1e-4f && foldC < 0;
     }
     private void body(Canvas c, float t, float open) {
 
         // the lower half
-        for (int i = 0; i < 6; i++) { colour(BASE_DARK, 1); plate(false, -1, GAP, 1, GAP + HIGH, -THICK * (1 - i / 6f), .05f, .17f); c.drawPath(path, paint); }
+        if (!flat) for (int i = 0; i < 6; i++) { colour(BASE_DARK, 1); plate(false, -1, GAP, 1, GAP + HIGH, -THICK * (1 - i / 6f), .05f, .17f); c.drawPath(path, paint); }
         base(c);
         if (open > 0) lower(c, t, 1);
 
         // the lid: which side of it is seen?
         boolean inside = foldS * tiltS - foldC * tiltC > .02f;
         if (!inside && open > .02f) hinge(c, 1);
-        for (int i = 0; i <= 6; i++) { colour(LID_DARK, 1); plate(true, -1, GAP, 1, GAP + HIGH, inside ? -THICK * (1 - i / 6f) : -THICK * i / 6f, .05f, .17f); c.drawPath(path, paint); }
+        if (!flat) for (int i = 0; i <= 6; i++) { colour(LID_DARK, 1); plate(true, -1, GAP, 1, GAP + HIGH, inside ? -THICK * (1 - i / 6f) : -THICK * i / 6f, .05f, .17f); c.drawPath(path, paint); }
         float light = Math.abs(foldS * tiltS - foldC * tiltC);           // seen from its edge it is darker
         colour(blend(LID_DARK, LID, .35f + .65f * light), 1);
         plate(true, -1, GAP, 1, GAP + HIGH, inside ? 0 : -THICK, .05f, .17f); c.drawPath(path, paint);

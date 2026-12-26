@@ -1,11 +1,15 @@
 #!/bin/bash
 # app_smoke.sh app.apk rom.nds: installs the app on a running emulator, goes through its pages with the buttons, and fails when it crashes.
 P=dev.recompds; mkdir -p screens; bad=0
+adb() { timeout 90 adb "$@"; }        # an emulator that is gone is waited for else
 key() { for k in "$@"; do adb shell input keyevent $k; sleep .4; done; }
+alive() { [ "$(adb shell echo yes 2> /dev/null | tr -d '\r')" = yes ]; }
+gone() { echo "FAILED $1: the emulator is gone, $2"; ps aux --sort=-rss | head -4 | cut -c1-200; free -m; sudo dmesg | tail -8; grep -v -i "audit\|wifi" screens/log.txt | tail -70 | cut -c1-220; exit 1; }
 look() {       # look NAME ACTIVITY: a picture, and whether that page is in front and nothing has crashed
     sleep ${3:-2}
-    if [ "$(timeout 20 adb get-state 2> /dev/null)" != device ]; then echo "FAILED $1: the emulator is gone"; pgrep -a qemu; free -m; tail -60 screens/log.txt; exit 1; fi
+    alive || gone $1 before
     adb exec-out screencap -p > screens/$1.png
+    alive || gone $1 "with the picture"
     # which window has the buttons, and what in it
     adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
     echo "     $1: $(adb shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r' | sed 's/.*u0 //') | $(adb exec-out cat /sdcard/ui.xml | tr '>' '\n' | python3 -c "
@@ -31,8 +35,8 @@ adb shell "CLASSPATH=\$(pm path $P | head -1 | cut -d: -f2) app_process / $P.Tun
 n=$(adb shell stat -c %s /data/local/tmp/out.wav | tr -d '\r'); if [ "${n:-0}" -gt 300000 ]; then echo "ok   own sound, $n bytes"; else echo "FAILED own sound: $n"; bad=1; fi
 adb logcat -c
 # kept beside the pictures, to see what went on if the emulator goes away
-adb logcat > screens/log.txt & trap "kill $! 2> /dev/null" EXIT
-adb shell am start -W -n $P/.LibraryActivity; look empty LibraryActivity 5
+command adb logcat > screens/log.txt & trap "kill $! 2> /dev/null" EXIT
+adb shell am start -W -n $P/.LibraryActivity; look opening LibraryActivity 2; look empty LibraryActivity 8
 adb shell am force-stop $P
 U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')
 for i in 0 1 2 3 4 5 6; do
