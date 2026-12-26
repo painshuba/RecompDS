@@ -303,6 +303,39 @@ static s64 began;
 static s64 now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
 s64 hdgl_began(void) { s64 t = began; began = 0; return t; }
 static int current(void) { return eglMakeCurrent(dpy, idle, idle, ctx); }
+static void full(GLuint fbo, int w, int h, GLuint prog);
+static void bind(int unit, GLuint t);
+/* A driver finishes a program when it is first drawn with, for the kind of picture it draws into and how it is blended. So each draws once here,
+ * nothing or a single pixel that the first picture draws over, while nobody waits: the game's first scene would come late by all of them. */
+static void first_use(void) {
+    static const u32 none[3] = {0, 0, 0}; static const MeshVtx point[1];
+#define ONE() glDrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_INT, 0)
+    glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo); glBufferData(GL_ARRAY_BUFFER, sizeof point, point, GL_STREAM_DRAW); glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof none, none, GL_STREAM_DRAW);
+    glVertexAttribPointer(4, 3, GL_FLOAT, 0, sizeof(MeshVtx), (void *)offsetof(MeshVtx, p));
+    glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glDisable(GL_STENCIL_TEST); glEnable(GL_DEPTH_TEST); glDepthMask(1); glDepthFunc(GL_LESS); bind(1, t_sun); bind(0, t_white);
+    const GLuint sun[3] = {p_solid, sunp.p, p_come};
+    glBindFramebuffer(GL_FRAMEBUFFER, f_sun); glViewport(0, 0, SUN, SUN); glEnable(GL_POLYGON_OFFSET_FILL);
+    for (int k = 0; k < 3; k++) { glUseProgram(sun[k]); ONE(); }
+    glDisable(GL_POLYGON_OFFSET_FILL); glEnable(GL_STENCIL_TEST); glStencilFunc(GL_ALWAYS, 0, 0x7F); glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE); glStencilMask(0x7F); glViewport(0, 0, W3, H3);
+    for (int k = 0; k < 3; k++) {
+        glUseProgram(scenes[k].p); glBindFramebuffer(GL_FRAMEBUFFER, fbo_a); ONE();
+        if (k == 2) continue;           /* what can be seen through */
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo_b); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); glDepthMask(0); ONE(); glDepthMask(1); glDisable(GL_BLEND);
+    }
+    glDisable(GL_STENCIL_TEST); glDisable(GL_DEPTH_TEST);
+    const struct { GLuint f, p, t[4]; int blend; } all[] = {{f_tex, p_up, {t_white}}, {f_tex, p_kuw, {t_white}}, {f_ao, p_ao, {t_attr, 0, t_ds}}, {f_ao2, p_blur, {t_attr, t_ao, t_ds}}, {fbo_b, p_shade, {t_attr, t_ao2, t_ds}, 1}, {fbo_b, p_edge, {0, t_attr, t_ds}},
+        {fbo_b, p_rear, {t_white}}, {f_out, p_post, {t_col, t_attr, t_ds}}, {f_i1[0], p_grow, {t_rec[0], t_line[0], t_i2[0]}}, {f_tex, p_screen, {t_rec[0], t_line[0], t_i2[0], t_out}}};
+    for (u32 i = 0; i < sizeof all / sizeof *all; i++) {
+        for (int k = 0; k < 4; k++) bind(k, all[i].t[k]);
+        full(all[i].f, 1, 1, all[i].p);
+        if (all[i].blend) { glEnable(GL_BLEND); glBlendFunc(GL_DST_COLOR, GL_SRC_COLOR); glColorMask(1, 1, 1, 0); }
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glDisable(GL_BLEND); glColorMask(1, 1, 1, 1);
+    }
+    for (int k = 0; k < 4; k++) bind(k, 0);
+    glFlush();
+    while (glGetError()) {}             /* no harm: what matters is checked where it is used */
+}
 int hdgl_open(void *display, void *cfg, void *share) {
     const EGLint three[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE}, tiny[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
     dpy = display;
@@ -363,6 +396,7 @@ int hdgl_open(void *display, void *cfg, void *share) {
     if (es32 && (size3d(512, 384, 1) || glGetError())) { es32 = 0; M3 = 0; W3 = 0; fprintf(stderr, "hd: no smooth edges on this graphics chip\n"); }
     if (size3d(512, 384, 0)) bad = 1;
     if (bad || glGetError()) { fprintf(stderr, "hd: this graphics chip lacks a picture format\n"); goto no; }
+    first_use();
     return 0;
 no:
     fprintf(stderr, "hd: no remastered picture on this graphics chip (%x)\n", (unsigned)eglGetError());

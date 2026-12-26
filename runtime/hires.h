@@ -46,6 +46,8 @@ int hires_draw(Hires *h, s64 now_ns, const HiresOptions *o, HiresImage out[2]);
 /* The same thread, after hires_draw: the 3D layer of the frame the machine is making now is known already, so it is drawn
  * while there is time, and that frame's hires_draw finds it done. 1 when it drew something. Nothing to do with smooth. */
 int hires_ahead(Hires *h, const HiresOptions *o);
+/* The same thread, any time before the first remastered picture: makes the chip ready for them, which takes longer than a frame. */
+void hires_warm(Hires *h);
 /* Finishing a picture on the graphics chip. */
 typedef struct {
     int screen;

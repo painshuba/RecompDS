@@ -13,6 +13,7 @@
  *   runs               what the last scene is made of
  *   time N             N frames: how long the machine, the notes, the scene and the drawing take
  *   even N             N frames: this thread's own processor time for each, the worst ones and what they had to make
+ *   warm               the chip is made ready now, as the app does it, not with the first picture
  * What it writes holds the game's art: not for passing on. */
 #include <math.h>
 #include <stdio.h>
@@ -404,6 +405,7 @@ int main(int argc, char **argv) {
             printf("machine %.2f ms, 9 of 10 below %.2f, 99 of 100 %.2f, worst %.2f; picture %.2f, %.2f, %.2f, %.2f:", ma / x, m[x * 9 / 10], m[x * 99 / 100], m[x - 1], da / x, d[x * 9 / 10], d[x * 99 / 100], d[x - 1]);
             for (int k = 0; k < 4; k++) printf(" @%u %.1f (%u textures, %u runs, %u triangles)", top[k].at, top[k].v, top[k].tex, top[k].runs, top[k].tri); printf("\n");
         }
+        else if (!strncmp(l, "warm", 4)) { double p = cpu_ms(); hires_warm(h); printf("the chip is ready after %.1f ms\n", cpu_ms() - p); }
         else if (!strncmp(l, "quit", 4)) break;
         printf("%s @%u (%.0f ms)\n", strtok(l, "\n"), s->frame, ms() - t0); fflush(stdout);
     }

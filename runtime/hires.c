@@ -994,6 +994,7 @@ static int hd_works(Hires *h) {
     atomic_store(&h->hd, ok ? 1 : -1);
     return ok;
 }
+void hires_warm(Hires *h) { hd_works(h); }
 static s32 between(s32 a, s32 b, double t) { return (s32)lrint((double)a + ((double)b - (double)a) * t); }
 
 /* A list as a scene. Between two of them corners go a straight way in clip space, and so do the matrices: hd_scene.c tells by those how the

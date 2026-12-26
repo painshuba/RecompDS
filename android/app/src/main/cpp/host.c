@@ -490,6 +490,7 @@ static void *present(void *arg) {
     atomic_store(&present_tid, (int)gettid());
     for (;;) {
         int remaster = want_remaster();
+        if (remaster && !hires_remastered(atomic_load(&hires))) hires_warm(atomic_load(&hires));       /* while the game is still loading, or its opening shows */
         int hz = atomic_load(&fast) ? 0 : rate_of(atomic_load(&opt_smooth), remaster), on = atomic_load(&hires_on), idle = 0;
         int calm = on && !softened(remaster);     /* a screen without 3D is the DS's own picture */
         s64 now;
