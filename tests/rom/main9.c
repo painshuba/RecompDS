@@ -93,6 +93,23 @@ static void test_ipc(void) {
     dbg("\n");
 }
 
+/* DMA goes by the bus and never meets the TCMs: a copy to the ITCM is lost, and one to where the DTCM lies reaches the main memory under it */
+static void test_dma_tcm(void) {
+    static u32 from[4] = {0x11111111, 0x22222222, 0x33333333, 0x44444444}, to[4];
+    volatile u32 *itcm = (volatile u32 *)0x01FFF000, *dtcm = (volatile u32 *)0x027C0000, *under = (volatile u32 *)0x023C0000;     /* the same memory, by a mirror */
+    u32 kept = 0, bus = 0, was[4];
+    for (int i = 0; i < 4; i++) { was[i] = dtcm[i]; itcm[i] = 0xA0u + (u32)i; dtcm[i] = 0xB0u + (u32)i; under[i] = 0; }
+    REG_DMA3SAD = (u32)from; REG_DMA3DAD = 0x7000; REG_DMA3CNT = 0x84000000u | 4;       /* the ITCM's words, by another mirror */
+    REG_DMA3SAD = (u32)from; REG_DMA3DAD = (u32)dtcm; REG_DMA3CNT = 0x84000000u | 4;
+    REG_DMA3SAD = (u32)dtcm; REG_DMA3DAD = (u32)to; REG_DMA3CNT = 0x84000000u | 4;
+    for (int i = 0; i < 4; i++) {
+        kept += itcm[i] == 0xA0u + (u32)i; kept += dtcm[i] == 0xB0u + (u32)i;
+        bus += under[i] == from[i]; bus += ((volatile u32 *)to)[i] == from[i];
+        dtcm[i] = was[i];
+    }
+    dbg("dmatcm "); dbg_hex(kept); dbg(" "); dbg_hex(bus); dbg("\n");
+}
+
 static void test_card(void) {
     u32 fat = *(volatile u32 *)0x027FFE48;      /* the header copy the firmware leaves */
     u32 start = 0;
@@ -192,6 +209,7 @@ int main(void) {
     for (int i = 0; i < 64; i++) words[i] = (u32)i * 0x9E3779B9u;
     dbg("itcm "); dbg_hex(itcm_hash(words, 64)); dbg("\n");
     test_hw_math();
+    test_dma_tcm();
     test_card();
     REG_POWCNT1 = 0x820F;
     draw_top();
