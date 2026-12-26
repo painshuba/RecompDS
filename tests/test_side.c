@@ -43,7 +43,7 @@ static u16 panel(int x, int y) { return x > 10 && x < 246 && y > 10 && y < 182 ?
 static u16 screenful(int x, int y) { return (u16)(0x8000 | ((x / 9 * 37 + y / 7 * 11) % 31) * 0x421); }
 static u16 level(int x, int y) { int h = 120 + (x / 40 * 29) % 50; return y > h ? (u16)(0x8200 + x / 8 % 4) : 0; }
 static u16 sky(int x, int y) { (void)x; return (u16)(0x8000 | (y / 12) << 10 | 0x100); }
-static u16 half(int x, int y) { return x < 264 ? (y > 130 ? 0x8210 + (x * 5 + y * 3) % 7 : 0) : 0; }
+static u16 half(int x, int y) { return x < 264 ? (y > 130 ? 0x8210 + (x * x / 13 + y * 3) % 7 : 0) : 0; }
 static u16 box(int x, int y) { return y > 140 && y < 180 ? ((x > 60 && x < 90) ? 0xFFFF : 0x8421) : 0; }
 static u16 clouds(int x, int y) { int u = (x + y / 40 * 90) % 256; return u < 60 && y % 40 < 14 ? 0xFFFF : 0; }
 static u16 helmet(int x, int y) { return y > 140 && ((x >= 117 && x < 160) || (x >= 350 && x < 395)) ? (u16)(0x8000 | (y / 9 * 0x421)) : 0; }      /* seen from 128 on: 11 columns more on each side than the screen */
@@ -52,6 +52,7 @@ static u16 stream(int x, int y) { return y > 90 + (tape[x & 511] * 7 & 31) ? (u1
 static void fill(int to) { for (; filled < to; filled++) tape[filled & 511] = (u16)(filled % 97); }
 static u16 upright(int x, int y) { (void)y; return (u16)(0x9000 | (abs(x - 128) / 6 & 15)); }
 static u16 stars(int x, int y) { int u = (x + y / 64 * 37) % 85 - 20, v = y % 64 - 20; return u * u + v * v < 200 ? (u16)(0xFFFF - (x / 85 + y / 64) * 3) : 0; }
+static u16 chequers(int x, int y) { return y > 160 && y < 178 ? (x % 17 < 9) ^ (y < 169) ? 0xFE26 : 0xF826 : 0; }
 static u16 buttons(int x, int y) { return x % 128 > 3 && x % 128 < 125 && y > 20 && y < 90 ? (u16)(0x8000 | (x % 128 / 9 * 3 + y) % 31) : 0; }
 /* a window that shows the front layer from x1(y) to x2(y), and nothing of it elsewhere. miss: columns beside the screen that show other than what a wider DS would, let being how far off its edge may lie */
 static float mid, wide_;
@@ -107,6 +108,8 @@ int main(void) {
     int text = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) text += out[y][x].c1 == 0x7FFF;
     CHECK(!text && count(1) > 3000, "a box's bar goes on, its text does not: %d, %d", text, count(1));
     scene(); CHECK(show(buttons, dots, 0, 0, 0, 0) == 0 && !count(1), "two buttons side by side come again: %d", count(1));
+    scene(); show(chequers, sky, 0, 1, 0, 0);
+    { int off = 0; for (int y = 161; y < 178; y++) for (int x = 0; x < 2 * SIDE; x++) off += out[y][x].c1 != (chequers((x < SIDE ? x - SIDE : 256 + x - SIDE) + 17 * 4, y) & 0x7FFF); CHECK(!off, "a strip of chequers 17 columns apart goes on: %d are other", off); }
     scene(); show(clouds, sky, 0, 1, 0, 0); for (int i = 0; i < 90; i++) show(clouds, sky, 0, 1, i / 4, 0);
     CHECK(count(1) > 500, "clouds that drift come round: %d", count(1));
     scene(); CHECK(show(panel, upright, 0, 0, 0, 0) == 0 && count(2) == all, "upright stripes behind a menu go on: %d of %d", count(2), all);
