@@ -245,6 +245,13 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         sheet[k] += r->id1 == 4 && q->id1 == 4 && r->c1 == q->c1 && r->fl == q->fl;
     }
     int over = sheet[0] > 170 && sheet[1] > 170;
+    /* or one with every other line left out, which is how some make a tint */
+    static u8 lined[SCREEN_H]; int same = 0, some = 0;
+    if (!over && sheet[0] > 80 && sheet[1] > 80) {
+        for (int y = 0; y < SCREEN_H; y++) { const HdRec *r = rec[y]; lined[y] = r[0].id1 == 4 && r[8].id1 == 4 && r[247].id1 == 4 && r[255].id1 == 4 && r[0].c1 == r[8].c1 && r[0].c1 == r[247].c1 && r[0].c1 == r[255].c1; some += lined[y]; }
+        for (int y = 0; y + 2 < SCREEN_H; y++) same += lined[y] == lined[y + 2] && lined[y] != lined[y + 1];
+    }
+    const int comb = some > 80 && same > 170;
     int bad[2] = {0, 0}, framed = 0; const int all = 2 * SCREEN_H;
     for (int y = 0; y < SCREEN_H; y++) {
         const HdSide *D = &S[y];
@@ -263,7 +270,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                 int m = D->wm[k];
                 for (int w = 1; w >= 0; w--) if (D->won >> w & 1) { const float at = (float)(k ? SCREEN_W + x : x - SIDE) + .5f; if (at >= wins[e][w].x[0][y] && at < wins[e][w].x[1][y]) m = D->wi[w]; }
                 u16 c[2] = {D->backdrop, D->backdrop}; u8 id[2] = {5, 5}; int f = 0, ps = 16; u8 fl = (u8)(m >> 5 & 1);
-                if (over) { c[0] = edge->c1; id[0] = 4; f = 1; fl = (u8)((fl & 1) | (edge->fl & ~3)); }
+                if (over || (comb && lined[y])) { c[0] = edge->c1; id[0] = 4; f = 1; fl = (u8)((fl & 1) | (edge->fl & ~3)); }
                 for (int i = 0; i < D->nseq; i++) {
                     const int b = D->id[i];
                     if (!(m >> b & 1)) continue;
