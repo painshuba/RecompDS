@@ -185,7 +185,7 @@ static const char fs_screen[] = HEAD
 "  s+=show(R,H,t)*m;}\n"
 " o=vec4(s,1.);}";
 #define WIDE (SCREEN_W + 2 * SIDE)      /* the columns the 2D layers are known for */
-typedef struct { GLuint p; GLint u[40]; } Prog;
+typedef struct { GLuint p; GLint u[40]; float is[40][16]; u8 n[40]; } Prog;      /* is: what the chip has for them, n numbers each */
 static int depth_w, es32;             /* es32: OpenGL ES 3.2, which can smooth edges the way this needs */
 float gl_noise;                         /* tests: depths off by up to this much, in distance, to find surfaces that share a place */
 enum { U_P, U_VP, U_L, U_BIAS, U_TOON, U_MODE, U_HASTEX, U_HIGH, U_CUTOUT, U_PART, U_WBUF, U_LIT, U_ALPHA, U_REF, U_ID, U_SHADE, U_SMAP, U_SUN, U_PULL, U_TSIZE, U_NOISE, U_ROLL, U_GROUND, U_OWN, U_SUNV };
@@ -214,7 +214,26 @@ static GLuint program(const char *vs, const char *fs) {
     if (!ok) { char l[800] = ""; glGetProgramInfoLog(p, sizeof l, 0, l); fprintf(stderr, "hd: a shader program does not link: %s\n", l); return 0; }
     return p;
 }
-static GLint uni(GLuint p, const char *n) { return glGetUniformLocation(p, n); }
+static GLint uni(GLuint p, const char *n) {      /* n: always a text of this file, so where it lies says which one it is; a program is never deleted */
+    static struct { GLuint p; const char *n; GLint at; } known[256];
+    u32 h = (p * 0x9E3779B1u ^ (u32)(uintptr_t)n * 0x85EBCA77u) >> 24;
+    for (int i = 0; i < 256; i++, h = (h + 1) & 255) {
+        if (known[h].p == p && known[h].n == n) return known[h].at;
+        if (!known[h].p) { known[h].p = p; known[h].n = n; return known[h].at = glGetUniformLocation(p, n); }
+    }
+    return glGetUniformLocation(p, n);
+}
+/* A number of the program in use, sent only when it is not there already: most stay as they are from one run to the next. */
+static int is_new(Prog *p, int u, int n, const void *v) {
+    if (p->n[u] == n && !memcmp(p->is[u], v, (size_t)n * 4)) return 0;
+    p->n[u] = (u8)n; memcpy(p->is[u], v, (size_t)n * 4);
+    return 1;
+}
+static void put_i(Prog *p, int u, GLint v) { if (is_new(p, u, 1, &v)) glUniform1i(p->u[u], v); }
+static void put_f(Prog *p, int u, float v) { if (is_new(p, u, 1, &v)) glUniform1f(p->u[u], v); }
+static void put_3(Prog *p, int u, float x, float y, float z) { const float v[3] = {x, y, z}; if (is_new(p, u, 3, v)) glUniform3fv(p->u[u], 1, v); }
+static void put_4(Prog *p, int u, float x, float y, float z, float w) { const float v[4] = {x, y, z, w}; if (is_new(p, u, 4, v)) glUniform4f(p->u[u], x, y, z, w); }
+static void put_m(Prog *p, int u, const float *m) { if (is_new(p, u, 16, m)) glUniformMatrix4fv(p->u[u], 1, 0, m); }
 static void sampler(GLuint p, const char *n, int unit) { glUseProgram(p); glUniform1i(uni(p, n), unit); }
 
 /* ---- pictures to draw into ---- */
@@ -402,7 +421,6 @@ no:
     fprintf(stderr, "hd: no remastered picture on this graphics chip (%x)\n", (unsigned)eglGetError());
     return 1;
 }
-/* ---- the game's textures ---- */
 static void full(GLuint fbo, int w, int h, GLuint prog) { glBindFramebuffer(GL_FRAMEBUFFER, fbo); glViewport(0, 0, w, h); glUseProgram(prog); glBindVertexArray(vao0); }
 static void bind(int unit, GLuint t) { glActiveTexture(GL_TEXTURE0 + (GLenum)unit); glBindTexture(GL_TEXTURE_2D, t); }
 static pthread_mutex_t dead_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -682,23 +700,25 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
     float toon[96];
     for (int i = 0; i < 32; i++) { u32 c = rd16r(n->regs + 0x80 + 2 * i); toon[i * 3] = five(c); toon[i * 3 + 1] = five(c >> 5); toon[i * 3 + 2] = five(c >> 10); }
     glBindVertexArray(vao);
-    Prog scene = scenes[own_depth];
+    Prog *scene = &scenes[own_depth];
     for (int k = own_depth ? 1 : 2; k >= 0; k -= 2) {       /* the ones this picture is drawn with */
-        scene = scenes[k]; glUseProgram(scene.p);
-        glUniformMatrix4fv(scene.u[U_L], 1, 0, L); glUniform1f(scene.u[U_BIAS], texel * 1.5f); glUniform1f(scene.u[U_SMAP], 1.0f / SUN);
-        glUniform3fv(scene.u[U_SUN], 1, sun); glUniform3fv(scene.u[U_SUNV], 1, sun); glUniform3fv(scene.u[U_ROLL], 1, m.roll);
-        glUniform1f(scene.u[U_SHADE], cast ? S->strength * m.fade * (light > 1 ? 1 : light) : 0);
-        glUniform3fv(scene.u[U_TOON], 32, toon);
-        glUniform1i(scene.u[U_HIGH], disp >> 1 & 1);
-        glUniform1f(scene.u[U_REF], disp & 4 ? five(n->regs[0x40]) + .001f : .012f);
-        glUniform1f(scene.u[U_NOISE], gl_noise);
+        scene = &scenes[k]; glUseProgram(scene->p);
+        put_m(scene, U_L, L); put_f(scene, U_BIAS, texel * 1.5f); put_f(scene, U_SMAP, 1.0f / SUN);
+        glUniform3fv(scene->u[U_SUN], 1, sun); glUniform3fv(scene->u[U_SUNV], 1, sun); glUniform3fv(scene->u[U_ROLL], 1, m.roll);
+        put_f(scene, U_SHADE, cast ? S->strength * m.fade * (light > 1 ? 1 : light) : 0);
+        glUniform3fv(scene->u[U_TOON], 32, toon);
+        put_i(scene, U_HIGH, disp >> 1 & 1);
+        put_f(scene, U_REF, disp & 4 ? five(n->regs[0x40]) + .001f : .012f);
+        put_f(scene, U_NOISE, gl_noise);
     }
     bind(1, t_sun);
     glLineWidth((float)h / 192.0f);
-    int late = 0, edges = disp >> 5 & 1;
+    int late = 0, edges = disp >> 5 & 1, marks = 0;     /* marks: the stencil notes the solid ones: 1, and 2 where joints go; it stays set up from one to the next */
+#define NO_MARKS() do { if (marks) glDisable(GL_STENCIL_TEST); marks = 0; } while (0)
     for (u32 i = 0; i <= m.nrun; i++) {
         const MeshRun *q = &m.run[i];
         if (i == m.nrun || (q->late && !late)) {        /* the solid ones are in: shade them */
+            NO_MARKS();
             if (M3 && !(late && i == m.nrun)) {         /* one sample's normal and distance do for that, and for fog and outlines */
                 glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_STENCIL_TEST); glColorMask(1, 1, 1, 1);
                 full(f_pick, w, h, p_pick); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, t_mattr); glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -731,7 +751,7 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
             }
             if (i == m.nrun) break;
             late = 1;
-            glBindFramebuffer(GL_FRAMEBUFFER, f_b); glViewport(0, 0, w, h); glUseProgram(scene.p); glBindVertexArray(vao); bind(1, t_sun);
+            glBindFramebuffer(GL_FRAMEBUFFER, f_b); glViewport(0, 0, w, h); glUseProgram(scene->p); glBindVertexArray(vao); bind(1, t_sun);
         }
         if (q->hidden) continue;
         if (cast && m.fade > .98f && (q->attr >> 4 & 3) == 3 && q->dark) continue;            /* the game's own, where the sun casts better ones */
@@ -739,34 +759,34 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
         int line = q->flat >> 1 & 1;
         /* nothing in it to see through: no alpha is asked for */
         int whole = !own_depth && !q->late && !line && mode != 3 && q->seam != 1 && alpha == 31 && (!q->tex || (q->tex->cutout && !q->tex->holes && !q->tex->lv[0])) && (!(disp & 4) || (n->regs[0x40] & 31) < 31);
-        if (scene.p != scenes[whole ? 2 : own_depth].p) { scene = scenes[whole ? 2 : own_depth]; glUseProgram(scene.p); }
-        glUniformMatrix4fv(scene.u[U_P], 1, 0, m.proj[q->proj]);
+        if (scene != &scenes[whole ? 2 : own_depth]) { scene = &scenes[whole ? 2 : own_depth]; glUseProgram(scene->p); }
+        put_m(scene, U_P, m.proj[q->proj]);
         /* the viewport on the wider picture */
         float x1 = (float)(q->viewport & 255), y1 = (float)(q->viewport >> 8 & 255), vw = (float)(q->viewport >> 16 & 255) - x1 + 1, vh = (float)(q->viewport >> 24) - y1 + 1;
-        glUniform4f(scene.u[U_VP], vw / 2 / ext3, vh / 192, (x1 + vw / 2 - 128) / ext3, (y1 * 2 + vh) / 192 - 1);
+        put_4(scene, U_VP, vw / 2 / ext3, vh / 192, (x1 + vw / 2 - 128) / ext3, (y1 * 2 + vh) / 192 - 1);
         int part_view = vw < 255 || vh < 191;
         if (part_view) { glEnable(GL_SCISSOR_TEST); glScissor((int)((x1 - 128 + ext3) / ext3 / 2 * (float)w), (int)(y1 / 192 * (float)h), (int)(vw / ext3 / 2 * (float)w), (int)(vh / 192 * (float)h)); }
-        glUniform1i(scene.u[U_MODE], (int)mode); glUniform1f(scene.u[U_ALPHA], line && !alpha ? 1 : cast && mode == 3 && q->dark ? five(alpha) * (1 - m.fade) : five(alpha));
-        glUniform1i(scene.u[U_HASTEX], q->tex != 0); glUniform1i(scene.u[U_CUTOUT], q->tex && q->tex->cutout);
+        put_i(scene, U_MODE, (int)mode); put_f(scene, U_ALPHA, line && !alpha ? 1 : cast && mode == 3 && q->dark ? five(alpha) * (1 - m.fade) : five(alpha));
+        put_i(scene, U_HASTEX, q->tex != 0); put_i(scene, U_CUTOUT, q->tex && q->tex->cutout);
         /* white light with nothing solid in it (the rays round a sun, a flash, sparks) is no surface that a shadow could fall on */
         int glow = q->late && q->tex && q->tex->white && !q->tex->cutout;
-        glUniform1i(scene.u[U_LIT], !q->flat && q->floor != 3 && !glow);
-        glUniform1f(scene.u[U_ID], (float)(id | (edges && (alpha == 31 || line) ? 64 : 0) | (q->attr >> 15 & 1) << 7));
-        glUniform1f(scene.u[U_GROUND], q->floor == 1);
+        put_i(scene, U_LIT, !q->flat && q->floor != 3 && !glow);
+        put_f(scene, U_ID, (float)(id | (edges && (alpha == 31 || line) ? 64 : 0) | (q->attr >> 15 & 1) << 7));
+        put_f(scene, U_GROUND, q->floor == 1);
         /* The map is too coarse for a head's shadow on itself, which would change with every breath: looked up from in front of the whole body. */
-        glUniform1f(scene.u[U_OWN], q->floor == 2 ? m.body : 0);
+        put_f(scene, U_OWN, q->floor == 2 ? m.body : 0);
         use_texture(q->tex, q->wrap);
-        glUniform4f(scene.u[U_TSIZE], q->tex ? 1.0f / (float)q->tex->w : 0, q->tex ? 1.0f / (float)q->tex->h : 0, 0, 0);
+        put_4(scene, U_TSIZE, q->tex ? 1.0f / (float)q->tex->w : 0, q->tex ? 1.0f / (float)q->tex->h : 0, 0, 0);
         GLenum prim = line ? GL_LINES : GL_TRIANGLES;
         /* "equal" depth: a layer on a surface, shown where it is no further off than the DS lets pass; the surface keeps its depth */
         int on = (q->attr >> 14 & 1) || q->seam == 1;
         const float *PP = m.proj[q->proj];
-        if (on && PP[11] < 0) { glDepthFunc(GL_LEQUAL); glDepthMask(0); glUniform3f(scene.u[U_PULL], .125f, ten(PP), PP[14]); }
-        else { on = 0; glUniform3f(scene.u[U_PULL], q->floor == 1 && PP[11] < 0 ? -.05f : 0, ten(PP), PP[14]); }
+        if (on && PP[11] < 0) { glDepthFunc(GL_LEQUAL); glDepthMask(0); put_3(scene, U_PULL, .125f, ten(PP), PP[14]); }
+        else { on = 0; put_3(scene, U_PULL, q->floor == 1 && PP[11] < 0 ? -.05f : 0, ten(PP), PP[14]); }
 #define DRAW() glDrawElements(prim, (GLsizei)q->count, GL_UNSIGNED_INT, (const void *)(size_t)(q->first * 4))
         if (mode == 3) {                /* the DS's own shadows: a mask in the stencil's top bit, then the shadow outside it, once */
-            glEnable(GL_STENCIL_TEST); glDepthMask(0);
-            glUniform1i(scene.u[U_PART], 0);
+            NO_MARKS(); glEnable(GL_STENCIL_TEST); glDepthMask(0);
+            put_i(scene, U_PART, 0);
             glStencilMask(0x80);
             if (!id) { glColorMask(0, 0, 0, 0); glStencilFunc(GL_ALWAYS, 0x80, 0x80); glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE); DRAW(); glColorMask(1, 1, 1, 1); }
             else {
@@ -777,18 +797,21 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
             }
             glDisable(GL_STENCIL_TEST); glDepthMask(1);
         } else if (!late) {
-            glUniform1i(scene.u[U_PART], q->seam == 1 ? 3 : 0);
-            glEnable(GL_STENCIL_TEST); glStencilMask(0x7F);
+            put_i(scene, U_PART, q->seam == 1 ? 3 : 0);
             if (q->seam == 1) {         /* only where that ground shows, not what lies on it */
+                NO_MARKS(); glEnable(GL_STENCIL_TEST); glStencilMask(0x7F);
                 glBindFramebuffer(GL_FRAMEBUFFER, f_b);
                 glStencilFunc(GL_EQUAL, 1, 0x7F); glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
                 DRAW();
-                glDisable(GL_BLEND); glBindFramebuffer(GL_FRAMEBUFFER, f_a);
-            } else { glStencilFunc(GL_ALWAYS, q->seam == 2, 0x7F); glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE); DRAW(); }
-            glDisable(GL_STENCIL_TEST);
+                glDisable(GL_BLEND); glBindFramebuffer(GL_FRAMEBUFFER, f_a); glDisable(GL_STENCIL_TEST);
+            } else {
+                const int want = q->seam == 2 ? 2 : 1;
+                if (marks != want) { if (!marks) { glEnable(GL_STENCIL_TEST); glStencilMask(0x7F); glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE); } glStencilFunc(GL_ALWAYS, want == 2, 0x7F); marks = want; }
+                DRAW();
+            }
         } else {
-            if (alpha == 31) { glUniform1i(scene.u[U_PART], 1); DRAW(); }           /* texels that hide what is behind them */
-            glUniform1i(scene.u[U_PART], 2);
+            if (alpha == 31) { put_i(scene, U_PART, 1); DRAW(); }           /* texels that hide what is behind them */
+            put_i(scene, U_PART, 2);
             glEnable(GL_BLEND); glEnable(GL_STENCIL_TEST); glStencilMask(0x7F); glStencilFunc(GL_NOTEQUAL, (GLint)(0x40 | id), 0x7F); glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
             if (disp & 8) glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); else glBlendFunc(GL_ONE, GL_ZERO);
             glDepthMask((GLboolean)(q->attr >> 11 & 1 && !on));
