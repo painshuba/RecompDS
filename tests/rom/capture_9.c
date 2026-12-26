@@ -12,7 +12,8 @@
  *   capture_blend  A at 8/16 plus B at 8/16 where B's pixels have no alpha bit (the Mandelbrot's): only A's half
  *   capture_fifo   A at 8/16 plus the main memory display FIFO at 8/16, fed by DMA in main memory display
  *                  timing from a picture in RAM
- *   capture_size   128x128 at write offset 0x8000: packed 128 pixels a line, and nothing else written */
+ *   capture_size   128x128 at write offset 0x8000: packed 128 pixels a line, and nothing else written
+ *   capture_away   a bank that is no longer the LCDC's when its capture comes keeps what it holds */
 #include "regs.h"
 
 #define DISPCAPCNT R32(0x04000064)
@@ -136,6 +137,17 @@ void capture_test9(void) {
         bad += BANK_B[i] != w;
     }
     report("capture_size", bad, fnv(BANK_B, 0x10000));
+
+    /* the bank given to engine A's backgrounds between arming and the frame: not one pixel arrives */
+    fill_b(0x1357);
+    vblank_wait();
+    DISPCAPCNT = CAP(0, 0, 0, 3, 0, 0);
+    VRAMCNT_B = 0x81;
+    vblank_wait();
+    VRAMCNT_B = 0x80;
+    bad = 0;
+    for (u32 i = 0; i < 0x10000; i++) bad += BANK_B[i] != 0x1357;
+    report("capture_away", bad, fnv(BANK_B, 0x10000));
 
     PALETTE_A = 0;
 }
