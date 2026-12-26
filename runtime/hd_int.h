@@ -22,6 +22,7 @@ typedef struct HdTex {
     int built, saved;           /* built: 1 + the filter it was made with */
     u32 gl;                     /* its name there, 0 when not made; gl_built: 1 + the filter it was made with */
     int gl_built, gl_bytes, gl_wrap;
+    u32 counted;                /* hdgl_textures: in which round */
     int kshift;                 /* level 0 is 1 << kshift times the original's size */
     int rows;                   /* each line of it has one colour only: 1 yes, 2 no, 0 nobody has looked */
     u32 *lv[HD_LEVELS];         /* each half the one before, down to half the original's size; 0 beyond */
@@ -113,6 +114,7 @@ int hdgl_layer(HdSnap *n, const HdSettings *set, int screen, int w, int h, int a
 /* A screen's picture, w x h at most, with that layer in it. */
 typedef struct { u32 tex; int w, h; } HdPicture;                    /* its first row is the top one */
 int hdgl_screen(const HdSnap *n, const HdSettings *set, int screen, int w, int h);      /* 0 when it failed */
+void hdgl_textures(HdTex *const *list, u32 n, const HdSettings *set, int pictures);      /* makes those of a scene that is shown in so many pictures: a share of them now */
 HdPicture hdgl_picture(int screen);
 float hdgl_across(int screen);                           /* how much wider than high a DS pixel is in it: 1, or more where it is stretched over the display */
 double hdgl_spent(void);                                /* the chip's time since the last call, in ms */

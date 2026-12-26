@@ -765,7 +765,7 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
         glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, ds);
         blit(f_ms, fbo_b, w, h, GL_COLOR_BUFFER_BIT);
         glInvalidateFramebuffer(GL_READ_FRAMEBUFFER, 3, all);
-    }
+    } else if (!(disp & 0x80)) { static const GLenum ds[1] = {GL_DEPTH_STENCIL_ATTACHMENT}; glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, ds); }       /* only fog reads it once more */
     if (!(disp & 0x80)) return t_col;
     full(f_out, w, h, p_post);
     bind(0, t_col); bind(1, t_attr); bind(2, t_ds);
@@ -945,6 +945,21 @@ int hdgl_layer(HdSnap *n, const HdSettings *S, int screen, int w, int h, int ahe
     have.list = n->list; have.view = view; have.w = W; have.h = H; have.ex = ex; have.disp = n->disp3dcnt; have.set = *S; have.npoly = n->geo->npoly;
     memcpy(have.regs, n->regs, sizeof have.regs); memcpy(have.tex, n->geo->tex, n->geo->npoly * sizeof *have.tex);
     return 1;
+}
+
+/* A new place comes with dozens of new textures, and all of them made in the picture that first shows them is a jolt. Where pictures follow the display
+ * a scene is known some of them earlier: each of those makes a part. */
+void hdgl_textures(HdTex *const *list, u32 n, const HdSettings *S, int pictures) {
+    static u32 round; round++;
+    u32 todo = 0, made = 0; const int filter = S->textures;
+#define MISSING(t) ((t) && ((t)->built != filter + 1 || !(t)->gl || (t)->gl_built != filter + 1))
+#define ROOM(t) ((t)->w * (t)->h << 2 * hd_tex_grow(t, filter))
+    for (u32 i = 0; i < n; i++) if (MISSING(list[i]) && list[i]->counted != round) { list[i]->counted = round; todo += ROOM(list[i]); }
+    if (!todo || !current()) return;
+    const u32 share = todo / (u32)(pictures < 1 ? 1 : pictures);
+    clock_read(); clock_in();
+    for (u32 i = 0; i < n && made <= share; i++) if (MISSING(list[i])) { made += ROOM(list[i]); hd_tex_custom(&list[i], 1, filter); make_texture(list[i], filter); }
+    clock_out(); glFlush();
 }
 
 /* ---- a screen, 2D and 3D together ---- */

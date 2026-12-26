@@ -1161,7 +1161,18 @@ int hires_draw(Hires *h, s64 now, const HiresOptions *o, HiresImage out[2]) {
     picture(h, S, a, b, t, o, out);
     pthread_mutex_lock(&h->mu);
     h->rd_frame = h->rd_geo = 0;
+    const Shot *N = 0;                  /* the newest scene, which is shown some pictures from now */
+    if (smooth && o->remaster && atomic_load(&h->hd) > 0) {
+        for (int i = 0; i < NSHOT; i++) { const Shot *s = h->shot[i]; if (s->frame > S->frame && s->hd && s->geo > S->geo && h->geo[s->geo % NGEO]->seq == s->geo && (!N || s->frame > N->frame)) N = s; }
+        if (N) { h->rd_frame = N->frame; h->rd_geo = N->geo; }
+    }
     pthread_mutex_unlock(&h->mu);
+    if (N) {
+        const Geo *g = h->geo[N->geo % NGEO];
+        hdgl_textures(N->hdt, g->n, &o->hd, g->first ? (int)(((double)g->first - v) * o->smooth / 60) : 1);
+        gl_current(h->gl);
+        pthread_mutex_lock(&h->mu); h->rd_frame = h->rd_geo = 0; pthread_mutex_unlock(&h->mu);
+    }
     h->last_frame = S->frame; h->last_geo = S->geo; h->last_t = t; h->last_o = *o; h->fresh = 1;
     memcpy(h->last_img, out, sizeof h->last_img);
     return 1;
