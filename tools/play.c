@@ -151,13 +151,13 @@ static void flick(int frames, const char *prefix) {
 extern float hd_side_to[2] __attribute__((weak));
 enum { A_MISS, A_LINE, A_AGAIN, A_POP, A_SHAPE, A_JERK, A_BORN, A_GONE, A_N };
 static const char *const a_name[A_N] = {"miss", "line", "again", "pop", "shape", "jerk", "born", "gone"};
-static const int a_least[A_N] = {4, 40, 60, 60, 1, 60, 12, 12};
+static const int a_least[A_N] = {4, 40, 60, 60, 1, 60, 4, 4};
 typedef struct { int v, screen, frame; u8 *state; u32 len; u32 *pic[2], *own; } Worst;
 static void cells(const u32 *p, float (*o)[3]) {
     for (int c = 0; c < 768; c++) { float m[3] = {0}; for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) { u32 q = p[(c / 32 * 8 + y) * 256 + c % 32 * 8 + x]; for (int i = 0; i < 3; i++) m[i] += (float)(q >> i * 8 & 255) / 64; } memcpy(o[c], m, sizeof m); }
 }
 /* the things of a picture, by where they are: 3D shapes by their texture, sprites by nothing but their size */
-typedef struct { const void *what; float x, y, r; } Thing_;
+typedef struct { const void *what; float x, y, r, u; } Thing_;        /* r, u: half of its width and height */
 static int things(Thing_ *o, int max, int k) {
     int n = 0;
     if (k == side()) { const Geo *g = hires_last_geo(h);
@@ -166,7 +166,7 @@ static int things(Thing_ *o, int max, int k) {
             if (p->hidden || !(p->attr >> 16 & 31)) continue;
             for (int v = 0; v < p->n; v++) { const GeoVtx *q = &g->vtx[p->first + v]; if (q->w <= 64) { in = 0; break; } const float x = 128 + 128.f * q->x / q->w, y = 96 - 96.f * q->y / q->w; a = fminf(a, x); b = fmaxf(b, x); c = fminf(c, y); d = fmaxf(d, y); }
             if (!in || (b - a) * (d - c) < 24) continue;
-            o[n++] = (Thing_){g->tex[i] ? (const void *)g->tex[i] : (const void *)(size_t)(p->attr | 1), (a + b) / 2, (c + d) / 2, (b - a) / 2};
+            o[n++] = (Thing_){g->tex[i] ? (const void *)g->tex[i] : (const void *)(size_t)(p->attr | 1), (a + b) / 2, (c + d) / 2, (b - a) / 2, (d - c) / 2};
         }
     }
     const int e = (s->powcnt1 >> 15 & 1) == (k == 0) ? 0 : 1; const u8 *m = s->oam + e * 0x400;
@@ -177,17 +177,18 @@ static int things(Thing_ *o, int max, int k) {
         int x = a1 & 511, y = a0 & 255, w = W[a0 >> 14][a1 >> 14], hh = H_[a0 >> 14][a1 >> 14]; if ((a0 >> 8 & 3) == 3) w *= 2, hh *= 2;
         if (x > 400) x -= 512;
         if (y > 191 || w < 16) continue;
-        o[n++] = (Thing_){0, (float)x + w / 2.f, (float)y + hh / 2.f, w / 2.f};
+        o[n++] = (Thing_){0, (float)x + w / 2.f, (float)y + hh / 2.f, w / 2.f, hh / 2.f};
     }
     return n;
 }
-/* how many of a that b has not, in the strips where a wide picture is made: from a little inside the old border to a little inside the display's */
+/* how many of a that b has not, where a wide picture is made: what reaches out over the old border and well into the display, its corners too. What the game
+ * brings while it is still outside comes unseen */
 static int lacks(const Thing_ *a, int n, const Thing_ *b, int m, float reach) {
     int c = 0;
     for (int i = 0; i < n; i++) {
-        const float off = fabsf(a[i].x - 128); int ok = 0;
-        if (off - a[i].r < 100 || off + a[i].r > reach - 10 || off > reach - 16 || a[i].y < 12 || a[i].y > 180) continue;
-        for (int j = 0; j < m && !ok; j++) ok = b[j].what == a[i].what && fabsf(b[j].x - a[i].x) < 26 && fabsf(b[j].y - a[i].y) < 26;
+        const float off = fabsf(a[i].x - 128), far = 26 + (a[i].r + a[i].u) / 3; int ok = 0;
+        if (off + a[i].r < 134 || off - a[i].r > reach - 5 || a[i].y + a[i].u < 5 || a[i].y - a[i].u > 187) continue;
+        for (int j = 0; j < m && !ok; j++) ok = b[j].what == a[i].what && fabsf(b[j].x - a[i].x) < far && fabsf(b[j].y - a[i].y) < far;
         c += ok ? 0 : a[i].what ? 1 : 12;
     }
     return c;

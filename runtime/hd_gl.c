@@ -824,6 +824,7 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
         if (part_view) glDisable(GL_SCISSOR_TEST);
     }
     glDisable(GL_DEPTH_TEST);
+    if (M3 && late && (disp & 0x80)) blit(f_ms, fbo_a, w, h, GL_DEPTH_BUFFER_BIT);     /* fog goes by the water's own distance, not by what lies behind it */
     if (M3) {                           /* the chip works in tiles: what nobody reads again it need not write out */
         static const GLenum ds[1] = {GL_DEPTH_STENCIL_ATTACHMENT}, all[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_DEPTH_STENCIL_ATTACHMENT};
         glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, ds);
