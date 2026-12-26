@@ -132,6 +132,13 @@ int main(void) {
     for (int y = 0; y < SCREEN_H; y += 2) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){0x443, 0, 4, 5, 1, HD_SOLID3D};
     { HdSnap n = {.frame = now, .has3d = 1, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; side_read(&n, 0, 0, 3, out); }
     CHECK(count(4) == all / 2 && out[0][0].id1 == 4 && out[1][0].id1 != 4, "a tint of every other line: %d of %d", count(4), all / 2);
+    /* a picture made of sprites that cover the screen, and a few large ones that do not */
+    for (int few = 0; few < 2; few++) {
+        scene(); show(0, 0, 0, 0, 0, 0); now++;
+        for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) if (!few || x > 180) rec[0][y][x] = (HdRec){screenful(x, y) & 0x7FFF, 0, 4, 5, 3, 0};
+        HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; float f = side_read(&n, 0, 0, 0, out);
+        CHECK(f == !few, "%s: %.1f", few ? "a large sprite at the edge changes the picture's shape" : "a picture made of sprites is to fill the display", (double)f);
+    }
     /* bars above and below made of sprites */
     scene(); show(0, dots, 0, 0, 0, 0); now++;
     for (int y = 0; y < SCREEN_H; y++) if (y < 16 || y > 175) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){y > 4 && y < 12 && x > 60 && x < 190 && x % 7 < 4 ? 0x7FFF : 0, 0, 4, 5, 3, 0};

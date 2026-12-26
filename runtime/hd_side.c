@@ -318,6 +318,10 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         for (int y = 0; y + 2 < SCREEN_H; y++) same += lined[y] == lined[y + 2] && lined[y] != lined[y + 1];
     }
     const int comb = some > 80 && same > 170;
+    /* a picture put together from sprites, from edge to edge: like any other picture as large as the screen */
+    int tiled = 0;
+    for (int y = 0; y < SCREEN_H; y++) { const HdRec *r = rec[y]; tiled += r[2].id1 == 4 && r[64].id1 == 4 && r[128].id1 == 4 && r[192].id1 == 4 && r[253].id1 == 4; }
+    const int mosaic = tiled > 150 && !over && !comb;
     /* bars of sprites from edge to edge */
     static u8 bar[SCREEN_H]; memset(bar, 0, sizeof bar);
     if (!over && !comb) for (int y = 0, from = 0; y <= SCREEN_H; y++) {
@@ -352,7 +356,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                 for (x1 = x0; x1 < SIDE && (float)x1 + at < *hi;) x1++;
                 in[w][0] = x0; in[w][1] = x1;
             }
-            const int blank = !((edge->id1 == 4 ? edge->id2 : edge->id1) == 5 && !(edge->pos3d == 0 && !three && (edge->fl & HD_SOLID3D)));
+            const int blank = (mosaic && edge->id1 == 4) || !((edge->id1 == 4 ? edge->id2 : edge->id1) == 5 && !(edge->pos3d == 0 && !three && (edge->fl & HD_SOLID3D)));
             for (int from = 0, to; from < SIDE; from = to) {
                 int m = D->wm[k];
                 to = SIDE;
