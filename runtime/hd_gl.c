@@ -166,8 +166,9 @@ static const char fs_screen[] = HEAD
 "  if(id1==4u&&!d3&&(fl&12u)!=0u&&f2){float k=(float(fl>>4)+1.)/16.;c=(fl&8u)!=0u?mix(c2,c1,k):c1*ea+c2*eb;}\n"
 "  else if(ef==1u&&f1&&f2)c=d3?mix(c2,c1,a):c1*ea+c2*eb;\n"
 "  else if(ef==2u&&f1)c=mix(c1,vec3(1.),ey);else if(ef==3u&&f1)c=c1*(1.-ey);}\n"
-/* the smooth rim of a 3D shape lets what is behind it through, which the DS, without such rims, does only when told to */
-" if(d3&&a<1.&&!(ef==1u&&f1&&f2&&(fl&1u)!=0u))c=mix(c0,c,smoothstep(0.,1.,a));\n"
+/* the smooth rim of a 3D shape lets what is behind it through, which the DS, without such rims, does only when told to. H.w: the scene has a ground of
+ * its own everywhere, so there are no such rims, and what is not solid covers all the same */
+" if(d3&&a<1.&&H.w==0u&&!(ef==1u&&f1&&f2&&(fl&1u)!=0u))c=mix(c0,c,smoothstep(0.,1.,a));\n"
 " uint mb=H.z&255u;float mf=float((H.z>>8)&31u)/16.;if(mb==1u)c=mix(c,vec3(1.),mf);else if(mb==2u)c*=1.-mf;return min(c,1.);}\n"
 /* v: the picture's middle, and its pixels to one of the DS's, down and (w) across; d: the place on the DS's screen, which goes on beyond its edges */
 "void main(){vec2 d=vec2((gl_FragCoord.x-v.x)/v.w,(gl_FragCoord.y-v.y)/v.z)+vec2(128.,96.);\n"
@@ -847,9 +848,10 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
 static struct { int filled, grown; u32 l[192][4]; HdRec rec[192][256], beside[192][2 * SIDE]; } sent[2];       /* what the chip has: a status bar or a menu often stays as it is */
 static int notes(const HdSnap *n, int e, const HdSettings *S, HdRec beside[192][2 * SIDE]) {       /* 1: not as they were */
     static u32 l[192][4];
+    const u32 ground = n->has3d && !(n->disp3dcnt & 0x4000) && (rd32r(n->regs + 0x50) >> 16 & 31);
     for (int y = 0; y < 192; y++) {
         const HdLine *H = &n->line[e][y];
-        l[y][0] = H->bldcnt | (u32)H->hofs << 16; l[y][1] = (u32)(H->is3d && n->has3d) | (u32)(H->effect & 3) << 1 | (u32)H->eva << 8 | (u32)H->evb << 16 | (u32)H->ey << 24; l[y][2] = H->mb | (u32)H->mf << 8; l[y][3] = 0;
+        l[y][0] = H->bldcnt | (u32)H->hofs << 16; l[y][1] = (u32)(H->is3d && n->has3d) | (u32)(H->effect & 3) << 1 | (u32)H->eva << 8 | (u32)H->evb << 16 | (u32)H->ey << 24; l[y][2] = H->mb | (u32)H->mf << 8; l[y][3] = ground;
     }
     int same = sent[e].filled && !memcmp(sent[e].l, l, sizeof l), lines = !same, pixels = !sent[e].filled || memcmp(sent[e].rec, n->rec[e], sizeof sent[e].rec), more = !sent[e].filled || memcmp(sent[e].beside, beside, sizeof sent[e].beside);
     if (lines) { memcpy(sent[e].l, l, sizeof l);

@@ -8,6 +8,8 @@
 
 static const u16 size_w[4] = {128, 256, 256, 256}, size_h[4] = {128, 64, 128, 192};
 
+/* Banks A to D are the unit's only while they are not handed to anyone: a game may give one away with a capture still to come (to the ARM7, for its code) */
+static int bank_free(const Nds *s, u32 b) { return (s->vramcnt[b] & (b < 2 ? 0x83 : 0x87)) == 0x80; }
 static u32 bank_offset(u32 field) { return field * 0x8000u; }
 
 static u32 dispcnt_a(Nds *s) { u32 v; memcpy(&v, s->io[0], 4); return v; }
@@ -102,6 +104,7 @@ void capture_line(Nds *s, int line, const u16 *gfx, const u16 *fifo, int vram_di
     u32 eva = run & 31, evb = (run >> 8) & 31;
     if (eva > 16) eva = 16;
     if (evb > 16) evb = 16;
+    if (!bank_free(s, (run >> 16) & 3)) return;
     u16 a[SCREEN_W], b[SCREEN_W];
     if (src != 1) {
         if (run & (1u << 24)) { u8 alpha[SCREEN_W]; gpu3d_bg0_line(s, line, a, alpha); }
@@ -113,11 +116,12 @@ void capture_line(Nds *s, int line, const u16 *gfx, const u16 *fifo, int vram_di
             /* GBATEK's block diagram has one "Select Display VRAM" feeding both the screen and source B,
              * so B reads the display's lines, 256 pixels apart whatever the capture size (the
              * destination, below, is packed w pixels a line) */
-            const u8 *bank = s->vram + ((dispcnt_a(s) >> 18) & 3) * 0x20000u;
+            const u32 from = (dispcnt_a(s) >> 18) & 3; const int there = bank_free(s, from);
+            const u8 *bank = s->vram + from * 0x20000u;
             u32 base = vram_display ? 0 : bank_offset((run >> 26) & 3);
             for (u32 x = 0; x < w; x++) {
                 u32 o = (base + ((u32)line * SCREEN_W + x) * 2) & 0x1FFFF;
-                memcpy(&b[x], bank + o, 2);
+                if (there) memcpy(&b[x], bank + o, 2); else b[x] = 0;
             }
         }
     }

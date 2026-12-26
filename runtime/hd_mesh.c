@@ -327,6 +327,17 @@ static void draw_joint(const Geo *g, const Joint *J) {
     if (k <= 0) return;
     if (k > .5f) k = .5f;
     V3 q[4] = {p0, p1, add3(p1, mul3(sub3(c, p1), k)), add3(p0, mul3(sub3(c, p0), k))};
+    /* A picture that ends at its edge does not come round behind it (a shore: sand on one side, the sea on the other): its last texels go on */
+    u8 lim[4] = {NO_LIMIT, NO_LIMIT, NO_LIMIT, NO_LIMIT}; float shift[2] = {0, 0};
+    for (int a = 0; a < 2; a++) {
+        const u32 bit = (g->poly[A->poly].tex >> 16) >> a; const s32 size = (s32)(a ? x->h : x->w) * 16;
+        if (x->wrap >> a & 1 || size > 254 * 128) continue;
+        s32 lo = 1 << 30, hi = -(1 << 30);
+        for (int v = 0; v < 3; v++) { const GeoVtx *q = &g->vtx[A->v[v]]; const s32 at = a ? q->t : q->s; if (at < lo) lo = at; if (at > hi) hi = at; }
+        const s32 n = (s32)floorf((float)(lo + hi) / 2 / (float)size);
+        if (lo < n * size - 8 || hi > (n + 1) * size + 8 || (n && (bit & 4 || !(bit & 1)))) continue;       /* more than one of it, or one that is turned over */
+        shift[a] = (float)n; lim[a * 2] = 0; lim[a * 2 + 1] = (u8)(size / 128);
+    }
     static const u8 order[6] = {0, 1, 2, 0, 2, 3};
     if (nout + 6 > MAX_OUT || nidx + 6 > MAX_OUT) return;
     for (int n = 0; n < 6; n++) {
@@ -336,9 +347,9 @@ static void draw_joint(const Geo *g, const Joint *J) {
         idx[nidx++] = nout;
         MeshVtx *o = &out[nout++];
         V3 N = corner_n[find_root(J->b * 3 + (u32)((J->side + (m == 0 || m == 3 ? 0 : 1)) % 3))];
-        o->p[0] = q[m].x; o->p[1] = q[m].y; o->p[2] = q[m].z; pack_n(o, N); memset(o->lim, NO_LIMIT, 4);
+        o->p[0] = q[m].x; o->p[1] = q[m].y; o->p[2] = q[m].z; pack_n(o, N); memcpy(o->lim, lim, 4);
         uv_of(g, A, q[m], &s0, &t0);
-        o->uv[0] = s0 / (float)x->w; o->uv[1] = t0 / (float)x->h;
+        o->uv[0] = s0 / (float)x->w - shift[0]; o->uv[1] = t0 / (float)x->h - shift[1];
         o->c[0] = (u8)(((float)a->r * (1 - f) + (float)z->r * f) * 255 / 63); o->c[1] = (u8)(((float)a->g * (1 - f) + (float)z->g * f) * 255 / 63); o->c[2] = (u8)(((float)a->b * (1 - f) + (float)z->b * f) * 255 / 63);
         o->c[3] = m > 1 ? 0 : 128;
     }
