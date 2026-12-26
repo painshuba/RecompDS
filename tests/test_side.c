@@ -46,6 +46,8 @@ static u16 sky(int x, int y) { (void)x; return (u16)(0x8000 | (y / 12) << 10 | 0
 static u16 half(int x, int y) { return x < 264 ? (y > 130 ? 0x8210 + (x * 5 + y * 3) % 7 : 0) : 0; }
 static u16 box(int x, int y) { return y > 140 && y < 180 ? ((x > 60 && x < 90) ? 0xFFFF : 0x8421) : 0; }
 static u16 clouds(int x, int y) { int u = (x + y / 40 * 90) % 256; return u < 60 && y % 40 < 14 ? 0xFFFF : 0; }
+static u16 helmet(int x, int y) { return y > 140 && ((x >= 117 && x < 160) || (x >= 350 && x < 395)) ? (u16)(0x8000 | (y / 9 * 0x421)) : 0; }      /* seen from 128 on: 11 columns more on each side than the screen */
+static u16 buttons(int x, int y) { return x % 128 > 3 && x % 128 < 125 && y > 20 && y < 90 ? (u16)(0x8000 | (x % 128 / 9 * 3 + y) % 31) : 0; }
 /* a window that shows the front layer from x1(y) to x2(y), and nothing of it elsewhere. miss: columns beside the screen that show other than what a wider DS would, let being how far off its edge may lie */
 static float mid, wide_;
 static float ring(int y, int k) { float q = wide_ * wide_ - ((float)y - 100) * ((float)y - 100); return 128 + (k ? 1.f : -1.f) * (q > 0 ? sqrtf(q) : 0); }
@@ -69,6 +71,17 @@ static int wipe(float (*edge)(int, int), int let) {
     return miss;
 }
 static int count(u8 id) { int c = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) c += out[y][x].id1 == id; return c; }
+/* a sheet of 3D from edge to edge, blue above and light below; tex: its texture's word, s: how many texels of it lie across the screen. How far it reaches to the right, in DS pixels, and the texel there */
+static float sheet(u32 tex, int s, int light, float *at) {
+    static Geo g; static HdTex t; GeoVtx *vtx = g.vtx; static u32 raw[64 * 64];
+    for (int i = 0; i < 64 * 64; i++) raw[i] = (u32)i * 77;
+    t = (HdTex){.raw = raw, .w = 64, .h = 64}; g.tex[0] = tex ? &t : 0;
+    for (int k = 0; k < 4; k++) { int r = k == 1 || k == 2, d = k > 1; vtx[k] = (GeoVtx){r ? 4096 : -4096, d ? -4096 : 4096, 0, 4096, r ? s * 16 : 0, d ? s * 12 : 0, (u8)(d ? 200 : 20), (u8)(r ? light : 40), 200, 0}; }
+    g.poly[0] = (GeoPoly){.attr = 31u << 16, .tex = tex, .viewport = 0xBFFF0000u, .n = 4};
+    g.npoly = 1; g.nvtx = 4; g.nproj = 1;
+    scene_sheets(&g, 171);
+    *at = (float)vtx[1].s / 16; return (float)vtx[1].x / 32;
+}
 int main(void) {
     const int all = SCREEN_H * 2 * SIDE;
     scene(); CHECK(show(panel, dots, 0, 0, 0, 0) == 0 && count(2) == all, "a menu on a pattern: the pattern goes on, %d of %d", count(2), all);
@@ -81,10 +94,25 @@ int main(void) {
     scene(); show(box, sky, 0, 1, 0, 0);
     int text = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) text += out[y][x].c1 == 0x7FFF;
     CHECK(!text && count(1) > 3000, "a box's bar goes on, its text does not: %d, %d", text, count(1));
+    scene(); CHECK(show(buttons, dots, 0, 0, 0, 0) == 0 && !count(1), "two buttons side by side come again: %d", count(1));
     scene(); show(clouds, sky, 0, 1, 0, 0); for (int i = 0; i < 90; i++) show(clouds, sky, 0, 1, i / 4, 0);
     CHECK(count(1) > 500, "clouds that drift come round: %d", count(1));
     scene(); CHECK(show(panel, 0, 0, 0, 0, 1) == 0 && !count(1), "a panel over 3D that goes on: the 3D beside it");
     scene(); CHECK(show(screenful, 0, 0, 0, 0, 1) == 1, "a full picture over 3D is to fill the display");
+    scene(); CHECK(show(helmet, 0, 1, 0, 128, 1) == 0, "a helmet's corners before 3D change the picture's shape");
+    int gap = 0; for (int y = 141; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) gap += out[y][x].id1 != 1; CHECK(!gap && count(1) == 51 * 2 * SIDE, "a helmet's corners go on to the display's edge: %d are missing, %d", gap, count(1));
+    for (int i = 0; i < 24; i++) { show(helmet, 0, 1, 0, 128 + (i % 12 < 6 ? i % 6 : 6 - i % 6), 1); CHECK(count(1) == 51 * 2 * SIDE, "a helmet that sways: %d", count(1)); }
+    /* sprites over everything on every other line: a tint, which goes on in the same way */
+    scene(); show(0, 0, 0, 0, 0, 1); now++;
+    for (int y = 0; y < SCREEN_H; y += 2) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){0x443, 0, 4, 5, 1, HD_SOLID3D};
+    { HdSnap n = {.frame = now, .has3d = 1, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; side_read(&n, 0, 0, 3, out); }
+    CHECK(count(4) == all / 2 && out[0][0].id1 == 4 && out[1][0].id1 != 4, "a tint of every other line: %d of %d", count(4), all / 2);
+    /* bars above and below made of sprites */
+    scene(); show(0, dots, 0, 0, 0, 0); now++;
+    for (int y = 0; y < SCREEN_H; y++) if (y < 16 || y > 175) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){y > 4 && y < 12 && x > 60 && x < 190 && x % 7 < 4 ? 0x7FFF : 0, 0, 4, 5, 3, 0};
+    { HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; side_read(&n, 0, 0, 0, out); }
+    int lit = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) lit += out[y][x].id1 == 4 && out[y][x].c1;
+    CHECK(count(4) == 32 * 2 * SIDE && !lit, "bars of sprites go on, the text on them does not: %d, %d", count(4), lit);
     /* a pattern that scrolls fast is no new scene each time, and one full screen after another changes at once */
     scene(); show(0, dots, 0, 0, 0, 0); int turns = 0; for (int i = 0; i < 100; i++) turns += show(0, dots, 0, 0, i * 5, 0) != 0; CHECK(!turns, "a pattern that scrolls changes its shape %d times", turns);
     /* a circle that closes and opens, and a wipe with teeth: they go on beside the screen as if it were wider */
@@ -93,6 +121,11 @@ int main(void) {
     for (; wide_ < 215; wide_ += 6) { int m = wipe(ring, 4); CHECK(m < 60, "a circle of %.0f that opens: %d columns are wrong", (double)wide_, m); }
     now += 100; show(dots, 0, 0, 0, 0, 0);
     for (mid = 238; mid > -90; mid -= 13) { int m = wipe(teeth, 4); CHECK(m < 200, "teeth at %.0f that come in: %d columns are wrong", (double)mid, m); }
+    float tx; float x = sheet(0, 0, 40, &tx); CHECK(x > 171, "a sheet that gets lighter downwards ends at %.0f", (double)x);
+    x = sheet(1u << 30 | 3u << 16, 256, 40, &tx); CHECK(x > 171 && fabsf(tx - (128 + x)) < 1, "a pattern goes on to %.0f, with the texel %.0f", (double)x, (double)tx);
+    x = sheet(1u << 30, 256, 40, &tx); CHECK(x < 129, "a picture that does not come round was made wider: %.0f", (double)x);
+    x = sheet(1u << 30 | 3u << 16, 60, 40, &tx); CHECK(x < 129, "a picture that is there once was made wider: %.0f", (double)x);
+    x = sheet(0, 0, 90, &tx); CHECK(x < 129, "a sheet with other colours at its right was made wider: %.0f", (double)x);
     if (!bad) printf("ok: what goes on beside the screen does, and what does not is not made up\n");
     return bad;
 }

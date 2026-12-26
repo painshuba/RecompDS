@@ -124,7 +124,7 @@ static void arm_dataproc(Cpu *c, u32 pc, u32 w, Step *st) {
     case 15: res = ~op2; break;
     case 2: res = flags ? SUBS(c, a, op2) : a - op2; break;
     case 3: res = flags ? SUBS(c, op2, a) : op2 - a; break;
-    case 4: res = flags ? ADDS(c, a, op2) : a + op2; break;
+    case 4: res = a + op2; if (flags) { u32 b = op2, l = beside(c, pc, w, a, &b); if (b == op2) a = l; ADDS(c, a, op2); } break;
     case 5: res = flags ? ADCS(c, a, op2) : a + op2 + c->fc; break;
     case 6: res = flags ? SBCS(c, a, op2) : a - op2 - !c->fc; break;
     case 7: res = flags ? SBCS(c, op2, a) : op2 - a - !c->fc; break;

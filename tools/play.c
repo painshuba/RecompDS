@@ -199,9 +199,28 @@ int main(int argc, char **argv) {
         }
         else if (sscanf(l, "seq %d %499s %d", &x, b, &y) == 3) for (int i = 0; i < x; i++) { step(); draw(due); if (y && i % y == 0) { snprintf(a, sizeof a, "%s%03d.png", b, i); hd(a, -1); } }
         else if (sscanf(l, "flick %d %499s", &x, b) == 2) flick(x, b);
+        else if (sscanf(l, "film %d %499s", &x, b) == 2) {     /* every picture of both screens one after the other in a file, as raw colours; and how each is stretched */
+            extern float hd_side_to[2]; FILE *f = fopen(b, "ab"); snprintf(a, sizeof a, "%s.txt", b); FILE *g = fopen(a, "a");
+            for (int i = 0; f && g && i < x; i++) {
+                step(); draw(due);
+                for (int k = 0; k < 2; k++) { if (paint(k)) fwrite(px, 4, (size_t)(o.view[k][0] * o.view[k][1]), f); else { memset(px, 0, (size_t)(o.view[k][0] * o.view[k][1]) * 4); fwrite(px, 4, (size_t)(o.view[k][0] * o.view[k][1]), f); } }
+                fprintf(g, "%u %d %.2f %.2f\n", s->frame, side(), hd_side_to[0], hd_side_to[1]);
+            }
+            if (f) fclose(f);
+            if (g) fclose(g);
+        }
         else if (sscanf(l, "rec %d %d %d", &x, &y, &(int){0}) >= 2) {       /* rec X Y: the notes of engine A's pixel */
             extern const HdRec *hires_last(Hires *, int, int, HdLine *); HdLine H; const HdRec *r = hires_last(h, 0, y, &H);
             if (r) printf("  %d,%d: c1 %04x id %u, c2 %04x id %u, pos3d %u fl %x; line 3d %u effect %u bldcnt %04x mb %u %u blind %u\n", x, y, r[x].c1, r[x].id1, r[x].c2, r[x].id2, r[x].pos3d, r[x].fl, H.is3d, H.effect, H.bldcnt, H.mb, H.mf, H.blind);
+        }
+        else if (sscanf(l, "ram %499s", a) == 1) { FILE *f = fopen(a, "wb"); fwrite(s->ram, 1, 0x400000, f); fclose(f); }       /* the main memory, for a disassembler */
+        else if (sscanf(l, "layers %d", &x) == 1) {         /* what engine X's lines hold: which layers, how they are scrolled, windows, how they are mixed; one line for all that are alike */
+            extern const HdRec *hires_last(Hires *, int, int, HdLine *); extern const HdSide *hires_last_side(Hires *, int, int); char was[400] = "", is[400];
+            for (y = 0; y < 192; y++) { HdLine H; const HdRec *r = hires_last(h, x, y, &H); const HdSide *d = hires_last_side(h, x, y); int c = 0; if (!r || !d) break;
+                c += snprintf(is + c, 200, "on %d 3d %d won %d in %x %x out %x %x bld %04x %u %u ey %u:", d->on, d->is3d, d->won, d->wi[0], d->wi[1], d->wm[0], d->wm[1], H.bldcnt, H.eva, H.evb, H.ey);
+                for (int i = 0; i < d->nseq; i++) { int b = d->id[i]; c += snprintf(is + c, 60, b < 4 ? " %d(%04x at %d,%d r%d)" : " %d", b, d->cnt[b & 3], d->at[b & 3], d->down[b & 3], d->round[b & 3]); }
+                c += snprintf(is + c, 60, " | %d %04x .. %d %04x fl %x", r[0].id1, r[0].c1, r[255].id1, r[255].c1, r[0].fl);
+                if (strcmp(is, was)) printf("  %d: %s\n", y, is); strcpy(was, is); }
         }
         else if (!strncmp(l, "light", 5)) { const Mesh *m = hdgl_mesh(); printf("light: kept %u young %u ", m->nkv / 3, m->nyoung); printf("light: sun %.2f walls %.2f closed %.2f sky %.1f body %.2f, %u runs, up %.2f %.2f %.2f\n", m->fade, m->walls, m->closed, m->sky, m->body, m->nrun, m->up[0], m->up[1], m->up[2]); }
         else if (!strncmp(l, "why", 3)) {          /* what keeps runs from being one draw call */

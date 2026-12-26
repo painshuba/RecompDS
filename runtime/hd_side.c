@@ -10,10 +10,11 @@
 #include "hd_int.h"
 
 typedef struct {
-    u16 cnt; s16 at, down; u8 seen, moved, still, slid, ok[2], turn[2];     /* ok: it goes on at that side; turn: for how many pictures it has looked otherwise */
+    u16 cnt; s16 at, down; u8 seen, moved, still, slid, brim, ok[2], turn[2];     /* ok: it goes on at that side; turn: for how many pictures it has looked otherwise */
 } Lay;
 static struct { u32 frame; int known, stretched, turn, engine, young, busy; float to; u16 small[24][32]; } mem[2];
 static u32 drifts[16]; static int ndrifts;      /* layers that were seen drifting: engine, number and BGxCNT; they are known when they come again */
+float hd_side_to[2];                             /* how far each screen's picture is stretched, for tools */
 static Lay lays[2][4];          /* by engine: a game that swaps its screens takes its layers along */
 
 static int apart(u16 a, u16 b) {                /* 0 alike to 93; one there and the other clear: 40 */
@@ -60,6 +61,20 @@ static int ends(const HdSide *S, int bg, int k) {
     int i = SIDE / 8;
     while (i && !past[i - 1]) i--;
     return there >= 24 && i * 8 < SIDE - 8 && (i == 0 || past[i - 1] >= there * 2);
+}
+/* A frame before the 3D (a helmet, a cockpit) that sways with the player is drawn a little wider than the screen, and its map ends there at one column:
+ * how many columns are there beside the screen, or -1 when it does not end like that. The last of them goes on. */
+static int brim(const HdSide *S, int bg, int k, int was) {
+    int rows = 0, there = 0, e = 0;
+    for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg]) {     /* from outside in, and never again where one line has something already */
+        const u16 *o = S[y].bg[bg][k]; int i = SIDE;
+        while (i > e && !(o[k ? i - 1 : SIDE - i] & 0x8000)) i--;
+        if (i > e) { e = i; rows = 1; } else if (e && o[k ? e - 1 : SIDE - e] & 0x8000) rows++;
+        if (e == SIDE) return -1;
+    }
+    if (!e && !was) return -1;
+    for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg]) there += S[y].in[bg][k][k ? SIDE_IN - 1 : 0] >> 15;
+    return there >= 24 && (!e || rows * 3 >= there * 2) ? e : -1;
 }
 static int anything(const HdSide *S, int bg, int k) {
     int c = 0;
@@ -175,6 +190,9 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     if (fresh) mem[screen].young = 20;          /* a new scene comes together over some pictures */
     else if (mem[screen].young) { mem[screen].young--; fresh = 1; }
     memset(flat, 0, sizeof flat);
+    int rim[4][2]; memset(rim, -1, sizeof rim);
+    int before = 0;                             /* the layers in front of the 3D */
+    if (three && S[96].on == 1 && S[96].is3d) for (int i = 0; i < S[96].nseq && S[96].id[i]; i++) before |= 1 << S[96].id[i];
     for (int bg = 0; bg < 4; bg++) {
         Lay *L = &lays[e][bg];
         const HdSide *D = &S[96];
@@ -189,9 +207,12 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             L->still = 0; L->slid |= by < 24 && !fresh;
         } else if (L->still < 250) L->still++;
         L->at = D->at[bg]; L->down = D->down[bg];
-        int moved = L->moved > 2, slid = L->slid, lines = 0, again[5] = {0}, pattern = 0;
+        int moved = L->moved > 2, slid = L->slid, lines = 0, again[5] = {0}, pattern = 0, clear = 0;
         for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg] && !(S[y].again[bg] >> 7)) { lines++; for (int k = 0; k < 5; k++) again[k] += S[y].again[bg] >> k & 1; }
-        for (int k = 0; k < 5; k++) pattern |= lines > 7 && again[k] * 10 >= lines * 9;
+        /* two or four alike with nothing round them are a menu's buttons, not a pattern */
+        for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg]) clear += !(S[y].in[bg][0][0] & 0x8000) || !(S[y].in[bg][1][SIDE_IN - 1] & 0x8000);
+        for (int k = 0; k < (clear > 8 ? 3 : 5); k++) pattern |= lines > 7 && again[k] * 10 >= lines * 9;
+        if (before >> bg & 1 && !D->round[bg]) for (int k = 0; k < 2; k++) { rim[bg][k] = brim(S, bg, k, L->brim >> k & 1); if (rim[bg][k] > 0) L->brim |= (u8)(1 << k); }
         for (int k = 0; k < 2; k++) {
             int clash, go = goes_on(S, bg, k, &clash), ok;
             if (D->round[bg]) ok = pattern || (moved && go);
@@ -230,6 +251,24 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         sheet[k] += r->id1 == 4 && q->id1 == 4 && r->c1 == q->c1 && r->fl == q->fl;
     }
     int over = sheet[0] > 170 && sheet[1] > 170;
+    /* or one with every other line left out, which is how some make a tint */
+    static u8 lined[SCREEN_H]; int same = 0, some = 0;
+    if (!over && sheet[0] > 80 && sheet[1] > 80) {
+        for (int y = 0; y < SCREEN_H; y++) { const HdRec *r = rec[y]; lined[y] = r[0].id1 == 4 && r[8].id1 == 4 && r[247].id1 == 4 && r[255].id1 == 4 && r[0].c1 == r[8].c1 && r[0].c1 == r[247].c1 && r[0].c1 == r[255].c1; some += lined[y]; }
+        for (int y = 0; y + 2 < SCREEN_H; y++) same += lined[y] == lined[y + 2] && lined[y] != lined[y + 1];
+    }
+    const int comb = some > 80 && same > 170;
+    /* bars of sprites from edge to edge */
+    static u8 bar[SCREEN_H]; memset(bar, 0, sizeof bar);
+    if (!over && !comb) for (int y = 0, from = 0; y <= SCREEN_H; y++) {
+        const HdRec *r = rec[y < SCREEN_H ? y : 0]; int like = 0;
+        #define LIKE(x) (r[x].id1 == 4 && r[x].c1 == r[0].c1 && r[x].fl == r[0].fl)
+        if (y < SCREEN_H && LIKE(0) && LIKE(4) && LIKE(8) && LIKE(247) && LIKE(251) && LIKE(255)) for (int x = 12; x < 244; x += 4) like += LIKE(x);
+        #undef LIKE
+        if (like > 28) continue;                /* half of it: there may be text on it */
+        if (y - from >= 6 || (!from && y)) memset(bar + from, 1, (size_t)(y - from));
+        from = y + 1;
+    }
     int bad[2] = {0, 0}, framed = 0; const int all = 2 * SCREEN_H;
     for (int y = 0; y < SCREEN_H; y++) {
         const HdSide *D = &S[y];
@@ -268,13 +307,18 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                     num[ns] = (u8)b; pr[ns] = D->pr[i]; px[ns] = 0; one[ns] = 0;
                     if (b == 0 && D->is3d) what[ns] = 0;
                     else if (b == 4) { what[ns] = 3; px[ns] = D->obj[k]; }
-                    else if (lays[e][b].ok[k]) { what[ns] = 1; px[ns] = D->bg[b][k]; }
+                    else if (rim[b][k] >= 0) {          /* as far as it goes, and its last column from there on */
+                        static u16 brim_[4][SIDE]; const u16 *own = D->bg[b][k]; const int far = rim[b][k];
+                        const u16 last = far ? own[k ? far - 1 : SIDE - far] : D->in[b][k][k ? SIDE_IN - 1 : 0];
+                        for (int x = 0; x < SIDE; x++) brim_[b][x] = (k ? x : SIDE - 1 - x) < far ? own[x] : last;
+                        what[ns] = 1; px[ns] = brim_[b];
+                    } else if (lays[e][b].ok[k]) { what[ns] = 1; px[ns] = D->bg[b][k]; }
                     else { one[ns] = flat[b][k][y]; if (!(one[ns] & 0x8000)) continue; what[ns] = 2; }
                     ns++;
                 }
                 for (int x = from; x < to; x++) {
                     u16 c[2] = {D->backdrop, D->backdrop}; u8 id[2] = {5, 5}; int f = 0, ps = 16; u8 fl = (u8)(m >> 5 & 1);
-                    if (over) { c[0] = edge->c1; id[0] = 4; f = 1; fl = (u8)((fl & 1) | (edge->fl & ~3)); }
+                    if (over || bar[y] || (comb && lined[y])) { c[0] = edge->c1; id[0] = 4; f = 1; fl = (u8)((fl & 1) | (edge->fl & ~3)); }
                     for (int i = 0; i < ns; i++) {
                         u16 v;
                         if (!what[i]) { if (ps == 16) ps = f; fl |= HD_SOLID3D; continue; }
@@ -294,7 +338,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                 }
             }
             const int b = edge->id1;             /* a level that ends at the edge for want of its next tiles */
-            bad[k] += hole * 2 > SIDE || ((edge->pos3d || !(three && (edge->fl & HD_SOLID3D))) && b < 4 && !lays[e][b].ok[k] && !flat[b][k][y] && !D->round[b]);
+            bad[k] += hole * 2 > SIDE || ((edge->pos3d || !(three && (edge->fl & HD_SOLID3D))) && b < 4 && !lays[e][b].ok[k] && rim[b][k] < 0 && !flat[b][k][y] && !D->round[b]);
         }
     }
     const int worst = bad[0] > bad[1] ? bad[0] : bad[1], stays = !fresh && mem[screen].stretched;       /* it changes its mind for good reasons only */
@@ -307,6 +351,6 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         mem[screen].to = mem[screen].to < to ? (mem[screen].to + step > to ? to : mem[screen].to + step) : (mem[screen].to - step < to ? to : mem[screen].to - step);
     }
     mem[screen].known = 1; mem[screen].frame = n->frame; mem[screen].engine = e;
-    float x = mem[screen].to;
+    float x = hd_side_to[screen] = mem[screen].to;
     return x * x * (3 - 2 * x);
 }
