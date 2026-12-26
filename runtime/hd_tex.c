@@ -299,6 +299,10 @@ static void *saver(void *arg) {
         if (!j) break;
         save_q = j->next;
         pthread_mutex_unlock(&mu);
+        if (j->like.raw && !access(j->path, F_OK)) {        /* from an earlier run. Asked here, since shared storage is slow to answer and a new place asks for dozens */
+            free(j->like.raw); free(j);
+            pthread_mutex_lock(&mu); save_n--; if (save_files < DISK_FILES) save_files--; continue;
+        }
         if (j->like.raw) { make_picture(&j->like, j->filter, &j->px); j->w = j->like.w << j->like.kshift; j->h = j->like.h << j->like.kshift; free(j->like.raw); }
         int bad = !j->px || png_write(j->path, j->px, j->w, j->h);
         free(j->px); free(j);
@@ -318,7 +322,6 @@ static void save(HdTex *t, int filter) {
     t->saved = 1;
     if (!tex_dir[0]) return;
     tex_path(t, filter_name[filter], path, sizeof path);
-    if (!t->lv[0] && !access(path, F_OK)) return;       /* from an earlier run */
     pthread_mutex_lock(&mu);
     if (save_files >= DISK_FILES) { pthread_mutex_unlock(&mu); return; }
     if (save_n >= (t->lv[0] ? 32 : 256)) { t->saved = 0; pthread_mutex_unlock(&mu); return; }      /* later */
