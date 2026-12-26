@@ -615,6 +615,7 @@ static void io_write32(Nds *s, int cpu, u32 a, u32 v) {
     }
     }
     if (cpu == 0 && a >= 0x290 && a < 0x2A0) {
+        if (a == 0x298) v = aspect_seen(s, v, s->hi ? hires_reach(s->hi) : 128);
         memcpy(&s->io[cpu][a], &v, 4);
         memcpy(&s->div_numer, &s->io[0][0x290], 8);
         memcpy(&s->div_denom, &s->io[0][0x298], 8);

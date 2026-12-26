@@ -1,0 +1,34 @@
+/* A camera that keeps how wide it sees is found when the divider gets that number (runtime/aspect.c), is made wide, and goes back. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../runtime/nds.h"
+static int bad;
+#define CHECK(c, ...) do { if (!(c)) { printf("FAILED: " __VA_ARGS__); printf("\n"); bad = 1; } } while (0)
+static Nds *s;
+static void w32(u32 a, u32 v) { memcpy(s->ram + (a & 0x3FFFFF), &v, 4); }
+static void w16(u32 a, u16 v) { memcpy(s->ram + (a & 0x3FFFFF), &v, 2); }
+static u32 r32(u32 a) { u32 v; memcpy(&v, s->ram + (a & 0x3FFFFF), 4); return v; }
+int main(int argc, char **argv) {
+    FILE *f = argc > 1 ? fopen(argv[1], "rb") : 0;
+    static u8 rom[1 << 24]; u32 n = f ? (u32)fread(rom, 1, sizeof rom, f) : 0;
+    if (!n || !(s = nds_create(rom, n))) { printf("no ROM\n"); return 1; }
+    const u32 cam = 0x02200000, sp = 0x02300000;
+    for (int thumb = 0; thumb < 2; thumb++) {
+        const u32 code = 0x02100000 + (u32)thumb * 0x1000;
+        for (u32 a = sp - 0x200; a < sp + 0x400; a += 4) w32(a, 0);
+        for (u32 a = cam; a < cam + 0x100; a += 4) w32(a, 0x1555);      /* others like it are not touched: only what is taken from there */
+        if (thumb) { w16(code, 0x6B6A); w16(code + 2, 0xF000); w16(code + 4, 0xF800); w32(sp + 0x14, code + 6 + 1); }     /* LDR r2, [r5, #0x34]; BL */
+        else { w32(code, 0xE5952034); w32(code + 4, 0xEB000000); w32(sp + 0x14, code + 8); }
+        w32(sp + 8, cam);                                               /* r5, saved by the function that divides */
+        s->arm9.r[13] = sp;
+        CHECK(aspect_seen(s, 0x1555, 171) == 0x1555 && r32(cam + 0x34) > 0x1C71, "a camera is not made wide (%x)", r32(cam + 0x34));
+        int others = 0; for (u32 a = cam; a < cam + 0x100; a += 4) others += a != cam + 0x34 && r32(a) != 0x1555;
+        CHECK(!others, "%d other numbers were changed", others);
+        CHECK(aspect_seen(s, r32(cam + 0x34), 171) == 0x1555 && r32(cam + 0x34) > 0x1C71, "its projection is to stay as it was");
+        CHECK(aspect_seen(s, r32(cam + 0x34), 128) == 0x1555 && r32(cam + 0x34) == 0x1555, "without widescreen it goes back (%x)", r32(cam + 0x34));
+        CHECK(aspect_seen(s, 0x1234, 171) == 0x1234 && aspect_seen(s, 0x1000, 171) == 0x1000, "other numbers are divided by as they are");
+    }
+    if (!bad) printf("ok: a camera sees wider, and its projection stays\n");
+    return bad;
+}
