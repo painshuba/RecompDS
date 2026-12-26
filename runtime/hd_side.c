@@ -203,9 +203,11 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             L->still = 0; L->slid |= by < 24 && !fresh;
         } else if (L->still < 250) L->still++;
         L->at = D->at[bg]; L->down = D->down[bg];
-        int moved = L->moved > 2, slid = L->slid, lines = 0, again[5] = {0}, pattern = 0;
+        int moved = L->moved > 2, slid = L->slid, lines = 0, again[5] = {0}, pattern = 0, clear = 0;
         for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg] && !(S[y].again[bg] >> 7)) { lines++; for (int k = 0; k < 5; k++) again[k] += S[y].again[bg] >> k & 1; }
-        for (int k = 0; k < 5; k++) pattern |= lines > 7 && again[k] * 10 >= lines * 9;
+        /* two or four alike with nothing round them are a menu's buttons, not a pattern */
+        for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg]) clear += !(S[y].in[bg][0][0] & 0x8000) || !(S[y].in[bg][1][SIDE_IN - 1] & 0x8000);
+        for (int k = 0; k < (clear > 8 ? 3 : 5); k++) pattern |= lines > 7 && again[k] * 10 >= lines * 9;
         if (before >> bg & 1 && !D->round[bg]) for (int k = 0; k < 2; k++) { rim[bg][k] = brim(S, bg, k, L->brim >> k & 1); if (rim[bg][k] > 0) L->brim |= (u8)(1 << k); }
         for (int k = 0; k < 2; k++) {
             int clash, go = goes_on(S, bg, k, &clash), ok;
