@@ -5,6 +5,7 @@
  * as BG0 (gpu3d_render.c draws it). Display capture is capture.c's: engine A's line is composed
  * here, shown, and then handed to it.
  * Reference: GBATEK, DS Video. */
+#include <stddef.h>
 #include "nds.h"
 
 extern u8 *vram_extpal[4][4];
@@ -87,9 +88,12 @@ static void text_bg(Nds *s, int engine, const u8 *io, u32 dispcnt, int bg, int l
         int hf = (e & 0x400) != 0;
         if (bpp8) {
             const u8 *row = vptr(engine, 0, charbase + tile * 64 + ty * 8);
+            u64 all = 0;
+            if (row) memcpy(&all, row, 8);
+            if (!all) { memset(L->px + x, 0, n * 2); x += n; continue; }
             for (u32 k = 0; k < n; k++) {
                 u32 tx = hf ? 7 - (t0 + k) : t0 + k;
-                u8 idx = row ? row[tx] : 0;
+                u8 idx = row[tx];
                 if (!idx) { L->px[x + k] = 0; continue; }
                 u16 col = ext ? ext_color(engine ? 2 : 0, extslot, (u32)(e >> 12) * 256 + idx) : rd16v(palp + ((u32)idx & 0x1FF) * 2);
                 L->px[x + k] = col | 0x8000;
@@ -97,13 +101,15 @@ static void text_bg(Nds *s, int engine, const u8 *io, u32 dispcnt, int bg, int l
         } else {
             const u8 *row = vptr(engine, 0, charbase + tile * 32 + ty * 4);
             const u8 *pal = palp + (((u32)(e >> 12) * 16) & 0x1FF) * 2;
-            for (u32 k = 0; k < n; k++) {
-                u32 tx = hf ? 7 - (t0 + k) : t0 + k;
-                u8 b = row ? row[tx >> 1] : 0;
-                u8 idx = (tx & 1) ? b >> 4 : b & 15;
-                if (!idx) { L->px[x + k] = 0; continue; }
+            u32 b = 0;                          /* the row's eight pixels, the leftmost lowest */
+            if (row) memcpy(&b, row, 4);
+            if (!b) { memset(L->px + x, 0, n * 2); x += n; continue; }
+            if (hf) { b = __builtin_bswap32(b); b = (b >> 4 & 0x0F0F0F0Fu) | (b & 0x0F0F0F0Fu) << 4; }
+            b >>= t0 * 4;
+            for (u32 k = 0; k < n; k++, b >>= 4) {
+                const u32 idx = b & 15;
                 /* the palette index is (palette * 16 + idx) & 0x1FF; palette * 16 is a multiple of 16, so adding idx never carries */
-                L->px[x + k] = rd16v(pal + (u32)idx * 2) | 0x8000;
+                L->px[x + k] = idx ? rd16v(pal + idx * 2) | 0x8000 : 0;
             }
         }
         x += n;
@@ -389,7 +395,9 @@ static void notes(HdRec *rec, const int *id_of, const int *pr_of, int n, const L
         }
     }
     if (any_semi) for (int x = 0; x < SCREEN_W; x++) if (i1[x] == 4 && obj->semi[x]) fl[x] |= (u16)(obj->semi[x] == 2 ? HD_OBJALPHA | (obj->eva[x] - 1) << 4 : HD_SEMI);
-    for (int x = 0; x < SCREEN_W; x++) rec[x] = (HdRec){c1[x], c2[x], (u8)i1[x], (u8)i2[x], (u8)(ps[x] > 1 ? 3 : ps[x]), (u8)fl[x]};
+    u16 *o = (u16 *)(void *)rec;        /* as four halves each, which goes in vectors: c1, c2, id1 and id2, pos3d and fl */
+    _Static_assert(sizeof(HdRec) == 8 && offsetof(HdRec, c2) == 2 && offsetof(HdRec, id1) == 4 && offsetof(HdRec, id2) == 5 && offsetof(HdRec, pos3d) == 6 && offsetof(HdRec, fl) == 7, "HdRec");
+    for (int x = 0; x < SCREEN_W; x++) { o[x * 4] = c1[x]; o[x * 4 + 1] = c2[x]; o[x * 4 + 2] = (u16)(i1[x] | i2[x] << 8); o[x * 4 + 3] = (u16)((ps[x] > 1 ? 3 : ps[x]) | fl[x] << 8); }
 }
 /* whether the 3D layer has a 2D one behind it anywhere, and none before it: then it must be known where it is clear */
 static int hides_2d(const int *id_of, const int *pr_of, int n, const Layer *bgs, const ObjLine *obj, const u8 *wmask) {
@@ -493,7 +501,7 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
             if (same) D->again[i] = 0x80;       /* one colour, which tells nothing */
             else if (D->round[i]) for (int k = 0; k < 5; k++) {
                 const int by = 8 << k; const u16 *px = bgs[i].px; int not = 0;
-                for (int x = 0; x + by < SCREEN_W; x++) not += px[x] != px[x + by];
+                for (int x = 0; x + by < SCREEN_W && not <= 3; x += 32) { const int to = x + 32 < SCREEN_W - by ? x + 32 : SCREEN_W - by; for (int z = x; z < to; z++) not += px[z] != px[z + by]; }
                 D->again[i] |= (u8)((not <= 3) << k);
             }
             for (int k = 0; k < 2; k++) { bg_line(s, engine, io, dispcnt, i, types[i], line, &far, k ? SCREEN_W : -SIDE, SIDE); memcpy(D->bg[i][k], far.px, SIDE * 2); }

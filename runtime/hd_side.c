@@ -244,31 +244,54 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             }
             framed += edge->pos3d && edge->id1 < 4 && !lays[e][edge->id1].ok[k] && !flat[edge->id1][k][y];
             int hole = 0;
-            for (int x = 0; x < SIDE; x++) {
+            /* from where to where on this side each window is, so that the mask is one for a stretch of columns; in it a layer is known to count or not */
+            int in[2][2] = {{0, 0}, {0, 0}};
+            for (int w = 0; w < 2; w++) if (D->won >> w & 1) {
+                const float *lo = &wins[e][w].x[0][y], *hi = &wins[e][w].x[1][y]; const float at = (float)(k ? SCREEN_W : -SIDE) + .5f;
+                int x0 = 0, x1;
+                while (x0 < SIDE && !((float)x0 + at >= *lo)) x0++;
+                for (x1 = x0; x1 < SIDE && (float)x1 + at < *hi;) x1++;
+                in[w][0] = x0; in[w][1] = x1;
+            }
+            const int blank = !((edge->id1 == 4 ? edge->id2 : edge->id1) == 5 && !(edge->pos3d == 0 && !three && (edge->fl & HD_SOLID3D)));
+            for (int from = 0, to; from < SIDE; from = to) {
                 int m = D->wm[k];
-                for (int w = 1; w >= 0; w--) if (D->won >> w & 1) { const float at = (float)(k ? SCREEN_W + x : x - SIDE) + .5f; if (at >= wins[e][w].x[0][y] && at < wins[e][w].x[1][y]) m = D->wi[w]; }
-                u16 c[2] = {D->backdrop, D->backdrop}; u8 id[2] = {5, 5}; int f = 0, ps = 16; u8 fl = (u8)(m >> 5 & 1);
-                if (over) { c[0] = edge->c1; id[0] = 4; f = 1; fl = (u8)((fl & 1) | (edge->fl & ~3)); }
+                to = SIDE;
+                for (int w = 1; w >= 0; w--) if (in[w][1] > in[w][0]) {
+                    if (from >= in[w][0] && from < in[w][1]) m = D->wi[w];
+                    for (int c = 0; c < 2; c++) if (in[w][c] > from && in[w][c] < to) to = in[w][c];
+                }
+                const u16 *px[8]; u16 one[8]; u8 what[8], num[8], pr[8]; int ns = 0;      /* what: 0 the 3D, 1 columns, 2 one colour, 3 sprites */
                 for (int i = 0; i < D->nseq; i++) {
                     const int b = D->id[i];
                     if (!(m >> b & 1)) continue;
-                    if (b == 0 && D->is3d) { if (ps == 16) ps = f; fl |= HD_SOLID3D; continue; }
-                    if (f == 2) continue;
-                    u16 v;
-                    if (b == 4) {
-                        if (D->oprio[k][x] != D->pr[i]) continue;
-                        v = D->obj[k][x];
-                        if ((v & 0x8000) && !f && D->osemi[k][x]) fl |= (u8)(D->osemi[k][x] == 2 ? HD_OBJALPHA | (D->oeva[k][x] - 1) << 4 : HD_SEMI);
-                    } else if (lays[e][b].ok[k]) {
-                        v = D->bg[b][k][x];
-                        /* a line that is plain at the edge of a pattern as wide as the screen */
-                    } else v = flat[b][k][y];
-                    if (v & 0x8000) { c[f] = v & 0x7FFF; id[f++] = (u8)b; }
+                    num[ns] = (u8)b; pr[ns] = D->pr[i]; px[ns] = 0; one[ns] = 0;
+                    if (b == 0 && D->is3d) what[ns] = 0;
+                    else if (b == 4) { what[ns] = 3; px[ns] = D->obj[k]; }
+                    else if (lays[e][b].ok[k]) { what[ns] = 1; px[ns] = D->bg[b][k]; }
+                    else { one[ns] = flat[b][k][y]; if (!(one[ns] & 0x8000)) continue; what[ns] = 2; }
+                    ns++;
                 }
-                o[x] = (HdRec){c[0], c[1], id[0], id[1], (u8)(ps > 1 ? (ps == 16 ? 3 : 2) : ps), fl};
-                if (ps > 1) o[x].pos3d = 3;
-                /* nothing but the backdrop there, though the edge shows something */
-                hole += id[0] == 5 && !(ps <= 1 && three) && !((edge->id1 == 4 ? edge->id2 : edge->id1) == 5 && !(edge->pos3d == 0 && !three && (edge->fl & HD_SOLID3D)));
+                for (int x = from; x < to; x++) {
+                    u16 c[2] = {D->backdrop, D->backdrop}; u8 id[2] = {5, 5}; int f = 0, ps = 16; u8 fl = (u8)(m >> 5 & 1);
+                    if (over) { c[0] = edge->c1; id[0] = 4; f = 1; fl = (u8)((fl & 1) | (edge->fl & ~3)); }
+                    for (int i = 0; i < ns; i++) {
+                        u16 v;
+                        if (!what[i]) { if (ps == 16) ps = f; fl |= HD_SOLID3D; continue; }
+                        if (f == 2) continue;
+                        if (what[i] == 1) v = px[i][x];
+                        else if (what[i] == 2) v = one[i];
+                        else {
+                            if (D->oprio[k][x] != pr[i]) continue;
+                            v = px[i][x];
+                            if ((v & 0x8000) && !f && D->osemi[k][x]) fl |= (u8)(D->osemi[k][x] == 2 ? HD_OBJALPHA | (D->oeva[k][x] - 1) << 4 : HD_SEMI);
+                        }
+                        if (v & 0x8000) { c[f] = v & 0x7FFF; id[f++] = num[i]; }
+                    }
+                    o[x] = (HdRec){c[0], c[1], id[0], id[1], (u8)(ps > 1 ? 3 : ps), fl};
+                    /* nothing but the backdrop there, though the edge shows something */
+                    hole += id[0] == 5 && !(ps <= 1 && three) && blank;
+                }
             }
             const int b = edge->id1;             /* a level that ends at the edge for want of its next tiles */
             bad[k] += hole * 2 > SIDE || ((edge->pos3d || !(three && (edge->fl & HD_SOLID3D))) && b < 4 && !lays[e][b].ok[k] && !flat[b][k][y] && !D->round[b]);

@@ -876,7 +876,14 @@ static int sides(const HdSnap *n, int e, int screen, int is3d) {
                 left = fminf(left, x); right = fmaxf(right, x);
             }
         }
-        for (int k = 0; k < 2; k++) for (int o = 0; o < 2; o++) {
+        /* on which side of each of the four columns its corners are: few shapes have some on both */
+        u32 any = 0, every = 15;
+        for (int v = 0; v < p->n; v++) {
+            const GeoVtx *a = &n->geo->vtx[p->first + v]; u32 is = 0;
+            for (int c = 0; c < 4; c++) is |= (u32)((float)a->x - (c & 2 ? 1.f : -1.f) * (c & 1 ? 1.016f : .984f) * (float)a->w < 0) << c;
+            any |= is; every &= is;
+        }
+        if (any != every) for (int k = 0; k < 2; k++) for (int o = 0; o < 2; o++) if ((any ^ every) >> (k * 2 + o) & 1) {
             const float at = (k ? 1.f : -1.f) * (o ? 1.016f : .984f);
             float y0 = 1e9f, y1 = -1e9f;
             for (int v = 0; v < p->n; v++) {            /* where the shape crosses that column, before it is divided by w */
