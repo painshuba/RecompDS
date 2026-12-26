@@ -444,6 +444,9 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     if (!now && !mem[screen].stretched) for (int k = 0; k < 2; k++) {
         int any = mem[screen].covered, votes = 0, lines = 0, c = 0; u16 most = 0;
         for (int y = 0; y < SCREEN_H; y++) any |= memchr(open_[y] + k * SIDE, 1, SIDE) != 0;
+        for (int y = 0; y < SCREEN_H; y++) votes += rec[y][k ? 251 : 4].id1 == 5;
+        if (votes > SCREEN_H / 8 && !mem[screen].covered) any = 0;           /* the backdrop is seen there anyhow: a sky, with a cloud at the edge */
+        votes = 0;
         if (!any) { mem[screen].pturn[k] = 255; continue; }
         for (int y = 0; y < SCREEN_H; y++) { const u16 v = rec[y][k ? 251 : 4].c1; if (!c) most = v; c += v == most ? 1 : -1; }
         for (int y = 0; y < SCREEN_H; y++) { votes += rec[y][k ? 251 : 4].c1 == most; lines++; }

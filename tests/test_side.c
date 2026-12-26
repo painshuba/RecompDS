@@ -110,6 +110,7 @@ int main(void) {
     scene(); CHECK(show(screenful, 0, 0, 0, 0, 0) == 0 && count(5) == 0 && plain_sides(), "a full picture keeps its shape, with plain sides");
     scene(); CHECK(show(level, sky, 1, 1, 40, 0) == 0 && count(2) > 0 && count(1) > all / 8, "a level goes on at the sides");
     scene(); CHECK(show(half, sky, 1, 1, 0, 0) == 0, "a level whose next tiles are missing keeps its shape");
+    scene(); show(half, 0, 1, 0, 0, 0); { int o = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) o += out[y][x].id1 != 5 && !(out[y][x].c1 & 0x200); CHECK(!o, "a thing at the edge before a sky that is the backdrop leaves a bar beside it: %d", o); }
     scene(); show(oneway, 0, 1, 0, 0, 0); CHECK(plain_sides(), "a picture that goes on at one side only has one side plain and the other not");
     scene(); for (int i = 0; i < 300; i++) { float f = show(level, sky, 1, 1, i, 0); CHECK(f == 0, "a level that scrolls changes its shape at %d", i); if (f) break; }
     scene(); show(box, sky, 0, 1, 0, 0);
