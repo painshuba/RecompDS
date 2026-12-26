@@ -40,7 +40,13 @@ U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')
 # the opening: without sounds, with them, and with a picture of it
 opening() { adb shell am force-stop $P; adb shell "mkdir -p /data/data/$P/files; echo sound=$1 > /data/data/$P/files/settings.txt; chown -R $U:$U /data/data/$P/files; restorecon -R /data/data/$P"; adb shell am start -W -n $P/.LibraryActivity > /dev/null; }
 opening 0; sleep 12; alive || gone "opening without sounds" ""; echo "ok   opening without sounds"
+timeout 60 parec -d speaker.monitor --format=s16le --rate=8000 --channels=1 > heard.raw 2> /dev/null & sleep 1; H=$!
 opening 1; sleep 12; alive || gone "opening with sounds" ""; echo "ok   opening with sounds"
+kill $H; python3 -c "
+import array
+a=array.array('h'); b=open('heard.raw','rb').read(); a.frombytes(b[:len(b)//2*2]); n=[max(map(abs,a[i:i+400])) for i in range(0,len(a),400)]
+on=[i/20 for i in range(1,len(n)) if n[i]>600 and max(n[max(0,i-4):i])<=600]
+print('     heard',len(a)/8000,'s, loudest',max(n or [0]),', sounds begin at',on)"
 opening 1; look opening LibraryActivity 2; look empty LibraryActivity 8
 adb shell am force-stop $P
 for i in 0 1 2 3 4 5 6; do
