@@ -4,7 +4,7 @@ P=dev.recompds; mkdir -p screens; bad=0
 adb() { timeout 90 adb "$@"; }        # an emulator that is gone is waited for else
 key() { for k in "$@"; do adb shell input keyevent $k; sleep .4; done; }
 alive() { [ "$(adb shell echo yes 2> /dev/null | tr -d '\r')" = yes ]; }
-gone() { echo "FAILED $1: the emulator is gone, $2"; ps aux --sort=-rss | head -4 | cut -c1-200; free -m; sudo dmesg | tail -8; grep -v -i "audit\|wifi" screens/log.txt | tail -70 | cut -c1-220; exit 1; }
+gone() { echo "FAILED $1: the emulator is gone, $2"; sleep 5; pip install -q --break-system-packages minidump > /dev/null 2>&1; python3 "$(dirname "$0")/emulator_crash.py"; grep "$P\|OpenGLRenderer\|audio" screens/log.txt | tail -25 | cut -c1-200; exit 1; }
 look() {       # look NAME ACTIVITY: a picture, and whether that page is in front and nothing has crashed
     sleep ${3:-2}
     alive || gone $1 before
@@ -37,13 +37,11 @@ adb logcat -c
 # kept beside the pictures, to see what went on if the emulator goes away
 command adb logcat > screens/log.txt & trap "kill $! 2> /dev/null" EXIT
 U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')
-# the opening: without sounds, with them, and with a picture of it
-opening() { adb shell am force-stop $P; adb shell "mkdir -p /data/data/$P/files; echo sound=$1 > /data/data/$P/files/settings.txt; chown -R $U:$U /data/data/$P/files; restorecon -R /data/data/$P"; adb shell am start -W -n $P/.LibraryActivity > /dev/null; }
-opening 0; sleep 12; alive || gone "opening without sounds" ""; echo "ok   opening without sounds"
-# the same emulator with a sound that is not the app's
-adb shell am force-stop $P; adb shell "ls -la /system/bin/stagefright /system/bin/tinyplay; timeout 10 stagefright -a -o /data/local/tmp/in.ogg 2>&1 | tail -5; dumpsys media.audio_flinger | grep -i 'standby\|Total writes\|frames written' | head"; sleep 5
-alive || gone "Android's own player, without the app" ""; echo "ok   Android's own player"
-opening 1; sleep 12; alive || gone "opening with sounds" ""; echo "ok   opening with sounds"
+# the opening: a few times without sounds, then with them, then with a picture of it
+opening() { adb shell am force-stop $P; adb shell "mkdir -p /data/data/$P/files; echo sound=$1 > /data/data/$P/files/settings.txt; echo intro=${2:-1} >> /data/data/$P/files/settings.txt; chown -R $U:$U /data/data/$P/files; restorecon -R /data/data/$P"; adb shell am start -W -n $P/.LibraryActivity > /dev/null; }
+opening 0 0; sleep 40; alive || gone "the library without the opening" ""; echo "ok   the library without the opening"
+for i in 1 2 3; do opening 0; sleep 10; alive || gone "opening without sounds, $i" ""; done; echo "ok   opening without sounds"
+for i in 1 2 3; do opening 1; sleep 10; alive || gone "opening with sounds, $i" ""; done; echo "ok   opening with sounds"
 opening 1; look opening LibraryActivity 2; look empty LibraryActivity 8
 adb shell am force-stop $P
 for i in 0 1 2 3 4 5 6; do
