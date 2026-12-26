@@ -49,6 +49,16 @@ static void textures(void) {
     for (int i = 0; i < 6; i++) pal(2, i, f[i]);
 }
 
+static int wiping;     /* a wipe over it, as games draw one: a disc that is hardly seen, a black sheet further off that goes round it by its number, and a red one where that one is */
+static void wipe(void) {
+    static const double one[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -.2, 0, 0, 0, -.5, 1};
+    gx(0x10, 0); load(one); gx(0x10, 2); gx(0x15, 0); gx(0x2A, 0);
+    for (int i = 0; i < 3; i++) {
+        const double r = i ? 1 : .5, z = i ? -1 : 0, p[4][3] = {{-r, r, z}, {-r, -r, z}, {r, -r, z}, {r, r, z}}, t[4][2] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};
+        static const u32 a[3] = {1u << 16 | 63u << 24, 30u << 16 | 63u << 24 | 0x800, 30u << 16 | 62u << 24 | 0x4000};
+        gx(0x20, i == 2 ? 31 : 0); gx(0x29, a[i] | 0xC0); gx(0x40, 1); quad(p, t);
+    }
+}
 static void scene(double turn) {
     double f = 1 / tan(.5), n = .25, z = 24, a = 4.0 / 3;
     const double proj[16] = {f / a, 0, 0, 0, 0, f, 0, 0, 0, 0, (n + z) / (n - z), -1, 0, 0, 2 * n * z / (n - z), 0};
@@ -76,6 +86,7 @@ static void scene(double turn) {
     { const double p[4][3] = {{.4, 0, 1.4}, {2.8, 0, 1.4}, {2.8, 2.4, 1.4}, {.4, 2.4, 1.4}}, t[4][2] = {{0, 64}, {64, 64}, {64, 0}, {0, 0}}; quad(p, t); }
     gx(0x29, 0x120000 | 0xC0 | 4u << 24); gx(0x2A, texparam(3, 0, 1)); gx(0x2B, 6);
     { const double p[4][3] = {{-4, .35, 2}, {-4, .35, 4}, {4, .35, 4}, {4, .35, 2}}, t[4][2] = {{0, 0}, {0, 64}, {256, 64}, {256, 0}}; quad(p, t); }
+    if (wiping) wipe();
     gx(0x41, 0); gx(0x50, 0);
 }
 
@@ -297,6 +308,17 @@ int main(int argc, char **argv) {
       int n = 0;
       for (int i = 0; i < 1024 * 768; i++) n += (px[i] & 0xFFFF00) == 0 && (px[i] & 255) > 60;
       CHECK(n > 50000, "the texture painted by hand is not used (%d red pixels)", n); }
+
+    /* a wipe made of sheets: "equal" depth is that to both sides, so that it is not inside out */
+    { static u32 was[1024 * 768]; const int in[2] = {384 * 1024 + 512, 300 * 1024 + 400}, out_ = 30 * 1024 + 30;
+      o.view[0][0] = 1024; o.view[0][1] = 768; o.hd.wide = 0;
+      for (int i = 0; i < 3; i++) frame(.4);
+      hires_draw(h, due, &o, im); paint(0, im[0], 1024, 768, 0, was);
+      wiping = 1; for (int i = 0; i < 3; i++) frame(.4);
+      hires_draw(h, due, &o, im); paint(0, im[0], 1024, 768, 0, px); keep("hd_wipe", px, 1024, 768);
+      for (int i = 0; i < 2; i++) CHECK(apart(&px[in[i]], &was[in[i]], 1) < 30, "a wipe hides what is inside it: %06x, not %06x", px[in[i]] & 0xFFFFFF, was[in[i]] & 0xFFFFFF);
+      CHECK((px[out_] & 255) > 200 && (px[out_] >> 8 & 255) < 40, "a wipe does not have its colour outside: %06x", px[out_] & 0xFFFFFF);
+      wiping = 0; for (int i = 0; i < 3; i++) frame(.4); }
 
     /* the machine and the picture on threads of their own, everything changing */
     { int pics = 0; pthread_t th; playing = 1; pthread_create(&th, 0, play, 0);

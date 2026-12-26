@@ -118,6 +118,31 @@ static int framed(void) {
     for (int i = 2; i < 4 && !bad_; i++) { const GeoVtx *v = &g.vtx[g.poly[i].first]; float far = 0; for (int k = 0; k < 4; k++) { bad_ |= v[k].s != v[0].s || v[k].s < 8 || v[k].s > 1016; far = fmaxf(far, fabsf((float)v[k].x)); } bad_ |= far < 4096 * 1.33f; }
     return bad_;
 }
+/* the same with streaks down its right edge, or with lines there that go on: whether the two pieces beside it have a colour of its texture, and the same all over */
+static int framed_edge(int streaks, int *one) {
+    static Geo g; static HdTex t; static u32 raw[64 * 64]; memset(&g, 0, sizeof g);
+    for (int i = 0; i < 64 * 64; i++) raw[i] = i % 64 > 40 && (streaks ? i / 64 & 1 : i / 64 > 50) ? 0xFFFFFFFF : 0xFF202020;
+    t = (HdTex){.raw = raw, .w = 64, .h = 64};
+    for (int i = 0; i < 9; i++) if (i != 1) { g.poly[i] = (GeoPoly){.attr = 31u << 16, .viewport = 0xBFFF0000u, .first = (u16)(i * 4), .n = 4, .proj = 1}; for (int k = 0; k < 4; k++) g.vtx[i * 4 + k] = (GeoVtx){k == 1 || k == 2 ? 9000 : -9000, k > 1 ? -4000 : 4000, 4096, 4096, 0, 0, (u8)k, 0, 0, 0}; }
+    g.poly[1] = (GeoPoly){.attr = 31u << 16, .tex = 3u << 26, .viewport = 0xBFFF0000u, .first = 4, .n = 4}; g.tex[1] = &t;
+    for (int k = 0; k < 4; k++) { int r = k == 1 || k == 2, d = k > 1; g.vtx[4 + k] = (GeoVtx){r ? 4096 : -4096, d ? -4096 : 4096, 0, 4096, r * 1024, d * 1024, 63, 63, 63, 0}; }
+    g.proj[1][11] = -4096; g.npoly = 9; g.nvtx = 36; g.nproj = 2;
+    scene_sheets(&g, 171);
+    const GeoVtx *v = &g.vtx[g.poly[3].first]; *one = 1;
+    for (int k = 1; k < 4; k++) *one &= v[k].t == v[0].t;
+    return g.npoly == 11 && g.tex[2] && g.tex[3];
+}
+/* a disc of strips before everything, r of the screen's half width: does any of it reach further than it did? */
+static int disc_grows(float r) {
+    static Geo g; memset(&g, 0, sizeof g);
+    for (int i = 0; i < 31; i++) {
+        g.poly[i] = (GeoPoly){.attr = 1u << 16 | 63u << 24, .viewport = 0xBFFF0000u, .first = (u16)(i * 4), .n = 4};
+        for (int k = 0; k < 4; k++) { float y = (float)(i + (k > 1)) / 15.5f - 1, h = sqrtf(fmaxf(0, 1 - y * y)) * r; g.vtx[i * 4 + k] = (GeoVtx){(s32)((k == 1 || k == 2 ? h : -h) * 4096), (s32)(-y * r * 5461), 0, 4096, 0, 0, 0, 0, 0, 0}; }
+    }
+    g.npoly = 31; g.nvtx = 124; g.nproj = 1; static GeoVtx was[124]; memcpy(was, g.vtx, sizeof was);
+    scene_sheets(&g, 171);
+    return memcmp(was, g.vtx, sizeof was) != 0;
+}
 static u16 black(int x, int y) { (void)x; (void)y; return 0x8000; }
 static float film(void) {
     show(0, black, 0, 0, 0, 0); now++;
@@ -212,6 +237,8 @@ int main(void) {
     for (mid = 238; mid > -90; mid -= 13) { int m = wipe(teeth, 4); CHECK(m < 200, "teeth at %.0f that come in: %d columns are wrong", (double)mid, m); }
     { float t, a = hung(1, 0, &t); CHECK(a < -42 && t < -10, "a sky hung up just beyond the screen's edges ends at %.0f, texel %.0f", (double)a, (double)t); a = hung(0, 0, &t); CHECK(a > -12, "one whose picture does not repeat is drawn out to %.0f", (double)a); a = hung(1, 1, &t); CHECK(a > -12, "one that ends on one side alone is drawn out to %.0f", (double)a); }
     CHECK(!framed(), "a picture before a view does not keep its shape, or its edges do not go on");
+    { int one; CHECK(framed_edge(0, &one) && !one, "a frame's even edge does not go on line by line"); CHECK(!framed_edge(1, &one), "a frame's streaked edge is smeared outwards"); }
+    CHECK(!disc_grows(1) && !disc_grows(1.004f) && !disc_grows(1.015f) && !disc_grows(.99f), "a wipe's circle as wide as the screen gets bars at its sides");
     float tx; float x = sheet(0, 0, 40, &tx); CHECK(x > 171, "a sheet that gets lighter downwards ends at %.0f", (double)x);
     x = sheet(1u << 30 | 3u << 16, 256, 40, &tx); CHECK(x > 171 && fabsf(tx - (128 + x)) < 1, "a pattern goes on to %.0f, with the texel %.0f", (double)x, (double)tx);
     x = sheet(1u << 30, 256, 40, &tx); CHECK(x < 129, "a picture that does not come round was made wider: %.0f", (double)x);

@@ -95,6 +95,48 @@ static void hung_sheets(Geo *g, float ext) {
         }
     }
 }
+/* What the picture on a sheet has along its left (k 0) or right edge, line by line of the screen. from: where in the texture each of the 96 is. How many of them are clear */
+static int along(const GeoPoly *p, const GeoVtx *v, const HdTex *t, int k, u8 out[96][3], s32 from[96][2]) {
+    int clear = 0;
+    for (int a = 0; a < 4; a++) {
+        const int b = (a + 1) & 3; if ((v[a].x > 0) != k || (v[b].x > 0) != k) continue;
+        const GeoVtx *in = &v[(a + 3) & 3];
+        for (int i = 0; i < 96; i++) {
+            const float f = ((float)i + .5f) / 96;
+            int at[2] = {(int)((float)v[a].s + f * (float)(v[b].s - v[a].s)) + ((in->s > v[a].s) - (in->s < v[a].s)) * 8, (int)((float)v[a].t + f * (float)(v[b].t - v[a].t)) + ((in->t > v[a].t) - (in->t < v[a].t)) * 8};
+            from[i][0] = at[0]; from[i][1] = at[1];
+            for (int c = 0; c < 2; c++) {
+                const int size = (int)(c ? t->h : t->w), on = p->tex >> (16 + c) & 1, turn = p->tex >> (18 + c) & 1; int q = at[c] >> 4;
+                if (on && turn) { q &= 2 * size - 1; if (q >= size) q = 2 * size - 1 - q; } else if (on) q &= size - 1; else q = q < 0 ? 0 : q >= size ? size - 1 : q;
+                at[c] = q;
+            }
+            const u32 x = t->raw[at[1] * (int)t->w + at[0]]; const int by[3] = {v[a].r, v[a].g, v[a].b};
+            for (int c = 0; c < 3; c++) out[i][c] = (u8)((x >> (c * 8) & 255) * (p->attr >> 4 & 1 ? 63 : by[c]) / 63);
+            clear += x >> 24 < 128;
+        }
+        return clear;
+    }
+    return 96;
+}
+static int off(const u8 *a, const u8 *b) { return abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2]); }
+/* Whether the colours at both edges of such a picture can go on beside it: not where they change all the way down, as a drawing's do that was cut off there and would leave
+ * streaks. Then `one` is where in it the colour is that more than half of each edge has, if there is one */
+static int edges_even(const GeoPoly *p, const GeoVtx *v, const HdTex *t, s32 one[2], int *some) {
+    static u8 e[2][96][3]; static s32 from[2][96][2]; int uneven = 0, most = 0;
+    *some = 0;
+    for (int k = 0; k < 2; k++) {
+        int steps = 0;
+        if (along(p, v, t, k, e[k], from[k]) > 4) return 1;          /* one that is seen through there: the view goes on behind it */
+        for (int i = 1; i < 96; i++) steps += off(e[k][i], e[k][i - 1]) > 72;
+        uneven |= steps > 20;
+    }
+    if (!uneven) return 1;
+    for (int k = 0; k < 2; k++) for (int i = 0; i < 96; i += 3) {
+        int n[2] = {0, 0}; for (int j = 0; j < 192; j++) n[j / 96] += off(e[j / 96][j % 96], e[k][i]) < 40;
+        if (n[0] > 48 && n[1] > 48 && n[0] + n[1] > most) { most = n[0] + n[1]; memcpy(one, from[k][i], sizeof from[k][i]); *some = 1; }
+    }
+    return 0;
+}
 /* two pieces beside polygon i, right after it, that show nothing but the colours along its left and its right edge */
 static int wings(Geo *g, u32 i, float ext) {
     if (g->npoly + 2 > GEO_POLYS || g->nvtx + 8 > GEO_VERTS) return 0;
@@ -112,6 +154,11 @@ static int wings(Geo *g, u32 i, float ext) {
     if (n != 8) return 0;
     memmove(&g->poly[i + 3], &g->poly[i + 1], (g->npoly - i - 1) * sizeof *g->poly); memmove(&g->tex[i + 3], &g->tex[i + 1], (g->npoly - i - 1) * sizeof *g->tex);
     for (u32 k = 1; k < 3; k++) { g->poly[i + k] = g->poly[i]; g->poly[i + k].first = (u16)(g->nvtx + (k - 1) * 4); g->poly[i + k].wide = 1; g->tex[i + k] = g->tex[i]; }
+    s32 one[2]; int some;
+    if (g->tex[i] && !edges_even(&g->poly[i], v, g->tex[i], one, &some)) {
+        for (int k = 0; k < 8; k++) { if (some) o[k].s = one[0], o[k].t = one[1]; else o[k].r = o[k].g = o[k].b = 0; }
+        for (u32 k = 1; k < 3 && !some; k++) { g->poly[i + k].tex = 0; g->tex[i + k] = 0; }
+    }
     memcpy(&g->vtx[g->nvtx], o, sizeof o); g->nvtx += 8; g->npoly += 2;
     return 1;
 }
