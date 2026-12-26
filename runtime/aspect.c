@@ -13,11 +13,12 @@
 
 #define LOW 0x1540u             /* 4/3 is 1555h, and some games are a little off it */
 #define HIGH 0x1560u
-#define WIDE 0x830u             /* added to it: 1.845, which is 16:9 and a little more */
-#define WIDER 0xE40u            /* 2.22 */
-static u32 narrow(u32 v) {                      /* what it is without that; 0: no such number */
-    if (v - WIDE >= LOW && v - WIDE <= HIGH) v -= WIDE; else if (v - WIDER >= LOW && v - WIDER <= HIGH) v -= WIDER;
-    return v >= LOW && v <= HIGH ? v : 0;
+#define WIDE 0xF70u             /* added to it: 2.3, which is 16:9 and a quarter more: things are to be there before they come into the picture */
+#define WIDER 0x170Bu           /* 2.77: 2.22 and a quarter more */
+static u32 narrow(u32 v) {                      /* what it is without that; 0: no such number. A state may be from a version that added something else */
+    const u32 was[] = {0, WIDE, WIDER, 0x830, 0xE40};
+    for (int i = 0; i < 5; i++) if (v - was[i] >= LOW && v - was[i] <= HIGH) return v - was[i];
+    return 0;
 }
 
 static u8 *at(Nds *s, u32 a) {                  /* memory without side effects */

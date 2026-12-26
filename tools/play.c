@@ -10,6 +10,7 @@
  *   audit N PREFIX     N frames with the keys as they are: what looks wrong in either screen, by six measures; the worst of each kept as PREFIX_NAMEk.png (the
  *                      picture before it, this one, the DS's own) with PREFIX_NAMEk.state, from up to 80 frames before it
  *   look FILE          both screens in one picture
+ *   seen N FILE        N frames: how many shapes each new 3D list has, and how many of them the display shows
  *   runs               what the last scene is made of
  *   time N             N frames: how long the machine, the notes, the scene and the drawing take
  *   even N             N frames: this thread's own processor time for each, the worst ones and what they had to make
@@ -326,7 +327,7 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "hd %499s", a) == 1) { x = -1; sscanf(l, "hd %*s %d", &x); for (y = 0; y < 3; y++) { step(); draw(due); } hd(a, x); }
         else if (sscanf(l, "set %499s %d", a, &x) == 2) {
 #define S(name, where) if (!strcmp(a, name)) where = x;
-            S("w", o.view[0][0]) S("h", o.view[0][1]) S("w1", o.view[1][0]) S("h1", o.view[1][1]) S("scale", o.hd.scale) S("tex", o.hd.textures) S("shading", o.hd.shading) S("shadows", o.hd.shadows) S("round", o.hd.round) S("wide", o.hd.wide) S("soft", o.hd.smooth2d) S("smooth", o.smooth) S("remaster", o.remaster) S("size", o.scale) S("whole", hires_whole)
+            S("w", o.view[0][0]) S("h", o.view[0][1]) S("w1", o.view[1][0]) S("h1", o.view[1][1]) S("scale", o.hd.scale) S("tex", o.hd.textures) S("shading", o.hd.shading) S("shadows", o.hd.shadows) S("round", o.hd.round) S("wide", o.hd.wide) S("soft", o.hd.smooth2d) S("smooth", o.smooth) S("remaster", o.remaster) S("size", o.scale) S("whole", hires_whole) S("alog", aspect_log)
             { extern float gl_noise; if (!strcmp(a, "noise")) gl_noise = (float)x / 1000; }
         }
         else if (sscanf(l, "seq %d %499s %d", &x, b, &y) == 3) for (int i = 0; i < x; i++) { step(); draw(due); if (y && i % y == 0) { snprintf(a, sizeof a, "%s%03d.png", b, i); hd(a, -1); } }
@@ -404,6 +405,18 @@ int main(int argc, char **argv) {
             qsort(m, (size_t)x, 4, less); qsort(d, (size_t)x, 4, less);
             printf("machine %.2f ms, 9 of 10 below %.2f, 99 of 100 %.2f, worst %.2f; picture %.2f, %.2f, %.2f, %.2f:", ma / x, m[x * 9 / 10], m[x * 99 / 100], m[x - 1], da / x, d[x * 9 / 10], d[x * 99 / 100], d[x - 1]);
             for (int k = 0; k < 4; k++) printf(" @%u %.1f (%u textures, %u runs, %u triangles)", top[k].at, top[k].v, top[k].tex, top[k].runs, top[k].tri); printf("\n");
+        }
+        else if (sscanf(l, "seen %d %499s", &x, a) == 2) {     /* N frames: of each new 3D list how many shapes there are and how many of them the display shows, one line each in a file; and how many lists came */
+            FILE *f = fopen(a, "w"); double t = 0, np = 0, nv = 0; int lists = 0; u32 last = 0; const double reach = 96.0 * o.view[0][0] / o.view[0][1];
+            for (int i = 0; f && i < x; i++) {
+                double p0 = cpu_ms(); step(); t += cpu_ms() - p0; draw(due); const Geo *g = hires_last_geo(h); u32 sum = 0, vis = 0; if (!g || !g->npoly) continue;
+                for (u32 k = 0; k < g->nvtx; k++) sum = sum * 31 + (u32)g->vtx[k].x * 7 + (u32)g->vtx[k].y;
+                if (sum == last) continue; last = sum; lists++;
+                for (u32 k = 0; k < g->npoly; k++) { const GeoPoly *p = &g->poly[k]; double a_ = 1e9, b_ = -1e9, c_ = 1e9, d_ = -1e9; for (int v = 0; v < p->n; v++) { const GeoVtx *q = &g->vtx[p->first + v]; if (q->w <= 0) { a_ = 1e9; b_ = -1e9; break; } double X = 128.0 * q->x / q->w, Y = 96.0 * q->y / q->w; a_ = fmin(a_, X); b_ = fmax(b_, X); c_ = fmin(c_, Y); d_ = fmax(d_, Y); } vis += b_ > -reach && a_ < reach && d_ > -96 && c_ < 96; }
+                np += g->npoly; nv += vis; fprintf(f, "%u %u %u\n", s->frame, g->npoly, vis);
+            }
+            if (f) fclose(f);
+            printf("%d lists, %.0f shapes, %.0f seen, machine %.2f ms\n", lists, np / (lists ? lists : 1), nv / (lists ? lists : 1), t / x);
         }
         else if (!strncmp(l, "warm", 4)) { double p = cpu_ms(); hires_warm(h); printf("the chip is ready after %.1f ms\n", cpu_ms() - p); }
         else if (!strncmp(l, "quit", 4)) break;
