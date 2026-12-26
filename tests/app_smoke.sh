@@ -4,7 +4,7 @@ P=dev.recompds; mkdir -p screens; bad=0
 adb() { timeout 90 adb "$@"; }        # an emulator that is gone is waited for else
 key() { for k in "$@"; do adb shell input keyevent $k; sleep .4; done; }
 alive() { [ "$(adb shell echo yes 2> /dev/null | tr -d '\r')" = yes ]; }
-gone() { echo "FAILED $1: the emulator is gone, $2"; sleep 5; pip install -q --break-system-packages minidump > /dev/null 2>&1; python3 "$(dirname "$0")/emulator_crash.py"; grep "$P\|OpenGLRenderer\|audio" screens/log.txt | tail -25 | cut -c1-200; exit 1; }
+gone() { echo "FAILED $1: the emulator is gone, $2"; sleep 8; find / -xdev \( -name "*.dmp" -o -name "emu-crash*" \) 2> /dev/null | head; pip install -q --break-system-packages minidump > /dev/null 2>&1; python3 "$(dirname "$0")/emulator_crash.py"; grep "$P\|OpenGLRenderer\|audio" screens/log.txt | tail -25 | cut -c1-200; exit 1; }
 look() {       # look NAME ACTIVITY: a picture, and whether that page is in front and nothing has crashed
     sleep ${3:-2}
     alive || gone $1 before
@@ -39,6 +39,13 @@ command adb logcat > screens/log.txt & trap "kill $! 2> /dev/null" EXIT
 U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')
 # the opening: a few times without sounds, then with them, then with a picture of it
 opening() { adb shell am force-stop $P; adb shell "mkdir -p /data/data/$P/files; echo sound=$1 > /data/data/$P/files/settings.txt; echo intro=${2:-1} >> /data/data/$P/files/settings.txt; chown -R $U:$U /data/data/$P/files; restorecon -R /data/data/$P"; adb shell am start -W -n $P/.LibraryActivity > /dev/null; }
+adb root > /dev/null; sleep 2
+for h in "1500 7" "1500 6" "1500 5" "1500 3" "1500 0" "2200 0" "3500 0" "300 0" "500 0" "700 0" "820 0" "870 0" "4000 0" "4400 0" "4700 0" "5200 0" "-1 7" "-1 0" "-1 0" "-1 0"; do
+    adb shell "echo $h > /data/data/$P/files/hold.txt; chown $U:$U /data/data/$P/files/hold.txt"; opening 0; adb shell dumpsys gfxinfo $P reset > /dev/null; sleep 7
+    alive || gone "held at $h" ""
+    echo "ok   held at $h: $(adb shell dumpsys gfxinfo $P | tr -d '\r' | grep -E 'Total frames|50th|90th|gpu' | head -6 | tr '\n' ' ')"
+done
+exit 1
 opening 0 0; sleep 40; alive || gone "the library without the opening" ""; echo "ok   the library without the opening"
 for i in 1 2 3; do opening 0; sleep 10; alive || gone "opening without sounds, $i" ""; done; echo "ok   opening without sounds"
 for i in 1 2 3; do opening 1; sleep 10; alive || gone "opening with sounds, $i" ""; done; echo "ok   opening with sounds"
