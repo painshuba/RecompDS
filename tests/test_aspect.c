@@ -27,6 +27,8 @@ int main(int argc, char **argv) {
         CHECK(!others, "%d other numbers were changed", others);
         CHECK(aspect_seen(s, r32(cam + 0x34), 171) == 0x1555 && r32(cam + 0x34) > 0x1C71, "its projection is to stay as it was");
         CHECK(aspect_seen(s, r32(cam + 0x34), 128) == 0x1555 && r32(cam + 0x34) == 0x1555, "without widescreen it goes back (%x)", r32(cam + 0x34));
+        w32(cam + 0x34, 0x1555 + 0x830); CHECK(aspect_seen(s, 0x1555 + 0x830, 171) == 0x1555 && r32(cam + 0x34) > 0x1555 + 0x830, "a state of a version that made it less wide: %x", r32(cam + 0x34));
+        CHECK(aspect_seen(s, r32(cam + 0x34), 128) == 0x1555, "and back");
         CHECK(aspect_seen(s, 0x1234, 171) == 0x1234 && aspect_seen(s, 0x1000, 171) == 0x1000, "other numbers are divided by as they are");
     }
     if (!bad) printf("ok: a camera sees wider, and its projection stays\n");

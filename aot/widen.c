@@ -124,6 +124,57 @@ static int apart(const Seg *s, const I *q, int n, int m, s32 px) {
     return -1;
 }
 
+/* Models in a world that is seen from a fixed side are left out by a box on its ground about the point the camera looks at, kept in memory: so far to the
+ * left or right, whichever, so far away and so near. In code:
+ *
+ *     d = x - [view]; if (d < 0) d = -d;  z = z - [view + 8];  d > a: out;  z > b: out;  z < -c: out
+ *
+ * A box about a thing or a person, for walking into it, is as deep before as behind, and its z is made positive, too: those are left alone. The compare
+ * with a is the one to widen. Is it instruction n? */
+static int loaded(const Seg *s, const I *q, int n, int t, int r, u32 *base, u32 *off) {        /* r was read from a fixed place in memory: base + off */
+    for (int i = n - 1; i >= 0 && i >= n - 14; i--) {
+        const u32 w = q[i].w; int rb; s32 v;
+        if (t) {
+            if ((w >> 11) == 13 && (int)(w & 7) == r) { rb = (int)(w >> 3 & 7); *off = (w >> 6 & 31) * 4; }
+            else if (((w >> 11) == 9 && (int)(w >> 8 & 7) == r) || ((w >> 13) == 1 && (w >> 11) != 5 && (int)(w >> 8 & 7) == r) || ((w >> 13) == 0 && (int)(w & 7) == r) || ((w >> 10) == 16 && (int)(w & 7) == r)) return 0;
+            else continue;
+        } else {
+            if ((int)(w >> 12 & 15) != r) continue;
+            if ((w & 0x0FF00000) != 0x05900000) { if ((w >> 26 & 3) < 2) return 0; continue; }
+            rb = (int)(w >> 16 & 15); *off = w & 0xFFF;
+        }
+        if (rb == 15 || !constant(s, q, i, t, rb, &v) || (u32)v >> 24 != 2) return 0;
+        *base = (u32)v; return 1;
+    }
+    return 0;
+}
+static int minus(const Seg *s, const I *q, int n, int t, int *rd, u32 *base, u32 *off) {       /* rd = something - what is at a fixed place */
+    const u32 w = q[n].w; int m;
+    if (t) { if ((w >> 9) != 13) return 0; *rd = (int)(w & 7); m = (int)(w >> 6 & 7); }
+    else { if ((w & 0x0FE00FF0) != 0x00400000) return 0; *rd = (int)(w >> 12 & 15); m = (int)(w & 15); }
+    return loaded(s, q, n, t, m, base, off);
+}
+static int negated(const I *q, int n, int m, int t, int r) {              /* is r turned round within a few instructions? */
+    for (int i = n + 1; i < m && i <= n + 4; i++) { const u32 w = q[i].w; if (t ? (w & 0xFFC7) == (0x4240u | (u32)r) && (int)(w >> 3 & 7) == r : (w & 0x0FE0FFFF) == (0x02600000u | (u32)r << 12) && (int)(w >> 16 & 15) == r) return 1; }
+    return 0;
+}
+static int view_box(const Seg *s, const I *q, int n, int m, int t) {
+    int rd, rz, dz = -1, cc; u32 at, off, at2, off2, out, to, next; Cmp c, z;
+    if (!compare(s, q, n, t, &c) || c.sum || c.reg < 0 || ((cc = branch(q, n, m, t, &out, &next)) != 12 && cc != 10)) return 0;
+    int d = n - 1;                              /* the difference in x, made positive */
+    while (d >= 0 && d >= n - 24 && !(minus(s, q, d, t, &rd, &at, &off) && rd == c.rn)) d--;
+    if (d < 0 || d < n - 24 || !negated(q, d, m, t, rd)) return 0;
+    for (int i = d + 1; i < m && i <= n + 12 && dz < 0; i++) if (minus(s, q, i, t, &rz, &at2, &off2) && at2 == at && off2 == off + 8) dz = i;
+    if (dz < 0 || negated(q, dz, m, t, rz)) return 0;
+    int far = 0, near = 0;
+    for (int i = dz + 1; i < m && i <= dz + 40; i++) if (compare(s, q, i, t, &z) && !z.sum && z.rn == rz && z.reg >= 0) {
+        cc = branch(q, i, m, t, &to, &next);
+        if (((cc == 12 || cc == 10) && to == out) || ((cc == 13 || cc == 11) && next == out)) far = 1;
+        if (((cc == 11 || cc == 13) && to == out) || ((cc == 10 || cc == 12) && next == out)) near = 1;
+    }
+    return far && near;
+}
+
 static void put(WideSite **o, int *n, int *cap, WideSite s) {
     if (*n == *cap) { *cap = *cap ? *cap * 2 : 64; *o = realloc(*o, (size_t)*cap * sizeof **o); if (!*o) abort(); }
     (*o)[(*n)++] = s;
@@ -162,6 +213,7 @@ void widen(Rom *r, int cpu) {
                         if (other && sprite(s, q, a, m, t, 200)) { put(&o, &n, &cap, (WideSite){q[a].a, q[a].w, -1, 0}); put(&o, &n, &cap, (WideSite){q[sum].a, q[sum].w, 1, 0}); }
                         continue;
                     }
+                    if (view_box(s, q, a, m, t)) { put(&o, &n, &cap, (WideSite){q[a].a | (u32)t, q[a].w, 3, 7}); continue; }
                     if (sends(s, q, a, m, t, &x, &go) != 1 || !x.known) continue;
                     const int k = scale_of(x.v, 256);
                     if (k < 0) continue;

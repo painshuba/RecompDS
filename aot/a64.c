@@ -346,7 +346,7 @@ static void logic_flags(T *t, int r, int sc, int x64) {
 
 /* op: the ARM data-processing opcode; rd: a guest register, or -1 to leave the result in w0 (a write to the PC) */
 static void alu(T *t, u32 op, int rd, int a, Op2 o, int s, int sc) {
-    if (op == 4 && s && !(t->now & 1)) for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].side != 2) {         /* a sum that is asked whether it is below nothing: only the answer counts them in */
+    if (op == 4 && s && !(t->now & 1)) for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].side < 2) {         /* a sum that is asked whether it is below nothing: only the answer counts them in */
         alu(t, 11, rd, a, o, 1, sc);
         alu(t, 4, rd, a, o, 0, sc);
         return;
@@ -356,6 +356,13 @@ static void alu(T *t, u32 op, int rd, int a, Op2 o, int s, int sc) {
         if (t->r->nsite && t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + ((t->now & ~1u) - t->s->addr), t->now & 1 ? 2 : 4);
         for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].w == w) {
             ldrw(t, 16, 19, OFF(beside));
+            if (t->r->site[i].side == 3) {
+                rrr(t, 0x9B207C00, 16, a, 16);                          /* smull x16, a, w16 */
+                e(t, 0x9340FC00u | (u32)t->r->site[i].shift << 16 | 16u << 5 | 16u);     /* asr x16, x16, #shift */
+                rrr(t, 0x4B000000u, 16, a, 16);
+                a = 16;
+                break;
+            }
             if (t->r->site[i].side == 2) {
                 int b = op2_reg(t, o, 12);
                 rrr(t, 0x0B000000u | (u32)(t->r->site[i].shift + 1) << 10, 12, b, 16);
