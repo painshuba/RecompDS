@@ -374,11 +374,33 @@ static void find_floor(const Geo *g, const HdSettings *set, Mesh *m) {
 static int casts_holes(const HdTex *t) { return t->cutout && (t->holes || t->lv[0]); }
 static int by_key(const void *a, const void *b) { u64 x = *(const u64 *)a, y = *(const u64 *)b; return (x > y) - (x < y); }
 
+/* the same as scene_read's last part for a ground wrapped round a cylinder: laid flat, only the camera's place changes */
+static const u8 *rolled(const Geo *g, u32 disp, const int *flat, const HdSettings *set, Mesh *m) {
+    static float laid[GEO_VERTS][3], age[GEO_POLYS], size[GEO_POLYS]; static u8 how[GEO_POLYS];
+    static float gone[2], last[2]; static u32 frame; static float calm;
+    int fresh = m->frame - frame > 40 || m->frame < frame;
+    for (int k = 0; k < 2; k++) { float d = m->at[k] - last[k], T = set->tile[k]; d -= T * roundf(d / T); fresh |= fabsf(d) > T * .2f; gone[k] += d; last[k] = m->at[k]; }
+    calm = fresh ? 0 : calm + 1; frame = m->frame;
+    if (fresh) gone[0] = gone[1] = 0;
+    for (u32 i = 0; i < g->npoly; i++) {
+        const GeoPoly *p = &g->poly[i];
+        how[i] = !flat[p->proj] && p->proj == m->main_proj && !level_[i] && !is_late(p, disp) && (p->attr >> 4 & 3) != 3 && (p->attr >> 16 & 31) == 31 ? 3 : 0;
+        age[i] = 99; size[i] = m->body * 2;
+        if (how[i]) for (u32 v = p->first; v < p->first + (u32)p->n; v++) mesh_unroll(m->roll, &pos[v].x, laid[v]);
+    }
+    const float cam[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, gone[0], 0, gone[1]}, back[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, -gone[0], 0, -gone[1]};
+    const float *P = m->proj[m->main_proj];
+    m->wide_ = P[0] > 1e-6f ? -P[11] / P[0] : 1; m->high_ = P[5] > 1e-6f ? -P[11] / P[5] : 1;
+    const u8 *y = keep_read(g, (const float (*)[3])laid, how, 0, age, size, cam, back, calm < 8, 1, 0, m);
+    gone[0] += keep_drift[0]; gone[1] += keep_drift[2];         /* the cylinder is not quite that round */
+    return y;
+}
 void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
     static float inv[GEO_PROJ][16], view[GEO_PROJ][12];
     int flat[GEO_PROJ];
     u32 use[GEO_PROJ] = {0};
-    memset(m, 0, sizeof *m);
+    const u8 *young = 0;
+    { u32 f = m->frame; memset(m, 0, sizeof *m); m->frame = f; }
     for (u32 k = 0; k < g->nproj; k++) {
         float *P = m->proj[k];
         for (int i = 0; i < 16; i++) P[i] = (float)g->proj[k][i] / 4096.0f;
@@ -478,7 +500,11 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
     if (m->roll[2] <= 0) {
         static u8 use[GEO_POLYS];
         for (u32 i = 0; i < g->npoly; i++) use[i] = !flat[g->poly[i].proj] && (g->poly[i].attr >> 4 & 3) != 3 && !is_late(&g->poly[i], disp) && (g->poly[i].attr >> 16 & 31) == 31;
+        const float *P = m->proj[m->main_proj];
+        m->wide_ = m->high_ = 1;
+        if (!flat[m->main_proj] && P[0] > 1e-6f && P[5] > 1e-6f) { m->wide_ = -P[11] / P[0]; m->high_ = -P[11] / P[5]; }
         scene_read(g, (const float (*)[3])pos, view[0], use, set, m);
+        young = scene_young();
         for (u32 i = 0; i < g->npoly; i++) if (use[i] > 1) level_[i] = use[i] == 2 ? 3 : 2;
         /* clouds and the sun's glare hang in the sky */
         if (m->sky > 0) for (u32 i = 0; i < g->npoly; i++) if (!use[i] && !flat[g->poly[i].proj]) {
@@ -487,7 +513,10 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
             for (u32 v = p->first; v < p->first + (u32)p->n; v++) { float l = dot3(pos[v], pos[v]); if (l < least) least = l; }
             if (least > m->sky * m->sky * .5f) level_[i] = 3;
         }
-    } else { m->fade = 1; m->body = 2.2f; m->up[1] = 1; }
+    } else {
+        m->fade = 1; m->body = 2.2f; m->up[1] = 1;
+        young = set->shadows ? rolled(g, disp, flat, set, m) : 0;
+    }
     memset(corner_n, 0, nt * 3 * sizeof *corner_n);
     for (u32 t = 0; t < nt; t++) {
         const Tri *T = &tri[t];
@@ -549,7 +578,7 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
                 MeshRun *last = m->nrun ? &runs[m->nrun - 1] : 0;
                 if (!last || last->seam != 1 || last->tex != t || last->proj != q->proj || last->floor != level_[tri[joint[k].a].poly] || last->viewport != q->viewport || last->wrap != (q->tex >> 16 & 15)) {
                     last = &runs[m->nrun++];
-                    *last = (MeshRun){q->attr & 0x3F1FF8F0u & ~(1u << 14), q->viewport, t, q->proj, 0, 0, 0, (u8)(q->tex >> 16 & 15), 1, level_[tri[joint[k].a].poly], 0, nidx, 0};
+                    *last = (MeshRun){q->attr & 0x3F1FF8F0u & ~(1u << 14), q->viewport, t, q->proj, 0, 0, 0, (u8)(q->tex >> 16 & 15), 1, level_[tri[joint[k].a].poly], 0, 0, nidx, 0};
                 }
                 draw_joint(g, &joint[k]);
                 last->count = nidx - last->first;
@@ -596,9 +625,9 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
             attr &= 3u << 4; seam = 0;
             if (!tex || !casts_holes(tex)) { tex = 0; wrap = 0; }
         }
-        if (!cur || cur->wrap != wrap || (cur->seam != seam && (cur->seam == 1 || !tex)) || cur->floor != level_[i] || cur->attr != attr || cur->tex != tex || cur->viewport != p->viewport || cur->proj != p->proj || cur->hidden != p->hidden || cur->late != late || cur->flat != fl) {
+        if (!cur || cur->wrap != wrap || (cur->seam != seam && (cur->seam == 1 || !tex)) || cur->floor != level_[i] || cur->attr != attr || cur->tex != tex || cur->viewport != p->viewport || cur->proj != p->proj || cur->hidden != p->hidden || cur->late != late || cur->flat != fl || cur->young != (young && !late ? young[i] : 0)) {
             cur = &runs[m->nrun++];
-            *cur = (MeshRun){attr, p->viewport, tex, p->proj, p->hidden, late, fl, wrap, seam, level_[i], 0, nidx, 0};
+            *cur = (MeshRun){attr, p->viewport, tex, p->proj, p->hidden, late, fl, wrap, seam, level_[i], 0, young && !late ? young[i] : 0, nidx, 0};
         }
         cur->seam |= seam;              /* a like piece of ground between two with joints is no reason to begin anew */
         if (!cur->count) cur->dark = 1;

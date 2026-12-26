@@ -143,7 +143,7 @@ void hd_tex_trim(u32 oldest) {
         for (u32 b = 0; b < BUCKETS; b++)
             for (HdTex **p = &bucket[b]; *p;) {
                 HdTex *t = *p;
-                if ((s32)(oldest - t->last) <= (s32)age) { p = &t->next; continue; }
+                if ((s32)(oldest - t->last) <= (s32)age || (t->keep && (s32)(oldest - t->keep) <= 8)) { p = &t->next; continue; }
                 *p = t->next;
                 drop_levels(t);
                 if (t->gl) gl_forget(t->gl);

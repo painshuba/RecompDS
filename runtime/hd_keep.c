@@ -1,0 +1,113 @@
+/* What stands still in the world, remembered for its shadow. A game stops sending a tree as soon as it thinks that nobody sees it, often while its
+ * shadow would still lie on the picture, and sends it again all at once: the shadow would go and come with it. So each solid face that stands still is
+ * kept where it stood, and goes on casting its shadow until its place is well in the picture and the game shows nothing there.
+ * What has never been seen before cannot be known; its shadow comes in softly, in less than half a second. */
+#include <math.h>
+#include "hd_int.h"
+
+#define KEEP 8192
+#define FULL 24.f               /* pictures of the DS until a new shadow is all there */
+typedef struct { float p[4][3], uv[4][2], c[3], r, size, age; HdTex *tex; u32 seen, used, next, id; u8 n, good, gone, wrap; } Kept;
+static struct Store { Kept k[KEEP]; u32 n, head[4096]; float cell; } store[2];
+static u8 young_[GEO_POLYS];
+static KeepVtx kv[KEEP * 6];
+static KeepRun kr[KEEP];
+
+float keep_drift[3];           /* how far, on average, what stands still was off its place in the last picture */
+void keep_forget(int which) { store[which & 1].n = 0; store[which & 1].cell = 0; }
+
+static u32 bucket(int x, int y, int z) { u32 h = (u32)x * 73856093u ^ (u32)y * 19349663u ^ (u32)z * 83492791u; return (h ^ h >> 15) & 4095; }
+static void chain(struct Store *S) {
+    memset(S->head, 0xFF, sizeof S->head);
+    for (u32 i = 0; i < S->n; i++) { Kept *k = &S->k[i]; u32 b = bucket((int)floorf(k->c[0] / S->cell), (int)floorf(k->c[1] / S->cell), (int)floorf(k->c[2] / S->cell)); k->next = S->head[b]; S->head[b] = i; }
+}
+static void put(const float *m, const float *p, float *o) { for (int i = 0; i < 3; i++) o[i] = p[0] * m[i] + p[1] * m[3 + i] + p[2] * m[6 + i] + m[9 + i]; }
+
+/* cam: the world, in the space the sun shines in (m->f, or in front of the camera), and back: the other way. how: by polygon, 0 casts nothing, 1 moves
+ * about, 2 stands still, 3 does so but pieces of it have come or gone; age: how long its part has been there; id: which part, 0 when not all of it may be sent; size: how large that is. fresh: a new place, all of whose shadows are there at once. */
+const u8 *keep_read(const Geo *g, const float (*at)[3], const u8 *how, const u32 *id, const float *age, const float *size, const float *cam, const float *back, int fresh, float step, int which, Mesh *m) {
+    static u32 now[2];
+    struct Store *S = &store[which & 1];
+    u32 t = ++now[which & 1];
+    memset(young_, 0, g->npoly);
+    double off[3] = {0}; u32 found = 0;
+    if (fresh || S->cell <= 0) { S->n = 0; S->cell = m->body > 0 ? m->body : 1; }
+    chain(S);
+    for (u32 i = 0; i < g->npoly; i++) {
+        if (how[i] == 1 && !fresh && age[i] < FULL) young_[i] = (u8)(1 + age[i]);
+        if (how[i] < 2) continue;
+        const GeoPoly *p = &g->poly[i];
+        float w[4][3], c[3] = {0}, r = 0, far = 0;
+        for (u32 v = 0; v < p->n; v++) { put(back, at[p->first + v], w[v]); for (int a = 0; a < 3; a++) c[a] += w[v][a] / p->n; }
+        for (u32 v = 0; v < p->n; v++) { float d = 0; for (int a = 0; a < 3; a++) d += (w[v][a] - c[a]) * (w[v][a] - c[a]); if (d > r) r = d; }
+        r = sqrtf(r);
+        for (int a = 0; a < 3; a++) { float d = at[p->first][a]; far += d * d; }
+        const float tol = sqrtf(far) * .004f + r * .01f + 1e-4f;
+        /* the same face, wherever noise has put its middle */
+        int lo[3], hi[3]; u32 best = ~0u; float least = tol * tol;
+        for (int a = 0; a < 3; a++) { lo[a] = (int)floorf((c[a] - tol) / S->cell); hi[a] = (int)floorf((c[a] + tol) / S->cell); if (hi[a] > lo[a] + 1) { lo[a] = (int)floorf(c[a] / S->cell); hi[a] = lo[a] + 1; } }
+        for (int x = lo[0]; x <= hi[0]; x++) for (int y = lo[1]; y <= hi[1]; y++) for (int z = lo[2]; z <= hi[2]; z++)
+            for (u32 k = S->head[bucket(x, y, z)]; k != ~0u; k = S->k[k].next) {
+                const Kept *q = &S->k[k];
+                if (q->used == t || q->n != p->n || fabsf(q->r - r) > tol * 2) continue;
+                float d = 0; for (int a = 0; a < 3; a++) d += (q->c[a] - c[a]) * (q->c[a] - c[a]);
+                if (d < least) { least = d; best = k; }
+            }
+        HdTex *tex = g->tex[i] && g->tex[i]->cutout && (g->tex[i]->holes || g->tex[i]->lv[0]) ? g->tex[i] : 0;
+        Kept *q;
+        if (best != ~0u) {
+            q = &S->k[best];
+            if (q->good < 250) q->good++;
+            q->age += step; found++;
+            for (int a = 0; a < 3; a++) { const float d = c[a] - q->c[a]; off[a] += d; q->c[a] += d * .1f; for (u32 v = 0; v < q->n; v++) q->p[v][a] += d * .1f; }
+        } else {
+            if (S->n == KEEP) continue;
+            q = &S->k[S->n];
+            q->good = 0; q->age = fresh ? FULL : how[i] == 3 ? 0 : age[i]; q->r = r; q->n = p->n;
+            memcpy(q->c, c, sizeof c);
+            u32 b = bucket((int)floorf(c[0] / S->cell), (int)floorf(c[1] / S->cell), (int)floorf(c[2] / S->cell));
+            q->next = S->head[b]; S->head[b] = S->n++;
+        }
+        if (best == ~0u || tex != q->tex || q->gone) {
+            memcpy(q->p, w, sizeof w); q->tex = tex; q->wrap = (u8)(p->tex >> 16 & 15);
+            if (tex) for (u32 v = 0; v < p->n; v++) { const GeoVtx *x = &g->vtx[p->first + v]; q->uv[v][0] = (float)x->s / 16 / (float)tex->w; q->uv[v][1] = (float)x->t / 16 / (float)tex->h; }
+        }
+        q->size = size[i]; q->id = id ? id[i] : 0; q->seen = q->used = t; q->gone = 0;
+        if (q->age < FULL) young_[i] = (u8)(1 + q->age);
+    }
+    for (int a = 0; a < 3; a++) keep_drift[a] = found > 30 ? (float)(off[a] / found) : 0;
+    /* what is not sent now, or was sent at another place: that has moved */
+    static u32 here[256]; memset(here, 0, sizeof here);
+    for (u32 i = 0, last = 0; id && i < g->npoly; i++) if (id[i] && id[i] != last && how[i]) { last = id[i]; here[last & 255] = last; }
+    u32 n = 0; m->nkv = m->nkr = 0;
+    const float ew = 1 / sqrtf(1 + m->wide_ * m->wide_), eh = 1 / sqrtf(1 + m->high_ * m->high_);
+    for (u32 i = 0; i < S->n; i++) {
+        Kept *k = &S->k[i];
+        if (k->used != t) {
+            if (k->good < 12 || t - k->seen > 3600 || (k->id && here[k->id & 255] == k->id)) continue;
+            float c[3]; put(cam, k->c, c);
+            /* all of the thing it belongs to is in the picture, but the game shows none of it: it is gone */
+            float big = k->size > m->body * 4 ? m->body * 4 : k->size; if (big < k->r) big = k->r;
+            if (m->roll[2] > 0) { float a = c[2] / m->roll[2], y = (c[1] + m->roll[2]) * cosf(a) + m->roll[0], z = (c[1] + m->roll[2]) * sinf(a) + m->roll[1]; c[1] = y; c[2] = z; }
+            if ((-c[2] * m->wide_ - fabsf(c[0])) * ew > big && (-c[2] * m->high_ - fabsf(c[1])) * eh > big && ++k->gone > 3) continue;
+        }
+        if (n != i) S->k[n] = *k;
+        n++;
+    }
+    S->n = n;
+    for (u32 i = 0; i < n; i++) {
+        Kept *k = &S->k[i];
+        if (k->tex) k->tex->keep = m->frame;
+        if (k->used == t) continue;
+        KeepRun *big = m->nkr ? &kr[m->nkr - 1] : 0;
+        if (!big || big->tex != k->tex || big->wrap != k->wrap) { big = &kr[m->nkr++]; *big = (KeepRun){k->tex, m->nkv, 0, k->wrap}; }
+        for (u32 v = 0; v + 2 < k->n; v++) for (u32 c = 0; c < 3; c++) {
+            u32 x = c ? v + c : 0; KeepVtx *o = &kv[m->nkv++];
+            put(cam, k->p[x], o->p); o->uv[0] = k->uv[x][0]; o->uv[1] = k->uv[x][1];
+        }
+        big->count = m->nkv - big->first;
+    }
+    m->kv = kv; m->kr = kr;
+    for (u32 i = 0; i < g->npoly; i++) m->nyoung += young_[i] != 0;
+    return young_;
+}

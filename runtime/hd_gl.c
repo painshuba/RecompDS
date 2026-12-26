@@ -69,7 +69,9 @@ static const char fs_scene[] = PREC
 " gl_FragDepth=(wd+noise*(fract(sin(dot(floor(gl_FragCoord.xy),vec2(12.9898,78.233)))*43758.5453)-.5))/4096.;\n"
 "#endif\n"
 "}";
-static const char vs_sun[] = HEAD "layout(location=4)in vec3 f;layout(location=2)in vec2 uv;uniform mat4 L;out vec2 t;void main(){t=uv;gl_Position=L*vec4(f,1.);}";
+static const char vs_sun[] = HEAD "layout(location=4)in vec3 f;layout(location=2)in vec2 uv;uniform mat4 L;out vec2 t;void main(){t=uv;gl_Position=L*vec4(f,1.);gl_Position.z=max(gl_Position.z,-1.);}";       /* what stands before the map's first plane still casts */
+/* one that comes in: more and more of the map's places, evenly spread, which its soft edges blend */
+static const char fs_come[] = HEAD "in vec2 t;uniform sampler2D tex;uniform float much;void main(){ivec2 p=ivec2(gl_FragCoord.xy)&3;int a=p.x^p.y,k=(a&1)*8+(p.y&1)*4+(a>>1)*2+(p.y>>1);if(texture(tex,t).a<.5||(float(k)+.5)/16.>much)discard;}";
 static const char fs_sun[] = HEAD "in vec2 t;uniform sampler2D tex;void main(){if(texture(tex,t).a<.5)discard;}";
 static const char fs_none[] = HEAD "void main(){}";
 
@@ -102,14 +104,19 @@ static const char fs_shade[] = HEAD
 "void main(){float w=far(q);if((int(texture(g,q).w*255.+.5)&12)!=4||w<=0.){o=vec4(.5);return;}\n"
 " float f=texture(ao,q).r,z=off(q+to),z2=off(q+to*.5);\n"
 " f*=1.+rim*(step(w*1.05,z)*.5+step(w*1.05,z2)*.5);o=vec4(vec3(f*.5),.5);}";
-/* outlines and fog, as the DS has them */
+/* outlines, onto the solid things before anything that is seen through or shines comes over them; then fog, as the DS has it */
+#define DEPTHS "uniform vec2 dc;float ds(float z){return dc.x==0.?z:dc.x/((z*2.-1.+dc.y)*4096.);}\n"
+static const char fs_edge[] = HEAD
+"in vec2 q;out vec4 o;uniform sampler2D g,d;uniform vec3 ecol[8];uniform vec2 px;\n" DEPTHS
+"void main(){int k=int(texture(g,q).z*255.+.5),id=k&63;if((k&64)==0)discard;float z=ds(texture(d,q).r);bool m=false;\n"
+" for(int i=0;i<4;i++){vec2 u=q+px*vec2(float(i==0)-float(i==1),float(i==2)-float(i==3));\n"
+"  float nz=ds(texture(d,u).r);int n=int(texture(g,u).z*255.+.5)&63;m=m||(n!=id&&z<nz);}\n"
+" if(!m)discard;o=vec4(ecol[id>>3],1.);}";
 static const char fs_post[] = HEAD
-"in vec2 q;out vec4 o;uniform sampler2D c,g,d;uniform vec2 dc;float ds(float z){return dc.x==0.?z:dc.x/((z*2.-1.+dc.y)*4096.);}\n"
-"uniform int edge,fog,fogalpha;uniform vec3 ecol[8];uniform vec4 fcol;uniform float dens[32];uniform float foff,fstep,rid;uniform vec2 px;\n"
-"void main(){o=texture(c,q);vec4 a=texture(g,q);int k=int(a.z*255.+.5),id=k&63;float z=ds(texture(d,q).r);\n"
-" if(edge==1&&(k&64)!=0){bool m=false;for(int i=0;i<4;i++){vec2 u=q+px*vec2(float(i==0)-float(i==1),float(i==2)-float(i==3));\n"
-"   float nz=ds(texture(d,u).r);int n=int(texture(g,u).z*255.+.5)&63;m=m||(n!=id&&z<nz);}if(m)o=vec4(ecol[id>>3],1.);}\n"
-" if(fog==1&&(k&128)!=0){float b=z*32768.,e;if(b<foff+fstep)e=dens[0];else if(fstep<=0.||b>=foff+fstep*32.)e=dens[31];\n"
+"in vec2 q;out vec4 o;uniform sampler2D c,g,d;\n" DEPTHS
+"uniform int fogalpha;uniform vec4 fcol;uniform float dens[32];uniform float foff,fstep;\n"
+"void main(){o=texture(c,q);int k=int(texture(g,q).z*255.+.5);float z=ds(texture(d,q).r);\n"
+" if((k&128)!=0){float b=z*32768.,e;if(b<foff+fstep)e=dens[0];else if(fstep<=0.||b>=foff+fstep*32.)e=dens[31];\n"
 "   else{float n=(b-foff)/fstep-1.;int i=int(n);e=mix(dens[i],dens[min(i+1,31)],fract(n));}\n"
 "   float na=mix(o.a,fcol.a,e);vec3 r=o.a>0.?o.rgb/o.a:o.rgb;if(fogalpha==0)r=mix(r,fcol.rgb,e);o=vec4(r*na,na);}}";
 static const char fs_rear[] = HEAD "in vec2 q;out vec4 o;uniform sampler2D c;uniform vec4 m;void main(){o=texture(c,fract(vec2((q.x-.5)*m.z+128.+m.x,192.-q.y*192.+m.y)/256.));o.rgb*=o.a;}";
@@ -197,7 +204,7 @@ static GLuint p_solid; static GLint u_solid;
 static Prog scenes[3], sunp;            /* scenes[1] writes the DS's own kind of depth, which is slower; [2] is for what has no holes: a chip can then
                                          * leave out what lies hidden before it is drawn */
 static int solid_only;
-static GLuint p_up, p_kuw, f_tex, t_mid, p_ao, p_blur, p_shade, p_post, p_rear, p_grow, p_screen, p_small, p_soft;
+static GLuint p_up, p_kuw, f_tex, t_mid, p_ao, p_blur, p_shade, p_come, p_edge, p_post, p_rear, p_grow, p_screen, p_small, p_soft;
 
 static GLuint shader(GLenum kind, const char *src) {
     GLuint s = glCreateShader(kind);
@@ -226,7 +233,7 @@ static int M3;                          /* it has them */
 static int W3, H3, WA, HA;              /* the 3D picture's size; contact shading's */
 static float ext3;                      /* half its width in DS pixels */
 static GLuint t_col, t_attr, t_ds, t_out, t_ao, t_ao2, t_sun, t_white, t_rear, fbo_a, fbo_b, f_out, f_ao, f_ao2, f_sun;
-static GLuint t_rec[2], t_line[2], t_i1[2], t_i2[2], f_i1[2], f_i2[2], vbo, vbo_f, ebo, vao, vao0;
+static GLuint t_rec[2], t_line[2], t_i1[2], t_i2[2], f_i1[2], f_i2[2], vbo, vbo_f, vbo_k, ebo, vao, vao0, vao_k;
 #define SUN 2048
 
 static GLuint tex2d(GLenum in, int w, int h, GLenum fmt, GLenum type, const void *px, GLenum filter) {
@@ -331,11 +338,11 @@ int hdgl_open(void *display, void *cfg, void *share) {
     }
     depth_w = 0;
     if (!(p_up = program(vs_full, fs_up)) || !(p_kuw = program(vs_full, fs_kuw)) || !(sunp.p = program(vs_sun, fs_sun)) || !(p_solid = program(vs_sun, fs_none)) || !(p_ao = program(vs_full, fs_ao)) || !(p_blur = program(vs_full, fs_blur)) || !(p_shade = program(vs_full, fs_shade)) ||
-        !(p_post = program(vs_full, fs_post)) || !(p_rear = program(vs_full, fs_rear)) || !(p_grow = program(vs_full, fs_grow)) || !(p_screen = program(vs_full, fs_screen)) || !(p_small = program(vs_full, fs_small)) || !(p_soft = program(vs_full, fs_soft))) goto no;
+        !(p_come = program(vs_sun, fs_come)) || !(p_edge = program(vs_full, fs_edge)) || !(p_post = program(vs_full, fs_post)) || !(p_rear = program(vs_full, fs_rear)) || !(p_grow = program(vs_full, fs_grow)) || !(p_screen = program(vs_full, fs_screen)) || !(p_small = program(vs_full, fs_small)) || !(p_soft = program(vs_full, fs_soft))) goto no;
     sampler(p_up, "t", 0); sampler(p_kuw, "t", 0);
     sunp.u[U_L] = uni(sunp.p, "L"); u_solid = uni(p_solid, "L");
     sampler(sunp.p, "tex", 0); sampler(p_ao, "g", 0); sampler(p_ao, "d0", 2); sampler(p_blur, "d0", 2); sampler(p_shade, "d0", 2); sampler(p_blur, "ao", 1); sampler(p_blur, "g", 0); sampler(p_shade, "ao", 1); sampler(p_shade, "g", 0);
-    sampler(p_post, "c", 0); sampler(p_post, "g", 1); sampler(p_post, "d", 2); sampler(p_rear, "c", 0); sampler(p_grow, "rec", 0); sampler(p_grow, "line", 1); sampler(p_grow, "idx", 2);
+    sampler(p_come, "tex", 0); sampler(p_edge, "g", 1); sampler(p_edge, "d", 2); sampler(p_post, "c", 0); sampler(p_post, "g", 1); sampler(p_post, "d", 2); sampler(p_rear, "c", 0); sampler(p_grow, "rec", 0); sampler(p_grow, "line", 1); sampler(p_grow, "idx", 2);
     sampler(p_screen, "rec", 0); sampler(p_screen, "line", 1); sampler(p_screen, "idx", 2); sampler(p_screen, "c3", 3); sampler(p_screen, "blur", 4); sampler(p_small, "t", 0); sampler(p_soft, "t", 0);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     { const char *e = (const char *)glGetString(GL_EXTENSIONS); timer = e && strstr(e, "GL_EXT_disjoint_timer_query"); if (timer) glGenQueries(NQ, query); }
@@ -352,6 +359,8 @@ int hdgl_open(void *display, void *cfg, void *share) {
         t_i2[e] = tex2d(GL_R16UI, 1024, 768, GL_RED_INTEGER, GL_UNSIGNED_SHORT, 0, GL_NEAREST);
         f_i1[e] = target(0, t_i1[e], 0, 0, 0, &bad); f_i2[e] = target(0, t_i2[e], 0, 0, 0, &bad);
     }
+    glGenVertexArrays(1, &vao_k); glBindVertexArray(vao_k); glGenBuffers(1, &vbo_k); glBindBuffer(GL_ARRAY_BUFFER, vbo_k);
+    glVertexAttribPointer(4, 3, GL_FLOAT, 0, sizeof(KeepVtx), 0); glEnableVertexAttribArray(4); glVertexAttribPointer(2, 2, GL_FLOAT, 0, sizeof(KeepVtx), (void *)offsetof(KeepVtx, uv)); glEnableVertexAttribArray(2);
     glGenVertexArrays(1, &vao0); glGenVertexArrays(1, &vao); glBindVertexArray(vao);
     glGenBuffers(1, &ebo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo); glGenBuffers(1, &vbo_f); glGenBuffers(1, &vbo); glBindBuffer(GL_ARRAY_BUFFER, vbo);
     for (GLuint i = 0; i < 6; i++) glEnableVertexAttribArray(i);
@@ -556,6 +565,7 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
     hd_tex_custom(n->geo->tex, n->geo->npoly, S->textures);
     for (u32 i = 0; i < n->geo->npoly; i++) if (n->geo->tex[i]) make_texture(n->geo->tex[i], S->textures);
     pthread_mutex_lock(&dead_mu); if (ndead) glDeleteTextures((GLsizei)ndead, dead); ndead = 0; pthread_mutex_unlock(&dead_mu);
+    m.frame = n->frame;
     mesh_build(n->geo, disp, S, &m);
     if (!began) began = now_ns();
     glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo);
@@ -583,6 +593,11 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
             if (q->late || q->flat || (q->attr >> 4 & 3) == 3) continue;
             if (q->seam == 1 || q->floor == 1 || q->floor == 3) continue;      /* the ground's rows do not quite meet: each would draw a line on the next */
             const int holes = q->tex && q->tex->cutout && (q->tex->holes || q->tex->lv[0]);
+            if (q->young) {
+                glUseProgram(p_come); glUniformMatrix4fv(uni(p_come, "L"), 1, 0, L); glUniform1f(uni(p_come, "much"), (float)q->young / 25); use_texture(holes ? q->tex : 0, q->wrap);
+                glDrawElements(GL_TRIANGLES, (GLsizei)q->count, GL_UNSIGNED_INT, (const void *)(size_t)(q->first * 4));
+                continue;
+            }
             if (!holes) {               /* what has none needs no texture: neighbours go in one draw */
                 if (len && first + len != q->first) { SOLID_ONES(); }
                 if (!len) first = q->first;
@@ -593,6 +608,17 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
             glDrawElements(GL_TRIANGLES, (GLsizei)q->count, GL_UNSIGNED_INT, (const void *)(size_t)(q->first * 4));
         }
         SOLID_ONES();
+        if (m.nkr) {                    /* what stands where the game sends nothing now */
+            glBindVertexArray(vao_k); glBindBuffer(GL_ARRAY_BUFFER, vbo_k); glBufferData(GL_ARRAY_BUFFER, (ptrdiff_t)(m.nkv * sizeof *m.kv), m.kv, GL_STREAM_DRAW);
+            for (u32 i = 0; i < m.nkr; i++) {
+                const KeepRun *q = &m.kr[i];
+                if (q->tex && !q->tex->gl) continue;
+                glUseProgram(q->tex ? sunp.p : p_solid);
+                if (q->tex) use_texture(q->tex, (int)q->wrap);
+                glDrawArrays(GL_TRIANGLES, (GLint)q->first, (GLsizei)q->count);
+            }
+            glBindVertexArray(vao);
+        }
         glDisable(GL_POLYGON_OFFSET_FILL);
     }
 
@@ -664,6 +690,15 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
                 float d = sqrtf(S->sun[0] * S->sun[0] + S->sun[1] * S->sun[1]) + 1e-6f, k = 1.1f / 192;
                 glUniform2f(uni(p_shade, "to"), S->sun[0] / d * k * (float)h / (float)w, S->sun[1] / d * k); glUniform1f(uni(p_shade, "rim"), .22f * (light > 1 ? 1 : light));
                 glEnable(GL_BLEND); glBlendFunc(GL_DST_COLOR, GL_SRC_COLOR); glColorMask(1, 1, 1, 0); glDrawArrays(GL_TRIANGLES, 0, 3); glColorMask(1, 1, 1, 1); glDisable(GL_BLEND);
+                glEnable(GL_DEPTH_TEST);
+            }
+            if (edges) {
+                float ecol[24];
+                for (int k = 0; k < 8; k++) { u32 c = rd16r(n->regs + 0x30 + 2 * k); ecol[k * 3] = five(c); ecol[k * 3 + 1] = five(c >> 5); ecol[k * 3 + 2] = five(c >> 10); }
+                glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_STENCIL_TEST); glDisable(GL_SCISSOR_TEST);
+                full(f_b, w, h, p_edge); bind(1, t_attr); bind(2, t_ds);
+                glUniform3fv(uni(p_edge, "ecol"), 8, ecol); glUniform2f(uni(p_edge, "dc"), wbuf && !own_depth ? P0[14] : 0, ten(P0)); glUniform2f(uni(p_edge, "px"), .5f / (ext3 * 2), .5f / 192);
+                glDrawArrays(GL_TRIANGLES, 0, 3);
                 glEnable(GL_DEPTH_TEST);
             }
             if (i == m.nrun) break;
@@ -742,18 +777,16 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
         blit(f_ms, fbo_b, w, h, GL_COLOR_BUFFER_BIT);
         glInvalidateFramebuffer(GL_READ_FRAMEBUFFER, 3, all);
     }
-    if (!(disp & 0xA0)) return t_col;
+    if (!(disp & 0x80)) return t_col;
     full(f_out, w, h, p_post);
     bind(0, t_col); bind(1, t_attr); bind(2, t_ds);
-    float ecol[24], dens[32];
-    for (int i = 0; i < 8; i++) { u32 c = rd16r(n->regs + 0x30 + 2 * i); ecol[i * 3] = five(c); ecol[i * 3 + 1] = five(c >> 5); ecol[i * 3 + 2] = five(c >> 10); }
+    float dens[32];
     for (int i = 0; i < 32; i++) { int v = n->regs[0x60 + i] & 127; dens[i] = v == 127 ? 1 : (float)v / 128; }
     u32 fc = rd32r(n->regs + 0x58);
-    glUniform1i(uni(p_post, "edge"), edges); glUniform1i(uni(p_post, "fog"), disp >> 7 & 1); glUniform1i(uni(p_post, "fogalpha"), disp >> 6 & 1);
-    glUniform3fv(uni(p_post, "ecol"), 8, ecol); glUniform1fv(uni(p_post, "dens"), 32, dens); glUniform4f(uni(p_post, "fcol"), five(fc), five(fc >> 5), five(fc >> 10), five(fc >> 16));
+    glUniform1i(uni(p_post, "fogalpha"), disp >> 6 & 1);
+    glUniform1fv(uni(p_post, "dens"), 32, dens); glUniform4f(uni(p_post, "fcol"), five(fc), five(fc >> 5), five(fc >> 10), five(fc >> 16));
     glUniform1f(uni(p_post, "foff"), (float)(rd16r(n->regs + 0x5C) & 0x7FFF)); glUniform1f(uni(p_post, "fstep"), (float)(0x400 >> (disp >> 8 & 15)));
     glUniform2f(uni(p_post, "dc"), wbuf && !own_depth ? P0[14] : 0, ten(P0));
-    glUniform2f(uni(p_post, "px"), .5f / (ext3 * 2), .5f / 192);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     return t_out;
 }

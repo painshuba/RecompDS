@@ -16,6 +16,7 @@ typedef struct HdTex {
     int cutout;                 /* texels are there or not, nothing between */
     u32 *raw;
     u32 last;                   /* the frame it was last used in */
+    volatile u32 keep;          /* the last frame in which a shadow of something not sent needed it; the drawing thread's */
     u32 bytes;
     struct HdTex *next;
     int built, saved;           /* built: 1 + the filter it was made with */
@@ -70,14 +71,17 @@ extern u32 hd_tex_made;
 #define NO_LIMIT 255
 typedef struct { float p[3], uv[2]; s16 n[4]; u8 c[4], lim[4]; } MeshVtx;
 /* lim: the part of the texture used, left, right, top, bottom, in steps of 8 texels, NO_LIMIT where it may go on */
-typedef struct { u32 attr, viewport; HdTex *tex; u8 proj, hidden, late, flat, wrap, seam, floor, dark; u32 first, count; } MeshRun;
-/* flat: bit 0: drawn without a view: no light on it; bit 1: lines. wrap: TEXIMAGE_PARAM bits 16-19. hidden: faces away, and only casts a shadow; these
+typedef struct { u32 attr, viewport; HdTex *tex; u8 proj, hidden, late, flat, wrap, seam, floor, dark, young; u32 first, count; } MeshRun;
+/* young: 0, or 1 to 24 for how far the shadow of something that has just come has come in. flat: bit 0: drawn without a view: no light on it; bit 1: lines. wrap: TEXIMAGE_PARAM bits 16-19. hidden: faces away, and only casts a shadow; these
  * come after all that is solid.
  * seam: 1 strips along the joints of the ground, the vertex colours' 4th byte their strength; 2 the ground they go on. dark: every colour in it nearly black. floor: 1 ground that things lie on: drawn as if a little further off, and
  * without a shadow of its own; 2 someone who moves about; 3 a painted sky, which casts no shadow */
 /* a run is `count` of idx from `first` on, three to a triangle */
+typedef struct { float p[3], uv[2]; } KeepVtx;
+typedef struct { HdTex *tex; u32 first, count, wrap; } KeepRun;           /* three of them to a triangle, from first on */
 typedef struct { MeshVtx *v; const float (*f)[3]; u32 nv; const u32 *idx; u32 ni; MeshRun *run; u32 nrun; float proj[GEO_PROJ][16]; int main_proj; float light; float roll[3], at[2];
-    float sun[3], up[3], home[3], fade, closed, body, sky; } Mesh;       /* the last line from hd_scene.c, all in front of the camera: towards the sun, up, a fixed place of the world,
+    float sun[3], up[3], home[3], fade, closed, body, sky, walls, wide_, high_;
+    const KeepVtx *kv; const KeepRun *kr; u32 nkv, nkr, frame, nyoung; } Mesh;       /* kv, kr: what casts a shadow though it was not sent, as f; the line before from hd_scene.c, all in front of the camera: towards the sun, up, a fixed place of the world,
                                                                  * how much of the sun there is to be (0: none), how much of the ground it would not reach,
                                                                  * how large a body is at most that does not shade itself, and how near the sky comes (0: none) */
 /* f: the places as if the ground were flat, or 0 when it is
@@ -85,6 +89,10 @@ typedef struct { MeshVtx *v; const float (*f)[3]; u32 nv; const u32 *idx; u32 ni
 void mesh_unroll(const float *roll, const float *p, float *flat);         /* a place, as if the ground were flat */
 int scene_camera(const s32 *raw, float *P, float *view);                /* hd_scene.c: a projection taken apart; 1 if it has no eye */
 void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use, const HdSettings *set, Mesh *m);
+const u8 *keep_read(const Geo *g, const float (*at)[3], const u8 *how, const u32 *id, const float *age, const float *size, const float *cam, const float *back, int fresh, float step, int which, Mesh *m);     /* hd_keep.c */
+extern float keep_drift[3];
+void keep_forget(int which);
+const u8 *scene_young(void);
 void scene_forget(void);
 void scene_step(float frames);                           /* how much time the next picture is after the last one */
 void scene_view(int which);                              /* the view of the next picture, 0 or 1, each followed by itself */

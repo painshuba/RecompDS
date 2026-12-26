@@ -104,7 +104,7 @@ game itself: keep it to yourself.
 **Your own textures:** a `.twinhd` is a `.zip`. Take `textures/<name>-painted.png` (or `-smooth`), edit it, and put it back as `textures/<name>.png`, without the ending, at
 1, 2, 4 or 8 times the original's size. Then add the file again. Keep `game.nds` first in the zip.
 
-What to expect: the sun's direction is a guess for games without a profile, and their own blob shadows stay. The sky, a camera's cut and a closed room are told from the scene itself, in any game. Widescreen fills the display all the time. 3D at the sides is what the game sends, so things may appear
+What to expect: the sun's direction is a guess for games without a profile, and their own blob shadows stay. The sky, a camera's cut and whether a place is indoors (a roof, or walls all round, even when the room is cut open towards you) are told from the scene itself, in any game; indoors there is no sun. What stands still keeps its shadow while the game leaves it out off screen; the shadow of something the game sends for the first time comes in softly. Widescreen fills the display all the time. 3D at the sides is what the game sends, so things may appear
 there; menus and flat pictures keep their shape in the middle, with the 3D going on beside them, or a soft copy of the picture where there is none. Games that show 3D on both screens in turn get no frames in between. Where the graphics chip has no OpenGL ES 3, 3D is drawn as the DS does.
 
 ### With Remaster off

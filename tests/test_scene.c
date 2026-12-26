@@ -1,5 +1,6 @@
 /* What hd_scene.c makes of scenes as games send them: the camera followed while it goes round, the sun staying where it is in the world, a sky that
- * does not put it out and a closed room that does, a camera hidden in the projection, a cut to another place, and two views in turn. */
+ * does not put it out and rooms that do, closed or cut open, a camera hidden in the projection, a cut to another place, two views in turn, and the
+ * shadows of what the game leaves out while it is not seen. */
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -68,6 +69,25 @@ static void world(int sky, int room, double walk) {
         }
     }
 }
+/* a room cut open towards the viewer, as if on a black table */
+static void doll(int walls) {
+    tex_id = 0;
+    part(0, 0, 0);
+    for (int x = -3; x < 3; x++) for (int z = -3; z < 3; z++) { const double p[4][3] = {{x * 2., 0, z * 2.}, {x * 2., 0, z * 2. + 2}, {x * 2. + 2, 0, z * 2. + 2}, {x * 2. + 2, 0, z * 2.}}; quad(p); }
+    for (int i = 0; walls && i < 3; i++) {
+        static const double at[3][4] = {{-6, 6, -6, -6}, {-6, -6, 6, -6}, {6, -6, 6, 6}};       /* left, back, right: x z to x z */
+        for (int k = 0; k < 4; k++) {
+            double x0 = at[i][0] + (at[i][2] - at[i][0]) * k / 4, z0 = at[i][1] + (at[i][3] - at[i][1]) * k / 4, x1 = at[i][0] + (at[i][2] - at[i][0]) * (k + 1) / 4, z1 = at[i][1] + (at[i][3] - at[i][1]) * (k + 1) / 4;
+            const double p[4][3] = {{x0, 0, z0}, {x1, 0, z1}, {x1, 4, z1}, {x0, 4, z0}};
+            quad(p);
+        }
+    }
+    part(1, 0, 1); box(.5, 1, 0);
+    part(0, -.4, 0);
+    const double p[4][3] = {{-40, 0, -40}, {-40, 0, 40}, {40, 0, 40}, {40, 0, -40}};
+    quad(p);
+    for (u32 v = G.nvtx - 4; v < G.nvtx; v++) G.vtx[v].r = G.vtx[v].g = G.vtx[v].b = 0;
+}
 /* a direction in front of the camera, in the world */
 static void back(double turn, double tilt, const float *d, double *o) {
     const double c = cos(turn), q = sin(turn), ct = cos(tilt), st = sin(tilt), r[9] = {c, st * q, -ct * q, 0, ct, st, q, -st * c, ct * c};
@@ -123,6 +143,39 @@ int main(void) {
     scene_forget();
     double a[2][3];
     for (int i = 0; i < 80; i++) { double t = i & 1 ? 2.5 : .1 + i * .01; scene_view(i & 1); begin(t, .4, 14 * sin(t), 14 * cos(t), 1, 0); world(0, 0, 0); look(); double s[3]; back(t, .4, M.sun, s); if (i < 2) memcpy(a[i], s, sizeof s); else CHECK(s[0] * a[i & 1][0] + s[1] * a[i & 1][1] + s[2] * a[i & 1][2] > .9995 && M.fade > 0, "view %d of two lost its sun at %d", i & 1, i); }
-    if (!bad) printf("ok: the camera is followed, the sun stays with the world, and goes out only in closed rooms\n");
+    /* rooms that are cut open */
+    for (int k = 0; k < 2; k++) {
+        scene_forget();
+        for (int i = 0; i < 20; i++) { begin(.1, .7, 1.2, 12, 1, 0); doll(!k); look(); if (i) CHECK(k ? M.fade > (i > 15 ? .99f : 0) : M.fade == 0, "%s: sun %.2f, walls %.2f, dark %.2f", k ? "a floor without walls" : "a room cut open", M.fade, M.walls, M.closed); }
+    }
+    /* The camera looks about, and the game leaves out what it does not see: a post's shadow stays where it was. Then the post is taken away in full view. */
+    scene_forget();
+    int most = 0, came = 0;
+    for (int i = 0; i < 260; i++) {
+        double t = i < 200 ? .9 * sin(i * .0314159 * 2) : 0, m[16];
+        begin(t, .4, 0, 14, 1, 0);
+        tex_id = 0;
+        part(0, 0, 0);
+        for (int x = -6; x < 6; x++) for (int z = -6; z < 6; z++) { const double p[4][3] = {{x * 5., 0, z * 5.}, {x * 5., 0, z * 5. + 5}, {x * 5. + 5, 0, z * 5. + 5}, {x * 5. + 5, 0, z * 5.}}; quad(p); }
+        tex_id = 7;
+        part(3, 0, 0);
+        memcpy(m, view, sizeof m);
+        double px = 3 * m[0] + m[12], pz = 3 * m[2] + m[14];
+        int seen_ = fabs(px) < -pz / 1.35, sent = seen_ && i < 220;
+        if (sent) box(.5, 2, 0);
+        look();
+        if (i > 60 && i < 200 && !seen_) {
+            CHECK(M.nkv == 36, "the post that is not sent casts %u corners", M.nkv);
+            float near = 1e9f;
+            for (u32 v = 0; v < M.nkv; v++) near = fminf(near, fabsf(M.kv[v].p[0] - (float)(3.5 * m[0] + .5 * m[8] + m[12])) + fabsf(M.kv[v].p[2] - (float)(3.5 * m[2] + .5 * m[10] + m[14])));
+            CHECK(near < .1f, "the kept shadow is %.2f off its place", near);
+            most++;
+        }
+        if (i > 60 && i < 200 && sent) { CHECK(!M.nkv, "a post that is sent is kept too"); came += M.nyoung != 0; }
+        if (i > 230) CHECK(!M.nkv, "what was taken away still casts a shadow");
+    }
+    CHECK(most > 10, "the post was never out of the picture");
+    CHECK(!came, "a known post's shadow comes in anew, %d times", came);
+    if (!bad) printf("ok: the camera is followed, the sun stays with the world, and goes out only in rooms; what stands keeps its shadow unseen\n");
     return bad;
 }

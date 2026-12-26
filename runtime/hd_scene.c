@@ -62,7 +62,7 @@ int scene_camera(const s32 *raw, float *P, float *view) {
 }
 
 /* ---- following the camera ---- */
-typedef struct { u32 sig, seen, poly; Pose w; u8 good, used; } Thing;       /* w: where it stands in the world; good: how often it stood still there */
+typedef struct { u32 sig, seen, poly; Pose w; u8 good, used; float age; u32 id; } Thing;       /* w: where it stands in the world; good: how often it stood still there; age: since it came; id: no other has it */
 #define THINGS 4096
 /* One of these for each view that is followed: two when a game draws its 3D on both screens in turn. */
 static struct Seen {
@@ -70,25 +70,28 @@ static struct Seen {
     u32 nthing, lost;
     float up_age;
     Pose cam;                           /* the world, in front of the camera */
-    int have_cam, have_up, closed, cut; /* cut: the picture went to another place at once: its light is there at once, too */
-    float up_w[3], sun_w[3], fade, dark, dark_now, body, turn_age, calm;     /* calm: how long the camera has been followed without a break */
+    int have_cam, have_up, closed, slow, cut; /* closed: 1 by its roof, 2 by its walls; slow: the light changes slowly; cut: the picture went to another place at once: its light is there at once, too */
+    float walls;
+    float up_w[3], sun_w[3], fade, dark, sum[2], body, turn_age, calm;     /* calm: how long the camera has been followed without a break */
     struct { u32 sig, seen; } sky[8];   /* parts that were it */
     int shell, first;
 } seen[2], *C = &seen[0];
-static u32 now_, k_;
+static u32 now_, k_; static int which_;
+static const u8 *young;                 /* of the last picture, by polygon */
+const u8 *scene_young(void) { return young; }
 u32 hd_moved[8];
 static float step_ = 1;                 /* pictures may come at 20 or at 120 a second: what fades does so by time */
 void scene_step(float f) { step_ = f < .1f ? .1f : f > 4 ? 4 : f; }
 
-void scene_forget(void) { memset(seen, 0, sizeof seen); }
+void scene_forget(void) { memset(seen, 0, sizeof seen); keep_forget(0); keep_forget(1); }
 void scene_view(int k) {                /* one for each screen; what one had long ago is of another place */
     static u32 used[2];
-    C = &seen[k & 1];
-    if (now_ - used[k & 1] > 40 || !used[k & 1]) { memset(C, 0, sizeof *C); C->first = 1; }
+    C = &seen[k & 1]; which_ = k & 1;
+    if (now_ - used[k & 1] > 40 || !used[k & 1]) { memset(C, 0, sizeof *C); C->first = 1; keep_forget(k); }
     used[k & 1] = now_;
 }
 
-typedef struct { Pose a; u32 sig, n; float size; s32 thing; } Part;       /* what one matrix placed in this picture */
+typedef struct { Pose a; u32 sig, n; float size; s32 thing; u8 still, more; float age; u32 id; } Part;       /* what one matrix placed in this picture */
 static Part part[GEO_MTX];
 static u32 of_part[GEO_POLYS];
 
@@ -153,7 +156,23 @@ anew:
     if (undo(&C->cam, &back)) { C->have_cam = 0; return; }
     for (u32 i = 0; i < np; i++) if (part[i].n) {
         Thing *t = part[i].thing >= 0 ? &C->thing[part[i].thing] : 0;
-        if (t && ok && differs(&part[i], t, &C->cam) < .012f) { if (t->good < 20) t->good++; t->seen = now_; continue; }
+        static u32 ids;
+        part[i].still = part[i].more = 0; part[i].age = 99; part[i].id = t ? t->id : ++ids;
+        if (t && ok && differs(&part[i], t, &C->cam) < .012f) { if (t->good < 20) t->good++; t->seen = now_; t->age += step_; part[i].still = 1; part[i].age = t->age; part[i].more = t->poly != part[i].n; t->poly = part[i].n; continue; }
+        if (ok) {           /* another picture on the same thing, a level of which other pieces are sent, or someone who walks: no newcomer */
+            const Pose w = then(&part[i].a, &back);
+            float near = part[i].size > C->body ? part[i].size : C->body, age = 0;
+            part[i].more = 1;
+            for (u32 k = 0; k < C->nthing; k++) if (now_ - C->thing[k].seen < 3) {
+                const Thing *q = &C->thing[k];
+                const float d[3] = {q->w.t[0] - w.t[0], q->w.t[1] - w.t[1], q->w.t[2] - w.t[2]};
+                if (fabsf(d[0]) > near || fabsf(d[1]) > near || fabsf(d[2]) > near) continue;
+                if (q->age + step_ > age) age = q->age + step_;
+                if (q->poly == part[i].n) part[i].more = 0;
+                if (!part[i].still && differs(&part[i], q, &C->cam) < .012f) part[i].still = 1;
+            }
+            part[i].age = age;
+        }
         if (!t) {
             if (C->nthing == THINGS || (C->nthing > 600 && !(now_ & 63) && k_ != now_)) {
                 k_ = now_;             /* those not seen for longest make room */
@@ -163,7 +182,7 @@ anew:
             }
             t = &C->thing[C->nthing++];
         } else if (!ok) continue;
-        *t = (Thing){part[i].sig, now_, part[i].n, then(&part[i].a, &back), 0, 1};
+        *t = (Thing){part[i].sig, now_, part[i].n, then(&part[i].a, &back), 0, 1, part[i].age, part[i].id};
     }
 }
 
@@ -217,53 +236,150 @@ static void find_up(const Geo *g, const float (*pos)[3], const u8 *use, const Po
     C->have_up = 1;
 }
 
-/* ---- could a sun shine in? the visible ground, looked at from the sun, over a coarse grid of what lies in between ---- */
-#define GRID 64
-static float closed(const Geo *g, const float (*pos)[3], const u8 *use, const float *s, const float *up, float reach) {
-    static float top[GRID][GRID];
-    float r[3], u[3], in = 0, all = 0;
-    cross(up, s, r);
-    if (len(r) < 1e-3f) return 0;
-    unit(r); cross(s, r, u);
-    for (int y = 0; y < GRID; y++) for (int x = 0; x < GRID; x++) top[y][x] = -1e30f;
-    float cen[3] = {0, 0, -reach * .45f}, k = GRID / (reach * 1.6f), cx = dot(cen, r), cy = dot(cen, u);
-    for (int pass = 0; pass < 2; pass++) for (u32 i = 0; i < g->npoly; i++) {
+/* ---- is there a roof? rays from what is on the picture, spread over it: to the sun, and up. A few in each picture, all at once in a new place. ---- */
+typedef struct { float a[3], e[3], f[3]; } Tri3;
+static Tri3 tri3[GEO_POLYS * 2]; static u32 ntri3;
+static void solid(const Geo *g, const float (*pos)[3], const u8 *use) {
+    ntri3 = 0;
+    for (u32 i = 0; i < g->npoly; i++) if (use[i] == 1) for (u32 t = 0; t + 2 < g->poly[i].n && ntri3 < GEO_POLYS * 2; t++) {
+        const float *a = pos[g->poly[i].first], *b = pos[g->poly[i].first + t + 1], *c = pos[g->poly[i].first + t + 2];
+        Tri3 *o = &tri3[ntri3++];
+        for (int k = 0; k < 3; k++) { o->a[k] = a[k]; o->e[k] = b[k] - a[k]; o->f[k] = c[k] - a[k]; }
+    }
+}
+static float hit(const float *p, const float *d, float least, int any, u32 *which) {      /* how far along d, or -1 */
+    float best = 1e30f;
+    for (u32 i = 0; i < ntri3; i++) {
+        const Tri3 *t = &tri3[i];
+        const float h[3] = {d[1] * t->f[2] - d[2] * t->f[1], d[2] * t->f[0] - d[0] * t->f[2], d[0] * t->f[1] - d[1] * t->f[0]};
+        float k = dot(t->e, h);
+        if (k > -1e-9f && k < 1e-9f) continue;
+        k = 1 / k;
+        const float s[3] = {p[0] - t->a[0], p[1] - t->a[1], p[2] - t->a[2]};
+        float u = dot(s, h) * k;
+        if (u < 0 || u > 1) continue;
+        const float q[3] = {s[1] * t->e[2] - s[2] * t->e[1], s[2] * t->e[0] - s[0] * t->e[2], s[0] * t->e[1] - s[1] * t->e[0]};
+        float v = dot(d, q) * k;
+        if (v < 0 || u + v > 1) continue;
+        float l = dot(t->f, q) * k;
+        if (l > least && l < best) { best = l; if (which) *which = i; if (any) return l; }
+    }
+    return best < 1e29f ? best : -1;
+}
+/* adds up in sum[0] what is covered, of sum[1] rays; wide, high: the picture's edges at distance 1 */
+static void covered(const float *sun, const float *up, float wide, float high, u32 many, float *sum) {
+    static u32 turn_;
+    float side[3], back[3];
+    cross(up, sun, side); if (len(side) < 1e-3f) return;
+    unit(side); cross(side, up, back);
+    for (u32 n = 0; n < many; n++) {
+        turn_++;
+        float x = (float)(turn_ * 40503u & 65535) / 32768 - 1, y = (float)(turn_ * 25717u & 65535) / 32768 - 1;       /* evenly spread, however many there are */
+        const float o[3] = {0, 0, 0}, d[3] = {x * wide * .95f, y * high * .95f, -1};
+        u32 w = 0;
+        float l = hit(o, d, 1e-4f, 0, &w);
+        if (l <= 0) continue;                           /* only the sky is there */
+        float p[3], nrm[3], eps = l * .004f;
+        cross(tri3[w].e, tri3[w].f, nrm); unit(nrm);
+        if (dot(nrm, d) > 0) for (int i = 0; i < 3; i++) nrm[i] = -nrm[i];
+        for (int i = 0; i < 3; i++) p[i] = d[i] * l + nrm[i] * eps;
+        if (dot(nrm, sun) > .1f) { sum[1]++; sum[0] += hit(p, sun, eps, 1, 0) > 0; }
+        float c = turn_ % 5 ? .7f : 0, a = (float)(turn_ % 4), s0 = a == 0 ? 1 : a == 1 ? -1 : 0, s1 = a == 2 ? 1 : a == 3 ? -1 : 0, v[3];
+        for (int i = 0; i < 3; i++) v[i] = up[i] + c * (s0 * side[i] + s1 * back[i]);
+        if (dot(nrm, v) < .05f) continue;
+        sum[1]++; sum[0] += hit(p, v, eps, 1, 0) > 0;
+    }
+}
+
+/* ---- is it a room? a plan of the place, seen from above: the ground, and what stands up. A room's floor ends at walls, with nothing behind them, though
+ * one or two are often left out so that one can look in; outside, the ground goes on behind what stands on it, or ends without a wall. The share of the
+ * directions in which the floor ends at a wall. ---- */
+#define PLAN 48
+/* painted black by the game: the dark around a room that is cut open, or a lid on its walls, and no ground */
+static int black(const Geo *g, const GeoPoly *p) {
+    if (p->attr >> 4 & 3) return 0;
+    for (u32 v = p->first; v < p->first + (u32)p->n; v++) if (g->vtx[v].r + g->vtx[v].g + g->vtx[v].b > 9) return 0;
+    return 1;
+}
+static float walled(const Geo *g, const float (*pos)[3], const u8 *use, const float *up) {
+    static float low[PLAN][PLAN], floor_[PLAN][PLAN], wall[PLAN][PLAN];
+    float r[3], u[3], lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+    /* the floor that is looked at, by what is seen of it; what lies far below is no floor of this place, but the sea around it, or a plate under it */
+    float at_ = 0, most = 0, deep;
+    {
+        static struct { float h, w; } fl[512]; u32 n = 0;
+        for (u32 i = 0; i < g->npoly && n < 512; i++) if (use[i] == 1 && !g->poly[i].hidden && !black(g, &g->poly[i])) {
+            const float *a = pos[g->poly[i].first], *b = a + 3, *c = a + 6;
+            float e[3], f[3], x[3], m[3];
+            for (int j = 0; j < 3; j++) { e[j] = b[j] - a[j]; f[j] = c[j] - a[j]; m[j] = (a[j] + b[j] + c[j]) / 3; }
+            cross(e, f, x);
+            float l = len(x), d = len(m) + 1e-3f;
+            if (l < 1e-9f || fabsf(dot(x, up)) < .75f * l || m[2] > 0 || fabsf(m[0]) > -m[2] || fabsf(m[1]) > -m[2]) continue;
+            fl[n].h = dot(m, up); fl[n++].w = fminf(l / (d * d), .5f);
+        }
+        for (u32 i = 0; i < n; i++) { float w = 0; for (u32 k = 0; k < n; k++) if (fabsf(fl[k].h - fl[i].h) < C->body * .5f) w += fl[k].w; if (w > most) { most = w; at_ = fl[i].h; } }
+        deep = most > 0 ? at_ - C->body * 2 : -1e30f;
+    }
+    const float ahead[3] = {0, 0, -1};
+    float d = dot(ahead, up);
+    for (int i = 0; i < 3; i++) u[i] = ahead[i] - d * up[i];
+    if (len(u) < .05f) { u[0] = 0; u[1] = 1; u[2] = 0; d = dot(u, up); for (int i = 0; i < 3; i++) u[i] -= d * up[i]; }
+    unit(u); cross(u, up, r);
+    for (u32 i = 0; i < g->npoly; i++) if (use[i] == 1 && !black(g, &g->poly[i]) && !(g->poly[i].n > 2 && dot(pos[g->poly[i].first], up) < deep && dot(pos[g->poly[i].first + 1], up) < deep && dot(pos[g->poly[i].first + 2], up) < deep)) for (u32 v = 0; v < g->poly[i].n; v++) {
+        const float *q = pos[g->poly[i].first + v]; const float p[2] = {dot(q, r), dot(q, u)};
+        for (int a = 0; a < 2; a++) { lo[a] = fminf(lo[a], p[a]); hi[a] = fmaxf(hi[a], p[a]); }
+    }
+    if (hi[0] <= lo[0] || hi[1] <= lo[1]) return 0;
+    const float cell = fmaxf(hi[0] - lo[0], hi[1] - lo[1]) / (PLAN - 3), ox = (lo[0] + hi[0]) / 2 / cell - PLAN / 2.f, oy = (lo[1] + hi[1]) / 2 / cell - PLAN / 2.f;
+    for (int y = 0; y < PLAN; y++) for (int x = 0; x < PLAN; x++) { floor_[y][x] = wall[y][x] = -1e30f; low[y][x] = 1e30f; }
+    for (u32 i = 0; i < g->npoly; i++) if (use[i] == 1 && !black(g, &g->poly[i])) {
         const GeoPoly *p = &g->poly[i];
-        if (!(use[i] & 1)) continue;
-        for (u32 t = 0; t + 2 < p->n; t++) {
-            const float *v[3] = {pos[p->first], pos[p->first + t + 1], pos[p->first + t + 2]};
-            float q[3][3], lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
-            for (int c = 0; c < 3; c++) {
-                q[c][0] = (dot(v[c], r) - cx) * k + GRID / 2; q[c][1] = (dot(v[c], u) - cy) * k + GRID / 2; q[c][2] = dot(v[c], s);
-                for (int a = 0; a < 2; a++) { lo[a] = fminf(lo[a], q[c][a]); hi[a] = fmaxf(hi[a], q[c][a]); }
+        const float *a = pos[p->first], *b = a + 3, *c = a + 6;
+        float e[3], f[3], n[3];
+        for (int j = 0; j < 3; j++) { e[j] = b[j] - a[j]; f[j] = c[j] - a[j]; }
+        cross(e, f, n);
+        if (len(n) < 1e-9f) continue;
+        unit(n);
+        float q[10][3], steep = fabsf(dot(n, up)), t = -1e30f, m = 1e30f;
+        for (u32 v = 0; v < p->n; v++) { const float *w = pos[p->first + v]; q[v][0] = dot(w, r) / cell - ox; q[v][1] = dot(w, u) / cell - oy; q[v][2] = dot(w, up); t = fmaxf(t, q[v][2]); m = fminf(m, q[v][2]); }
+        if (steep > .75f && t < deep) continue;
+        if (steep > .75f) {             /* ground: the cells whose middle it covers */
+            float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+            for (u32 v = 0; v < p->n; v++) { x0 = fminf(x0, q[v][0]); x1 = fmaxf(x1, q[v][0]); y0 = fminf(y0, q[v][1]); y1 = fmaxf(y1, q[v][1]); }
+            for (int y = (int)fmaxf(y0, 0); y <= (int)fminf(y1, PLAN - 1); y++) for (int x = (int)fmaxf(x0, 0); x <= (int)fminf(x1, PLAN - 1); x++) {
+                int s = 0, w = 1;
+                for (u32 v = 0, z = p->n - 1u; v < p->n && w; z = v++) { float k = (q[v][0] - q[z][0]) * ((float)y + .5f - q[z][1]) - (q[v][1] - q[z][1]) * ((float)x + .5f - q[z][0]); if (k > .3f) { if (s < 0) w = 0; s = 1; } else if (k < -.3f) { if (s > 0) w = 0; s = -1; } }
+                if (w) { floor_[y][x] = fmaxf(floor_[y][x], (t + m) / 2); low[y][x] = fminf(low[y][x], (t + m) / 2); }
             }
-            if (pass) {                     /* what faces away from the sun is C->dark anywhere */
-                float e[3], f[3], n[3];
-                for (int a = 0; a < 3; a++) { e[a] = v[1][a] - v[0][a]; f[a] = v[2][a] - v[0][a]; }
-                cross(e, f, n); unit(n);
-                if ((dot(n, v[0]) > 0 ? -1 : 1) * dot(n, s) < .15f) continue;
-            }
-            if (hi[0] < 0 || hi[1] < 0 || lo[0] > GRID || lo[1] > GRID) continue;
-            float den = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]);
-            if (fabsf(den) < 1e-6f) continue;
-            int x0 = lo[0] < 0 ? 0 : (int)lo[0], x1 = hi[0] > GRID - 1 ? GRID - 1 : (int)hi[0], y0 = lo[1] < 0 ? 0 : (int)lo[1], y1 = hi[1] > GRID - 1 ? GRID - 1 : (int)hi[1];
-            for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
-                float X = (float)x + .5f - q[0][0], Y = (float)y + .5f - q[0][1];
-                float b = (X * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * Y) / den, c = ((q[1][0] - q[0][0]) * Y - X * (q[1][1] - q[0][1])) / den;
-                if (b < 0 || c < 0 || b + c > 1) continue;
-                float z = q[0][2] + b * (q[1][2] - q[0][2]) + c * (q[2][2] - q[0][2]);
-                if (pass == 0) { if (z > top[y][x]) top[y][x] = z; continue; }
-                /* what the camera sees of it, by the size it is seen at */
-                float e[3];
-                for (int a = 0; a < 3; a++) e[a] = v[0][a] + b * (v[1][a] - v[0][a]) + c * (v[2][a] - v[0][a]);
-                if (e[2] > -reach * .01f || fabsf(e[0]) > -e[2] || fabsf(e[1]) > -e[2] * .8f || p->hidden) continue;
-                float w = 1 / (e[2] * e[2] + reach * reach * .01f);
-                all += w;
-                if (top[y][x] > z + reach * .03f) in += w;
+        } else if (steep < .35f) for (u32 v = 0, z = p->n - 1u; v < p->n; z = v++) {      /* what stands: along its edges */
+            int steps = (int)(2 * fmaxf(fabsf(q[v][0] - q[z][0]), fabsf(q[v][1] - q[z][1]))) + 1;
+            for (int k = 0; k <= steps; k++) {
+                float l = (float)k / (float)steps; int x = (int)(q[z][0] + l * (q[v][0] - q[z][0])), y = (int)(q[z][1] + l * (q[v][1] - q[z][1]));
+                if (x >= 0 && y >= 0 && x < PLAN && y < PLAN && t > wall[y][x]) wall[y][x] = t;
             }
         }
     }
-    return all > 0 ? in / all : 0;
+    /* from the middle of the floor that is seen */
+    float cx = 0, cy = 0, all = 0;
+    for (int y = 0; y < PLAN; y++) for (int x = 0; x < PLAN; x++) if (low[y][x] < 1e29f) {
+        float X = ((float)x + .5f + ox) * cell, Y = ((float)y + .5f + oy) * cell, e[3];
+        for (int i = 0; i < 3; i++) e[i] = r[i] * X + u[i] * Y + up[i] * low[y][x];
+        if (e[2] > 0 || fabsf(e[0]) > -e[2] || fabsf(e[1]) > -e[2] * .8f) continue;
+        cx += (float)x; cy += (float)y; all++;
+    }
+    if (all < 8) return 0;
+    cx = cx / all + .5f; cy = cy / all + .5f;
+    int ends = 0, any = 0;
+    for (int k = 0; k < 32; k++) {
+        float dx = cosf((float)k * .19634954f), dy = sinf((float)k * .19634954f), at = -1e30f, last = 0;
+        for (float l = 0; l < PLAN * 1.5f; l += .5f) { int x = (int)(cx + dx * l), y = (int)(cy + dy * l); if (cx + dx * l < 0 || cy + dy * l < 0 || x >= PLAN || y >= PLAN) break; if (low[y][x] < 1e29f) { last = l; at = low[y][x]; } }
+        if (at < -1e29f) continue;
+        any++;
+        float top = -1e30f;
+        for (float l = last - 2; l <= last + 2.5f; l += .5f) { int x = (int)(cx + dx * l), y = (int)(cy + dy * l); if (x >= 0 && y >= 0 && x < PLAN && y < PLAN) top = fmaxf(top, wall[y][x]); }
+        ends += top > at + last * cell * .12f;
+    }
+    return any ? (float)ends / 32 : 0;
 }
 
 /* use: by polygon, 1 what is solid in this view; becomes 2 for the sky, 3 for small things */
@@ -271,7 +387,7 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
     static u16 slot[GEO_MTX][4];
     u32 np = 0;
     now_++;
-    m->fade = 0;
+    m->fade = 0; young = 0;
     /* parts: what one matrix, under one projection, placed */
     memset(slot, 0xFF, g->nmtx * sizeof *slot);
     for (u32 i = 0; i < g->npoly; i++) {
@@ -286,7 +402,7 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
             const s32 *a = g->mtx[p->mtx];
             for (int r = 0; r < 3; r++) { for (int c = 0; c < 3; c++) M.r[r * 3 + c] = (float)a[r * 4 + c] / 4096; M.t[r] = (float)a[12 + r] / 4096; }
             memcpy(&V, views + 12 * p->proj, sizeof V);
-            *q = (Part){then(&M, &V), 1469598103u, 0, 0, -1};
+            *q = (Part){then(&M, &V), 1469598103u, 0, 0, -1, 0, 0, 99, 0};
             slot[p->mtx][pr] = (u16)np++;
         }
         Part *q = &part[slot[p->mtx][pr]];
@@ -383,23 +499,42 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
         turn(&C->cam, C->sun_w, m->sun); unit(m->sun);
         turn(&C->cam, C->up_w, m->up); unit(m->up);
         memcpy(m->home, C->cam.t, sizeof m->home);
-        if (C->dark <= 0 || !(now_ & 3)) C->dark_now = closed(g, pos, use, m->sun, m->up, land);
-        float f = C->dark_now;
-        /* A new place is a room or is not. Within it that hardly changes, though what the camera sees of it does: the sun is not to go out behind
-         * a hill or a row of trees. Under a sky it takes a real roof. */
         int fresh = C->dark <= 0, had = C->closed;
-        C->dark = fresh ? f + 1e-6f : C->dark + (f - C->dark) * (1 - powf(.8f, step_));
-        m->closed = C->dark;
-        if (fresh) { C->closed = f > (m->sky > 0 ? .85f : .55f); C->turn_age = 0; }
-        else if (C->closed ? C->dark < (m->sky > 0 ? .5f : .4f) : C->dark > (m->sky > 0 ? .93f : .8f)) { if ((C->turn_age += step_) > 45) { C->closed = !C->closed; C->turn_age = 0; } }
-        else C->turn_age = 0;
-        hd_moved[4] += had != C->closed;
+        if (fresh) C->sum[0] = C->sum[1] = 0;
+        solid(g, pos, use);
+        C->sum[0] *= .9f; C->sum[1] *= .9f;
+        covered(m->sun, m->up, m->wide_, m->high_, fresh ? 96 : 6, C->sum);
+        C->dark = C->sum[1] > 0 ? C->sum[0] / C->sum[1] + 1e-6f : fresh ? 1e-6f : C->dark;
+        if (fresh || !(now_ & 7)) C->walls = walled(g, pos, use, m->up);
+        m->closed = C->dark; m->walls = C->walls;
+        /* A new place is a room or is not. Within it that hardly changes, though what the camera sees of it does: the sun is not to go out behind
+         * a hill or a row of trees. Under a sky it takes a real roof; without one, walls all round are enough. */
+        const int sky = m->sky > 0, roof = C->dark > (fresh ? .75f : .9f), room = !sky && C->walls + C->dark > (fresh ? .65f : .85f), out = C->dark < .5f && (sky || C->walls + C->dark < .4f);
+        /* A roof that comes or goes is a doorway. Walls are less sure, as a painted backdrop can pass for some, or for a sky, as the camera swings: they
+         * decide at the start, and later only after a long while, and then the light changes slowly. */
+        if (fresh) { C->closed = roof ? 1 : room ? 2 : 0; C->turn_age = 0; C->slow = 0; }
+        else if (C->closed ? out : roof || room) {
+            const int sure = C->closed == 1 || roof;
+            if ((C->turn_age += step_) > (sure ? 45 : C->calm < 30 ? 10 : 400)) { C->slow = !sure && C->calm >= 30; C->closed = C->closed ? 0 : roof ? 1 : 2; C->turn_age = 0; }
+        } else C->turn_age = 0;
+        if (C->closed == 2 && roof) C->closed = 1;
+        hd_moved[4] += !had != !C->closed;
         float want = C->closed ? 0 : 1;
         if (C->fade <= 0) C->fade = C->cut || C->first ? want : 0;
         C->cut = 0; C->first = 0;
-        C->fade = want > C->fade ? fminf(C->fade + .07f * step_, want) : fmaxf(C->fade - .07f * step_, want);
+        const float by = (C->slow ? .008f : .07f) * step_;
+        C->fade = want > C->fade ? fminf(C->fade + by, want) : fmaxf(C->fade - by, want);
         C->fade = C->fade < 1e-3f ? 1e-3f : C->fade > 1 ? 1 : C->fade;
-        if (want == 0 && C->fade <= .07f * step_) C->fade = 1e-3f;
+        if (want == 0 && C->fade <= by) C->fade = 1e-3f;
     } else C->fade = 0;
     m->fade = C->fade <= 2e-3f ? 0 : C->fade;
+    Pose back;
+    if (m->fade > 0 && set->shadows && !undo(&C->cam, &back)) {
+        static u8 how[GEO_POLYS]; static u32 id[GEO_POLYS]; static float age[GEO_POLYS], size[GEO_POLYS];
+        for (u32 i = 0; i < g->npoly; i++) {
+            const Part *q = of_part[i] != ~0u ? &part[of_part[i]] : 0;
+            how[i] = q && use[i] != 2 ? q->still ? 2 + q->more : 1 : 0; age[i] = q ? q->age : 0; size[i] = q ? q->size : 0; id[i] = q && !q->more ? q->id : 0;
+        }
+        young = keep_read(g, pos, how, id, age, size, (const float *)&C->cam, (const float *)&back, C->calm < 8, step_, which_, m);
+    } else keep_forget(which_);
 }
