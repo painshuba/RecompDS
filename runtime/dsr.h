@@ -28,6 +28,9 @@ typedef int64_t s64;
 enum { MODE_USR = 0x10, MODE_FIQ = 0x11, MODE_IRQ = 0x12, MODE_SVC = 0x13, MODE_ABT = 0x17, MODE_UND = 0x1B, MODE_SYS = 0x1F };
 
 typedef struct Cpu Cpu;
+/* a compare by which a game leaves out what is beside the screen. key: its address, bit 0 for Thumb; w: the instruction; side: 1: the place gets Cpu.beside << shift
+ * more, -1: less, 2: more, and what it is compared with twice that: the width of the view */
+typedef struct WideSite { u32 key, w; s32 side, shift; } WideSite;
 typedef u32 (*GuestFn)(Cpu *c, u32 pc);
 
 struct Cpu {
@@ -42,6 +45,9 @@ struct Cpu {
     u32 halted;                 /* waiting for an interrupt */
     u32 arch;                   /* 5: ARM946E-S (ARMv5TE), 4: ARM7TDMI (ARMv4T) */
     const void *const *aot;     /* helper table the ahead-of-time code calls through (aot/helpers.c) */
+    u32 beside;                 /* widescreen: how many columns the picture has on each side of the DS's; the compares in `sites` count them in (aot/widen.c) */
+    u32 nsites;
+    const struct WideSite *sites;
     u8 *rp[PAGE_COUNT];         /* read pages: host pointer or NULL for the slow path */
     u8 *wp[PAGE_COUNT];         /* 16/32-bit write pages */
     u8 *wp8[PAGE_COUNT];        /* 8-bit write pages (VRAM ignores 8-bit writes on the ARM9) */

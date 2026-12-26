@@ -7,13 +7,14 @@
 #include "aot.h"
 
 #define MAGIC 0x31505754u       /* "TWP1" */
-#define VERSION 1u              /* raise it when the generated code or Cpu's layout changes */
+#define VERSION 2u              /* raise it when the generated code or Cpu's layout changes */
 
 typedef struct {
     u32 magic, version, layout, rom_len, rom_hash;
     u32 arm9_off, arm9_len;
     u32 seg_off, seg_len;           /* segment images: what overlay code is compared with */
     struct { u32 code_off, code_len, ent_off, ent_n; } cpu[2];
+    u32 site_off, site_n;
 } Head;
 typedef struct { u32 key, check_len, check_off, code_off; } FileEntry;
 
@@ -92,7 +93,7 @@ int pack_build(const u8 *d, u32 len, const char *path, const char *learned, Pack
     Rom r;
     PackStats z = {0};
     if (rom_parse(&r, d, len)) { snprintf(err, err_len, "%s", r.err); rom_free(&r); return -1; }
-    Head h = {MAGIC, VERSION, layout(), len, rom_hash(d, len), 0, 0, 0, 0, {{0}}};
+    Head h = {MAGIC, VERSION, layout(), len, rom_hash(d, len), 0, 0, 0, 0, {{0}}, 0, 0};
     Buf out = {0}, segs = {0};
     buf_put(&out, &h, sizeof h);
     h.arm9_off = (u32)out.n; h.arm9_len = r.arm9_stored_len;
@@ -113,6 +114,8 @@ int pack_build(const u8 *d, u32 len, const char *path, const char *learned, Pack
         Extra *ex; int nex = read_learned(learned, &ex, cpu);
         discover(&r, cpu, ex, nex);
         free(ex);
+        free(r.site); r.site = 0; r.nsite = 0;
+        if (cpu == 9) { widen(&r, cpu); h.site_off = (u32)out.n; h.site_n = (u32)r.nsite; buf_put(&out, r.site, (size_t)r.nsite * sizeof *r.site); ALIGN(); }
         Code c;
         a64_translate(&r, cpu, &c);
         z.blocks += c.n_blocks; z.native += c.n_native; z.stepped += c.n_step; z.code_bytes += (u32)c.code.n; z.funcs_extra += (u32)nex;
@@ -142,6 +145,7 @@ int pack_build(const u8 *d, u32 len, const char *path, const char *learned, Pack
     if (f && fclose(f)) ok = 0;
     if (ok && rename(tmp, path)) ok = 0;
     if (!ok) { snprintf(err, err_len, "cannot write the compiled game: %s", strerror(errno)); unlink(tmp); }
+    free(r.site); r.site = 0;
     buf_free(&out); buf_free(&segs); free(segpos); rom_free(&r);
     if (st) *st = z;
     return ok ? 0 : -1;
@@ -191,12 +195,14 @@ int pack_load(Pack *p, const char *path, const u8 *rom, u32 rom_len, char *err, 
             t[i] = (DispatchEntry){fe.key, fe.check_len, pack_make_fn((u8 *)x + base[k] + fe.code_off), fe.check_len ? p->file + h.seg_off + fe.check_off : 0};
         }
     }
+    if (!inside(p->file_len, h.site_off, (u64)h.site_n * sizeof(WideSite)) || (h.site_off & 3)) FAIL("the compiled game is damaged");
+    p->site = (const WideSite *)(const void *)(p->file + h.site_off); p->nsite = h.site_n;
     p->arm9 = p->file + h.arm9_off; p->arm9_len = h.arm9_len;
     return 0;
 }
 
 void pack_attach(const Pack *p, Cpu *c9, Cpu *c7) {
-    c9->table = p->t9; c9->table_len = p->n9; c9->aot = aot_helpers;
+    c9->table = p->t9; c9->table_len = p->n9; c9->aot = aot_helpers; c9->sites = p->site; c9->nsites = p->nsite;
     c7->table = p->t7; c7->table_len = p->n7; c7->aot = aot_helpers;
 }
 

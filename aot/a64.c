@@ -45,6 +45,7 @@ typedef struct {
     u32 pin, clock;         /* pool slots the current instruction uses */
     u32 hf, df;             /* guest flags valid in NZCV; of those, not in memory yet */
     u32 live;               /* flags read after the current instruction */
+    Rom *r; u32 now;        /* the instruction being translated: its address, bit 0 for Thumb */
     int in_cond;            /* inside a conditional body: no new register may be loaded */
     u32 thunk[16], prologue, epilogue, call_common, mptr_r, mptr_w;
     u32 *blk[2];            /* per state: code word of each label's block, 0: none */
@@ -338,6 +339,21 @@ static void logic_flags(T *t, int r, int sc, int x64) {
 
 /* op: the ARM data-processing opcode; rd: a guest register, or -1 to leave the result in w0 (a write to the PC) */
 static void alu(T *t, u32 op, int rd, int a, Op2 o, int s, int sc) {
+    if (op == 10 || op == 11) {         /* is it one that is to count in the sides of a wide picture? */
+        u32 w = 0;
+        if (t->r->nsite && t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + ((t->now & ~1u) - t->s->addr), t->now & 1 ? 2 : 4);
+        for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].w == w) {
+            ldrw(t, 16, 19, OFF(beside));
+            if (t->r->site[i].side == 2) {
+                int b = op2_reg(t, o, 12);
+                rrr(t, 0x0B000000u | (u32)(t->r->site[i].shift + 1) << 10, 12, b, 16);
+                o = (Op2){0, 0, 12, 0, 0};
+            }
+            rrr(t, (t->r->site[i].side > 0 ? 0x0B000000u : 0x4B000000u) | (u32)t->r->site[i].shift << 10, 16, a, 16);
+            a = 16;
+            break;
+        }
+    }
     int writes = !(op >= 8 && op <= 11);
 #define DST() (!writes ? ZR : rd < 0 ? 0 : def(t, rd))
     if ((op >= 2 && op <= 7) || op == 10 || op == 11) {
@@ -558,6 +574,7 @@ static u32 arm_regs(int k, u32 w) {
 }
 
 static void arm_body(T *t, int k, u32 pc, u32 w) {
+    t->now = pc;
     u32 rn = (w >> 16) & 15, rd = (w >> 12) & 15, rs = (w >> 8) & 15, rm = w & 15, s = (w >> 20) & 1;
     switch (k) {
     case K_NOP: return;
@@ -737,6 +754,7 @@ static void thumb_flags(u32 hw, u32 *use, u32 *set) {
 }
 
 static int thumb_insn(T *t, u32 pc, const Ins *in) {
+    t->now = pc | 1;
     u32 hw = in->w, pcv = pc + 4;
     int lo = (int)(hw & 7), m3 = (int)((hw >> 3) & 7), n3 = (int)((hw >> 6) & 7), r8 = (int)((hw >> 8) & 7), sc;
     int more = in->flow == FLOW_SEQ || in->flow == FLOW_SPLIT;
@@ -936,7 +954,7 @@ static void one_block(T *t, int si, u32 label, int th) {
 void a64_translate(Rom *r, int cpu, Code *out) {
     T *t = xcalloc(1, sizeof *t);
     memset(out, 0, sizeof *out);
-    t->out = out; t->arch = cpu == 9 ? 5 : 4;
+    t->out = out; t->r = r; t->arch = cpu == 9 ? 5 : 4;
     emit_shared(t);
     for (int i = 0; i < r->nseg; i++) {
         Seg *s = &r->seg[i];

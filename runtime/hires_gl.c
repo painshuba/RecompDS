@@ -426,8 +426,7 @@ static void clock_out(Gl *g) {
         glGetQueryObjectuiv(g->q[g->qread % NQ], 0x8867, &there);
         if (!there) break;
         glGetQueryObjectuiv(g->q[g->qread++ % NQ], 0x8866, &ns);
-        double t = ns * 1e-6;
-        g->sum += t;
+        if (ns < 200000000) g->sum += ns * 1e-6;         /* some drivers return what cannot be: a time that ran backwards */
     }
 }
 int gl_straight(Gl *g) { return g->straight; }

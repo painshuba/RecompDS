@@ -5,6 +5,7 @@
  * second half of a larger one may hold another page. So each layer is judged by what it is like: does the drawing go on across the edge, does it
  * repeat like a pattern, has it been scrolled? Where too little of the sides can be told, the picture is stretched over the display: nothing is made up,
  * and there are no bars. */
+#include <math.h>
 #include <string.h>
 #include "hd_int.h"
 
@@ -66,10 +67,101 @@ static int anything(const HdSide *S, int bg, int k) {
     return c;
 }
 
+/* The windows' edges beside the screen. A game moves them to wipe one scene over another, or draws a circle that closes; it stops at the DS's edge, and so
+ * an edge that is there may be anywhere beyond. Where it is told by the lines above and below it, by the circle they make, and by how fast it went. */
+#define FAR 600
+typedef struct { u32 frame; int known, round; float x[2][SCREEN_H], v[2], cx, cy, r, dr; } Win;
+static Win wins[2][2];
+static int less(const void *a, const void *b) { return (*(const float *)a > *(const float *)b) - (*(const float *)a < *(const float *)b); }
+static int held(float x) { return x <= SIDE_HID ? -1 : x >= SCREEN_W - SIDE_HID ? 1 : 0; }
+/* how much further towards side a each line is than the next one, from line y on; 0 where the edge does not run out of the screen there */
+static float slope(const float *x, const s8 *at, int y, int by, int a) {
+    int n = 0;
+    while (n < 7 && y + (n + 1) * by >= 0 && y + (n + 1) * by < SCREEN_H && !at[y + n * by] && !at[y + (n + 1) * by] && (x[y + n * by] - x[y + (n + 1) * by]) * (float)a >= 0) n++;
+    if (y < 0 || y >= SCREEN_H || !n) return 0;
+    float s = (x[y] - x[y + n * by]) * (float)a / (float)n;
+    return s > 0 && (float)a * (x[y] - 128) + 2 * s + 1 >= 128 - SIDE_HID ? s : 0;
+}
+static void edges(const HdSide *S, u32 frame, int w, Win *W) {
+    static float x[2][SCREEN_H]; static s8 at[2][SCREEN_H];             /* at: held at the left (-1) or the right (1), inside (0), or no window on the line (2) */
+    const u32 since = frame - W->frame;
+    const int goes = W->known && since >= 1 && since <= 4;
+    int inside = 0;
+    for (int y = 0; y < SCREEN_H; y++) for (int i = 0; i < 2; i++) {
+        const HdSide *D = &S[y];
+        if (D->on != 1 || !(D->won >> w & 1)) { at[i][y] = 2; x[i][y] = FAR; continue; }
+        int a = held(D->wx[w][i]);
+        at[i][y] = (s8)a; x[i][y] = a ? (float)a * FAR : D->wx[w][i]; inside += !a;
+    }
+    /* a circle? half its width h on line y: h*h + y*y goes up evenly with y */
+    float cx = W->cx; int both = 0, round = 0; float mid = 0;
+    for (int y = 0; y < SCREEN_H; y++) if (!at[0][y] && !at[1][y]) { mid += (x[0][y] + x[1][y]) / 2; both++; }
+    if (both) cx = mid / (float)both;
+    if (both || (goes && W->round)) {
+        double n = 0, sy = 0, sz = 0, syy = 0, syz = 0;
+        for (int y = 0; y < SCREEN_H; y++) for (int i = 0; i < 2; i++) if (!at[i][y]) {
+            double h = x[i][y] - cx, z = h * h + (double)y * y;
+            n++; sy += y; sz += z; syy += (double)y * y; syz += y * z;
+        }
+        double det = n * syy - sy * sy;
+        if (n >= 8 && det > 1) {
+            double b = (n * syz - sy * sz) / det, c = (sz - b * sy) / n, cy = b / 2, rr = c + cy * cy, off = 0;
+            for (int y = 0; y < SCREEN_H; y++) for (int i = 0; i < 2; i++) if (!at[i][y]) {
+                double q = rr - (y - cy) * (y - cy), h = q > 0 ? sqrt(q) : 0;
+                off += fabs(h - fabs((double)x[i][y] - cx));
+            }
+            if (rr > 16 && off / n < 1.6 && cy > -64 && cy < 256) {
+                round = 1;
+                float r = (float)sqrt(rr);
+                W->dr = goes && W->round ? (r - W->r) / (float)since : 0;
+                W->r = r; W->cx = cx; W->cy = (float)cy;
+            }
+        }
+    }
+    if (!round && !inside && goes && W->round && W->dr > 0 && W->r < 230) { round = 1; W->r += W->dr * (float)since; }          /* grown over the whole screen, and not yet over the display */
+    W->round = round;
+    if (round) {
+        for (int y = 0; y < SCREEN_H; y++) {
+            float q = W->r * W->r - ((float)y - W->cy) * ((float)y - W->cy), h = q > 0 ? sqrtf(q) : 0;
+            if (at[0][y] == -1) x[0][y] = fminf(SIDE_HID, W->cx - h);
+            if (at[1][y] == 1) x[1][y] = fmaxf(SCREEN_W - SIDE_HID, W->cx + h);
+        }
+    } else for (int i = 0; i < 2; i++) {
+        /* how fast it goes: what most lines do that were inside before and still are */
+        static float d[SCREEN_H]; int n = 0;
+        for (int y = 0; y < SCREEN_H; y++) if (goes && !at[i][y] && W->x[i][y] > -FAR && W->x[i][y] < FAR) d[n++] = (x[i][y] - W->x[i][y]) / (float)since;
+        if (n > 7) { qsort(d, (size_t)n, sizeof *d, less); W->v[i] = d[n / 2]; }
+        else if (!goes) W->v[i] = 0;
+        for (int y = 0; y < SCREEN_H; y++) {
+            if (at[i][y] != 1 && at[i][y] != -1) continue;
+            const int a = at[i][y]; int z = y;
+            while (z + 1 < SCREEN_H && at[i][z + 1] == a) z++;
+            /* lines y to z are held. The slope that led there goes on, from above and from below */
+            float up = 0, down = 0; int u = 0, o = 0;
+            up = slope(x[i], at[i], y - 1, -1, a); u = up > 0;
+            down = slope(x[i], at[i], z + 1, 1, a); o = down > 0;
+            for (int l = y; l <= z; l++) {
+                float to = FAR;
+                if (u) to = fminf(to, (float)a * x[i][y - 1] + up * (float)(l - y + 1));
+                if (o) to = fminf(to, (float)a * x[i][z + 1] + down * (float)(z + 1 - l));
+                const float was = W->x[i][l];
+                if (!u && !o && goes && was > -FAR && was < FAR && W->v[i] * (float)a > 0) to = (was + W->v[i] * (float)since) * (float)a;       /* it went out here: on it goes */
+                const float least = a > 0 ? SCREEN_W - SIDE_HID : -SIDE_HID;
+                if (to < least) to = least;
+                x[i][l] = to >= 400 ? (float)a * FAR : to * (float)a;
+            }
+            y = z;
+        }
+    }
+    memcpy(W->x, x, sizeof x);
+    W->known = 1; W->frame = frame;
+}
+
 float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_H][2 * SIDE]) {
     const HdSide *S = n->beside[e];
     const HdRec (*rec)[SCREEN_W] = n->rec[e];
     static u16 flat[4][2][SCREEN_H];            /* lines of a layer that does not go on, but is plain at the edge: that colour does */
+    for (int w = 0; w < 2; w++) edges(S, n->frame, w, &wins[e][w]);
     if (!S[0].on || !S[SCREEN_H - 1].on) { mem[screen].known = 0; memset(out, 0, sizeof(HdRec) * SCREEN_H * 2 * SIDE); return 0; }
     int cut = 0, fresh = !mem[screen].known || mem[screen].engine != e || n->frame - mem[screen].frame > 30;
     for (int y = 0; y < 24; y++) for (int x = 0; x < 32; x++) {
@@ -150,10 +242,11 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                 bad[k] += edge->c1 != 0 || rec[y][k ? 247 : 8].c1 != 0;
                 continue;
             }
-            const int m = D->wm[k];
             framed += edge->pos3d && edge->id1 < 4 && !lays[e][edge->id1].ok[k] && !flat[edge->id1][k][y];
             int hole = 0;
             for (int x = 0; x < SIDE; x++) {
+                int m = D->wm[k];
+                for (int w = 1; w >= 0; w--) if (D->won >> w & 1) { const float at = (float)(k ? SCREEN_W + x : x - SIDE) + .5f; if (at >= wins[e][w].x[0][y] && at < wins[e][w].x[1][y]) m = D->wi[w]; }
                 u16 c[2] = {D->backdrop, D->backdrop}; u8 id[2] = {5, 5}; int f = 0, ps = 16; u8 fl = (u8)(m >> 5 & 1);
                 if (over) { c[0] = edge->c1; id[0] = 4; f = 1; fl = (u8)((fl & 1) | (edge->fl & ~3)); }
                 for (int i = 0; i < D->nseq; i++) {

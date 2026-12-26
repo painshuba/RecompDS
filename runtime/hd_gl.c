@@ -293,7 +293,7 @@ static void clock_read(void) {
         glGetQueryObjectuiv(query[q_read % NQ], GL_QUERY_RESULT_AVAILABLE, &v);
         if (!v) break;
         glGetQueryObjectuiv(query[q_read++ % NQ], GL_QUERY_RESULT, &v);
-        q_ms += v * 1e-6;
+        if (v < 200000000) q_ms += v * 1e-6;            /* some drivers return what cannot be: a time that ran backwards */
     }
 }
 
@@ -828,7 +828,7 @@ static int sides(const HdSnap *n, int e, int screen, int is3d) {
         const GeoPoly *p = &n->geo->poly[i];
         const s32 *P = n->geo->proj[p->proj];
         const HdTex *t = n->geo->tex[i];
-        if (p->hidden || abs(P[3]) + abs(P[7]) + abs(P[11]) > 2 || !(p->attr >> 16 & 31)) continue;
+        if (p->hidden || p->wide || abs(P[3]) + abs(P[7]) + abs(P[11]) > 2 || !(p->attr >> 16 & 31)) continue;
         for (int k = 0; k < 2; k++) {
             const GeoVtx *far = 0, *next = 0;           /* its two corners nearest that edge */
             float a = -9, b = -9, x[4], y[4];
@@ -857,14 +857,27 @@ static int sides(const HdSnap *n, int e, int screen, int is3d) {
     }
     int drawn = 0;
     for (int s = 0; s < 192; s++) drawn += sheet[0][s] + sheet[1][s];
-    /* ... nor where its shapes end there: one that was drawn for the DS's screen alone. in: lines with something just inside the edge, on: and beyond it */
+    /* ... nor where its shapes end just there, at both edges: one that was drawn for the DS's screen alone. That a wall or a room ends near it says nothing:
+     * someone who walks about sees that at every other step. in: lines with something just inside the edge, ends: and nothing beyond it.
+     * place: a view in perspective that fills a part of the screen worth the name. What is beside a room there is what the game shows beside it */
     static u8 row[2][2][192];
     memset(row, 0, sizeof row);
+    int place = 0; float left = 9, right = -9;
     for (u32 i = 0; n->has3d && i < n->geo->npoly; i++) {
         const GeoPoly *p = &n->geo->poly[i];
         if (p->hidden || p->n < 3 || !(p->attr >> 16 & 31)) continue;
+        const s32 *P = n->geo->proj[p->proj];
+        if (abs(P[3]) + abs(P[7]) + abs(P[11]) > 2) {
+            place++;
+            for (int v = 0; v < p->n; v++) {
+                const GeoVtx *a = &n->geo->vtx[p->first + v];
+                if (a->w <= 0) continue;
+                float x = (float)a->x / (float)a->w;
+                left = fminf(left, x); right = fmaxf(right, x);
+            }
+        }
         for (int k = 0; k < 2; k++) for (int o = 0; o < 2; o++) {
-            const float at = (k ? 1.f : -1.f) * (o ? 1.09f : .97f);
+            const float at = (k ? 1.f : -1.f) * (o ? 1.016f : .984f);
             float y0 = 1e9f, y1 = -1e9f;
             for (int v = 0; v < p->n; v++) {            /* where the shape crosses that column, before it is divided by w */
                 const GeoVtx *a = &n->geo->vtx[p->first + v], *b = &n->geo->vtx[p->first + (v + 1) % p->n];
@@ -879,9 +892,11 @@ static int sides(const HdSnap *n, int e, int screen, int is3d) {
             if (y0 < 1e8f && b > a) memset(row[o][k] + a, 1, (size_t)(b - a));
         }
     }
-    int in = 0, ends = 0;
-    for (int k = 0; k < 2; k++) for (int y = 0; y < 192; y++) { in += row[0][k][y]; ends += row[0][k][y] && !row[1][k][y]; }
-    int limit = was[screen].wide ? 192 : 134, now = is3d && flat < limit && drawn < limit + 130 && ends * (was[screen].wide ? 5 : 3) <= in * (was[screen].wide ? 3 : 1);
+    int in[2] = {0, 0}, ends[2] = {0, 0};
+    for (int k = 0; k < 2; k++) for (int y = 0; y < 192; y++) { in[k] += row[0][k][y]; ends[k] += row[0][k][y] && !row[1][k][y]; }
+    place = place >= 24 && right - left > 1.f;
+    int cut = in[0] > 8 && in[1] > 8 && ends[0] * 2 > in[0] && ends[1] * 2 > in[1];
+    int now = is3d && (place || flat < (was[screen].wide ? 192 : 134)) && drawn < (was[screen].wide ? 322 : 264) && !cut;
     was[screen].now = now;
     u32 gone = n->frame - was[screen].at;
     if (!was[screen].known || gone > 20) { was[screen].wide = now; was[screen].since = n->frame; }

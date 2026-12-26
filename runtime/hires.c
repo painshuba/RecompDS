@@ -144,6 +144,7 @@ Hires *hires_create(int threads) {
 void hires_attach(Nds *s, Hires *h) {
     if (s->hi && s->hi != h) { s->hi->cur = 0; s->hi->building = 0; }
     s->hi = h;
+    if (!h) s->arm9.beside = 0;
 }
 void hires_time(Hires *h, s64 t) { h->due = t; }
 void hires_remaster(Nds *s, int on) { if (s->hi) s->hi->hd_want = on && atomic_load(&s->hi->hd) >= 0; }
@@ -233,6 +234,7 @@ void hires_frame(Nds *s, int drawn) {
     pthread_mutex_lock(&h->mu);
     u32 next = ++h->cur_frame;
     Shot *n = h->shot[next % NSHOT];
+    s->arm9.beside = hires_reach(h) > 128 ? SIDE : 0;       /* sprites the game would leave out are wanted beside the screen */
     h->cur = s->skip_next || (h->rd_frame && n->frame == h->rd_frame) ? 0 : n;
     if (h->cur) n->frame = 0;
     n = h->cur;
@@ -278,6 +280,7 @@ HdSide *hires_side(Hires *h, int e, int y) { Shot *c = h->cur; return c && c->hd
 int hires_reach(Hires *h) { int w = h->hd_want ? atomic_load(&h->wide) : 0; return w > 128 ? w : 128; }
 int hires_hd_plain(Hires *h, int screen) { return atomic_load(&h->plain) >> screen & 1; }
 const HdRec *hires_last(Hires *h, int e, int y, HdLine *l) { const Shot *c = h->shot[h->frame % NSHOT]; if (!c->hd) return 0; *l = c->line[e][y]; return c->rec[e][y]; }      /* for the tools */
+const HdGeo *hires_last_geo(Hires *h) { return h->hg; }
 const HdSide *hires_last_side(Hires *h, int e, int y) { const Shot *c = h->shot[h->frame % NSHOT]; return c->hd && atomic_load(&h->wide) > 128 ? &c->beside[e][y] : 0; }
 int hires_line(Hires *h, int y, HiLine *l) {
     Shot *c = h->cur;
@@ -1009,7 +1012,7 @@ static void scene_of(Hires *h, const Shot *S, const Geo *a, const Geo *b, float 
         if (q && !done[p->mtx]) { done[p->mtx] = 1; for (int k = 0; k < 16; k++) o->mtx[p->mtx][k] = between(a->mtx[p->mtx][k], b->mtx[q->mtx][k], t); }
         if (q && !pdone[p->proj]) { pdone[p->proj] = 1; for (int k = 0; k < 16; k++) o->proj[p->proj][k] = between(a->proj[p->proj][k], b->proj[q->proj][k], t); }
         o->tex[o->npoly] = S->hdt[i];
-        o->poly[o->npoly++] = (GeoPoly){p->attr, p->tex, p->pltt, p->view, (u16)o->nvtx, p->mtx, p->n, p->proj, p->away};
+        o->poly[o->npoly++] = (GeoPoly){p->attr, p->tex, p->pltt, p->view, (u16)o->nvtx, p->mtx, p->n, p->proj, p->away, 0};
         for (int k = 0; k < p->n; k++) {
             HiVertex v = p->v[k];
             if (q) {
@@ -1025,7 +1028,7 @@ static void scene_of(Hires *h, const Shot *S, const Geo *a, const Geo *b, float 
 }
 static HdSnap snap_of(Hires *h, const Shot *S, const Geo *a, const Geo *b, float t) {
     pthread_mutex_lock(&h->mu); h->hg_frame = S->frame ? S->frame : h->rd_frame; pthread_mutex_unlock(&h->mu);      /* a frame drawn ahead has no number yet */
-    if (a) scene_of(h, S, a, b, t); else h->hg->npoly = h->hg->nvtx = h->hg->nproj = h->hg->nmtx = 0;
+    if (a) { scene_of(h, S, a, b, t); scene_sheets(h->hg, (float)atomic_load(&h->wide)); } else h->hg->npoly = h->hg->nvtx = h->hg->nproj = h->hg->nmtx = 0;
     double at = (double)h->rd_frame;
     if (a && b) at = (double)a->first + (double)t * (double)(b->first - a->first);
     double step = at - h->hd_at;

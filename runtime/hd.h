@@ -26,9 +26,12 @@ typedef struct {
 
 /* What the 2D layers have beside the screen: as many columns more on each side, as the DS would show them if it were wider. */
 #define SIDE 48
+#define SIDE_HID 2              /* a window that leaves out no more columns than this at an edge of the screen is meant to reach it: a DS's frame covers them */
 #define SIDE_IN 16              /* and as many inside it, next to the edge, to see whether it goes on */
 typedef struct {
-    u8 on, is3d, nseq, wm[2];   /* on: 1 there are layers here, 2 a plain picture, 0 it was not noted; wm: what the windows let through at the left and the right edge */
+    u8 on, is3d, nseq;          /* on: 1 there are layers here, 2 a plain picture, 0 it was not noted */
+    u8 won, wi[2], wm[2];       /* windows 0 and 1: bit k: on this line; which layers show inside each, and beside them at the left and the right edge */
+    s16 wx[2][2];               /* and from where to where each reaches, as the game says it */
     u8 id[8], pr[8];            /* the layers, front to back */
     u8 kind[4];                 /* of a background: 0 not shown, 1 text, 2 affine or a bitmap */
     u8 round[4];                /* its map is as wide as the screen: what is beside it is its other edge again */

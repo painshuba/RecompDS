@@ -79,6 +79,18 @@ static u32 shift_imm(Cpu *c, u32 kind, u32 n, u32 v, u32 *co, int *chg) {
 
 static void undef(Cpu *c, u32 pc, u32 w, Step *st) { st->next = dsr_undefined(c, pc, w); }
 
+/* a compare's left side, with the sides of a wide picture counted in where it is one of those */
+static u32 beside(Cpu *c, u32 key, u32 w, u32 a, u32 *b) {
+    for (u32 i = 0; i < c->nsites; i++) {
+        const WideSite *s = &c->sites[i];
+        if (s->key != key || s->w != w) continue;
+        u32 by = c->beside << s->shift;
+        if (s->side == 2) *b += by * 2;
+        return s->side > 0 ? a + by : a - by;
+    }
+    return a;
+}
+
 /* ---- ARM -------------------------------------------------------------------------------- */
 static void arm_dataproc(Cpu *c, u32 pc, u32 w, Step *st) {
     u32 op = (w >> 21) & 15, s = (w >> 20) & 1, rn = (w >> 16) & 15, rd = (w >> 12) & 15;
@@ -116,8 +128,8 @@ static void arm_dataproc(Cpu *c, u32 pc, u32 w, Step *st) {
     case 5: res = flags ? ADCS(c, a, op2) : a + op2 + c->fc; break;
     case 6: res = flags ? SBCS(c, a, op2) : a - op2 - !c->fc; break;
     case 7: res = flags ? SBCS(c, op2, a) : op2 - a - !c->fc; break;
-    case 10: if (flags) SUBS(c, a, op2); break;
-    case 11: if (flags) ADDS(c, a, op2); break;
+    case 10: if (flags) { a = beside(c, pc, w, a, &op2); SUBS(c, a, op2); } break;
+    case 11: if (flags) { a = beside(c, pc, w, a, &op2); ADDS(c, a, op2); } break;
     }
     if (!((op >= 2 && op <= 7) || op == 10 || op == 11) && flags) {      /* the logical operations */
         NZ(c, res);
@@ -384,7 +396,7 @@ static void arm_step(Cpu *c, u32 pc, u32 w, Step *st) {
 }
 
 /* ---- Thumb ------------------------------------------------------------------------------ */
-static void thumb_alu(Cpu *c, u32 hw) {
+static void thumb_alu(Cpu *c, u32 pc, u32 hw) {
     u32 o = (hw >> 6) & 15, rs = (hw >> 3) & 7, rd = hw & 7, co;
     u32 *d = &R[rd], s = R[rs];
     switch (o) {
@@ -398,8 +410,8 @@ static void thumb_alu(Cpu *c, u32 hw) {
     case 7: *d = ROR_R(*d, s, c->fc, &co); c->fc = co; NZ(c, *d); break;
     case 8: NZ(c, *d & s); break;
     case 9: *d = SUBS(c, 0, s); break;
-    case 10: SUBS(c, *d, s); break;
-    case 11: ADDS(c, *d, s); break;
+    case 10: { u32 a = beside(c, pc | 1, hw, *d, &s); SUBS(c, a, s); } break;
+    case 11: { u32 a = beside(c, pc | 1, hw, *d, &s); ADDS(c, a, s); } break;
     case 12: *d |= s; NZ(c, *d); break;
     case 13: *d = *d * s; NZ(c, *d); break;
     case 14: *d &= ~s; NZ(c, *d); break;
@@ -437,14 +449,14 @@ static void thumb_step(Cpu *c, u32 pc, u32 hw, Step *st) {
         u32 rd = (hw >> 8) & 7, imm = hw & 0xFF;
         switch ((hw >> 11) & 3) {
         case 0: R[rd] = imm; NZ(c, R[rd]); break;
-        case 1: SUBS(c, R[rd], imm); break;
+        case 1: { u32 a = beside(c, pc | 1, hw, R[rd], &imm); SUBS(c, a, imm); } break;
         case 2: R[rd] = ADDS(c, R[rd], imm); break;
         default: R[rd] = SUBS(c, R[rd], imm); break;
         }
         return;
     }
     case 2:
-        if ((hw >> 10) == 0x10) { thumb_alu(c, hw); return; }
+        if ((hw >> 10) == 0x10) { thumb_alu(c, pc, hw); return; }
         if ((hw >> 10) == 0x11) {           /* format 5: hi registers, BX */
             u32 o = (hw >> 8) & 3, h1 = (hw >> 7) & 1, h2 = (hw >> 6) & 1;
             u32 rs = ((hw >> 3) & 7) | (h2 << 3), rd = (hw & 7) | (h1 << 3);
@@ -460,7 +472,7 @@ static void thumb_step(Cpu *c, u32 pc, u32 hw, Step *st) {
                 }
                 return;
             }
-            if (o == 1) { SUBS(c, RG(rd, pcv), src); return; }
+            if (o == 1) { u32 a = beside(c, pc | 1, hw, RG(rd, pcv), &src); SUBS(c, a, src); return; }
             u32 val = o == 0 ? RG(rd, pcv) + src : src;
             if (rd == 15) st->next = val & ~1u;
             else R[rd] = val;

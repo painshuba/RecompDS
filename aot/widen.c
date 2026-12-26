@@ -1,0 +1,163 @@
+/* Finds where a game asks "is this on the screen?" by itself, before it hands a sprite or a model over: in widescreen such a question is to be answered
+ * for the picture that is shown. What it looks like is much the same in every game: a place is compared with 256 and another with 192 (as whole pixels or
+ * with 4, 8 or 12 bits behind the point), and with nothing or the thing's own size below, and each time the same way leads past the drawing:
+ *
+ *     cmp x, #-w;  blt out;  cmp x, #256;  bge out;  cmp y, #-h;  blt out;  cmp y, #192;  bge out
+ *
+ * The compiler (a64.c) then moves x by the width of the sides, Cpu.beside, for the first two of these: 0 when the picture is as the DS has it, so nothing
+ * is different then. The game's own code and memory stay as they are. */
+#include <stdlib.h>
+#include "aot.h"
+
+typedef struct { u32 a, w; int len; } I;
+typedef struct { int rn, reg, known; s32 v; } Cmp;            /* rn against v, or against a register that is not known */
+
+static u32 g32(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
+static u32 g16(const u8 *p) { return (u32)(p[0] | p[1] << 8); }
+
+/* what a register holds at instruction n, if that was put there a little before */
+static int constant(const Seg *s, const I *q, int n, int t, int r, s32 *v) {
+    for (int i = n - 1; i >= 0 && i >= n - 14; i--) {
+        u32 w = q[i].w;
+        if (t) {
+            if ((w >> 11) == 4 && (int)(w >> 8 & 7) == r) { *v = (s32)(w & 255); return 1; }
+            if ((w >> 11) == 9 && (int)(w >> 8 & 7) == r) { u32 l = ((q[i].a + 4) & ~3u) + (w & 255) * 4 - s->addr; if (l + 4 > s->len) return 0; *v = (s32)g32(s->data + l); return 1; }
+            if ((w >> 11) == 0 && (int)(w & 7) == r) { s32 u; if (!constant(s, q, i, t, (int)(w >> 3 & 7), &u)) return 0; *v = (s32)((u32)u << (w >> 6 & 31)); return 1; }
+            if ((w >> 13) <= 1 && (w >> 11) != 5 && (int)((w >> 13) == 1 ? w >> 8 & 7 : w & 7) == r) return 0;
+            if ((w >> 10) == 16 && (int)(w & 7) == r && (w >> 6 & 15) != 8 && (w >> 6 & 15) != 10 && (w >> 6 & 15) != 11) return 0;
+            if (((w >> 12) == 5 || (w >> 13) == 3 || (w >> 12) == 8) && (w >> 11 & 1) && (int)(w & 7) == r) return 0;
+            if ((w >> 12) == 9 && (w >> 11 & 1) && (int)(w >> 8 & 7) == r) return 0;
+        } else {
+            if ((int)(w >> 12 & 15) != r) continue;
+            if ((w & 0x0FEF0000) == 0x03A00000) { *v = (s32)ror32(w & 255, (w >> 8 & 15) * 2); return 1; }
+            if ((w & 0x0FEF0000) == 0x03E00000) { *v = (s32)~ror32(w & 255, (w >> 8 & 15) * 2); return 1; }
+            if ((w & 0x0F7F0000) == 0x051F0000) { u32 l = q[i].a + 8 + (w & (1u << 23) ? w & 0xFFF : 0u - (w & 0xFFF)) - s->addr; if (l + 4 > s->len) return 0; *v = (s32)g32(s->data + l); return 1; }
+            if (((w >> 25 & 7) <= 1 && !((w >> 23 & 3) == 2)) || ((w >> 26 & 3) == 1 && (w >> 20 & 1))) return 0;
+        }
+    }
+    return 0;
+}
+static int compare(const Seg *s, const I *q, int n, int t, Cmp *c) {
+    u32 w = q[n].w;
+    c->reg = -1; c->known = 1;
+    if (t) {
+        if ((w >> 11) == 5) { c->rn = (int)(w >> 8 & 7); c->v = (s32)(w & 255); return 1; }
+        if ((w & 0xFFC0) == 0x4280) { c->rn = (int)(w & 7); c->reg = (int)(w >> 3 & 7); }
+        else if ((w & 0xFF00) == 0x4500) { c->rn = (int)((w & 7) | (w >> 4 & 8)); c->reg = (int)(w >> 3 & 15); }
+        else return 0;
+    } else {
+        int neg = (w & 0x0FF0F000) == 0x03700000;
+        if ((w & 0x0FF0F000) == 0x03500000 || neg) { c->rn = (int)(w >> 16 & 15); c->v = (s32)ror32(w & 255, (w >> 8 & 15) * 2); if (neg) c->v = -c->v; return 1; }
+        if ((w & 0x0FF0F010) != 0x01500000) return 0;
+        c->rn = (int)(w >> 16 & 15); c->reg = (int)(w & 15);
+        if (w & 0xFE0) { c->known = 0; return 1; }              /* shifted by a constant: twice its size, say */
+    }
+    c->known = constant(s, q, n, t, c->reg, &c->v);
+    return 1;
+}
+/* the branch that goes by it: its condition, where it leads; -1: none. Others that do not touch the flags may lie between. */
+static int branch(const I *q, int n, int m, int t, u32 *to, u32 *next) {
+    for (int i = n + 1; i < m && i <= n + 3; i++) {
+        u32 w = q[i].w;
+        if (t) {
+            if ((w >> 12) == 13 && (w >> 8 & 15) < 14) { *to = q[i].a + 4 + (u32)((s32)(s8)(w & 255) * 2); *next = q[i].a + 2; return (int)(w >> 8 & 15); }
+            if ((w >> 13) < 3 && (w >> 10) != 17 && (w >> 11) != 9 && (w >> 12) != 5) return -1;
+        } else {
+            if ((w & 0x0F000000) == 0x0A000000 && (w >> 28) < 14) { *to = q[i].a + 8 + (u32)((s32)(w << 8) >> 6); *next = q[i].a + 4; return (int)(w >> 28); }
+            if ((w >> 26 & 3) == 0 && (w >> 20 & 1)) return -1;
+            if ((w >> 25 & 7) >= 5) return -1;
+        }
+    }
+    return -1;
+}
+/* a compare that sends what lies beyond an edge away: 1 at or over it, -1 below; out: where to */
+static int sends(const Seg *s, const I *q, int n, int m, int t, Cmp *c, u32 *out) {
+    u32 to, next;
+    if (!compare(s, q, n, t, c)) return 0;
+    int cc = branch(q, n, m, t, &to, &next);
+    switch (cc) {
+    case 10: case 12: *out = to; return 1;                          /* ge gt; without a sign it is about something else: a touch, a colour */
+    case 11: case 13: case 4: *out = to; return -1;                 /* lt le mi */
+    default: return 0;
+    }
+}
+static int scale_of(s32 v, s32 px) { static const int k[4] = {0, 12, 8, 4}; for (int i = 0; i < 4; i++) if (v == px << k[i] || v == (px << k[i]) - 1 || v == (px - 1) << k[i]) return k[i]; return -1; }
+
+/* Is it a sprite for the 2D engine that is asked about? Then its x is cut to nine bits soon after. The same question before something is painted into a
+ * picture in memory, 256 across, must be left alone: beyond its edge lies something else. */
+static int sprite(const Seg *s, const I *q, int n, int m, int t) {
+    for (int i = n + 1; i < m && i <= n + 48; i++) {
+        u32 w = q[i].w;
+        if (t) {
+            if ((w >> 11) == 9) { u32 l = ((q[i].a + 4) & ~3u) + (w & 255) * 4 - s->addr; if (l + 4 <= s->len && g32(s->data + l) == 0x1FF) return 1; }
+            if ((w >> 11) == 0 && (w >> 6 & 31) == 23) return 1;           /* lsl #23 */
+        } else {
+            if ((w & 0x0F7F0000) == 0x051F0000) { u32 l = q[i].a + 8 + (w & (1u << 23) ? w & 0xFFF : 0u - (w & 0xFFF)) - s->addr; if (l + 4 <= s->len && g32(s->data + l) == 0x1FF) return 1; }
+            if ((w & 0x0FEF0FF0) == 0x01A00B80) return 1;                   /* lsl #23 */
+        }
+        
+    }
+    return 0;
+}
+
+/* Some engines keep the size of the view in memory and ask once for everything: (x - view + w) > (width + 2w), without a sign. What is what cannot be told
+ * from the compare, so these are known by the whole of the routine, wherever a version of a game has it. at: the compares about x, from its beginning */
+typedef struct { const u32 *w; int n, at[4]; } Known;
+/* New Super Mario Bros.: is an enemy or an item out of the picture? In a level, and in one that goes round */
+static const u32 smb_out[] = {0xE92D40F0, 0xE24DD024, 0xE5906004, 0xE5915000, 0xE59F307C, 0xE59FE07C, 0xE0865005, 0xE5907008, 0xE5916004, 0xE59F4070, 0xE591C008, 0xE591000C, 0xE7941102, 0xE045400C, 0xE79EE102, 0xE0876006, 0xE0441001, 0xE7933102, 0xE0864000, 0xE0844003, 0xE081308C, 0xE08E108C, 0xE1530001};
+static const u32 smb_round[] = {0xE92D40F0, 0xE24DD024, 0xE59F40F0, 0xE5907004, 0xE594C000, 0xE5916000, 0xE59F50E4, 0xE59F40E4, 0xE5913008, 0xE0876006, 0xE0466003, 0xE7944102, 0xE006600C, 0xE28CE001, 0xE7955102, 0xE046600E, 0xE0467005, 0xE006600C, 0xE0844083, 0xE0877083, 0xE1570004, 0xE3A07000, 0x92877001, 0xE1A03083, 0xE046C005, 0xE08CC003, 0x920770FF, 0xE15C0004, 0xE085C00E, 0x92877001, 0xE046C00C, 0xE045500E, 0x920770FF, 0xE08CC003, 0xE15C0004, 0x92877001, 0xE0465005, 0x920770FF, 0xE0853003, 0xE1530004};
+static const Known known[] = {{smb_out, sizeof smb_out / 4, {22}}, {smb_round, sizeof smb_round / 4, {20, 27, 34, 39}}};
+
+static void put(WideSite **o, int *n, int *cap, WideSite s) {
+    if (*n == *cap) { *cap = *cap ? *cap * 2 : 64; *o = realloc(*o, (size_t)*cap * sizeof **o); if (!*o) abort(); }
+    (*o)[(*n)++] = s;
+}
+
+void widen(Rom *r, int cpu) {
+    int n = 0, cap = 0;
+    WideSite *o = 0;
+    static I q[1 << 16];
+    for (int i = 0; i < r->nseg; i++) {
+        const Seg *s = &r->seg[i];
+        if (s->cpu != cpu || !s->mark) continue;
+        for (u32 at = 0; at + 4 <= s->len; at += 4) for (size_t k = 0; k < sizeof known / sizeof *known; k++) {
+            const Known *K = &known[k];
+            if (g32(s->data + at) != K->w[0] || at + (u32)K->n * 4 > s->len) continue;
+            int j = 1;
+            while (j < K->n && g32(s->data + at + (u32)j * 4) == K->w[j]) j++;
+            for (int b = 0; j == K->n && b < 4 && K->at[b]; b++) put(&o, &n, &cap, (WideSite){s->addr + at + (u32)K->at[b] * 4, K->w[K->at[b]], 2, 12});
+        }
+        for (int t = 0; t < 2; t++) {
+            const u8 vis = t ? M_VISIT_T : M_VISIT_A; const u32 step = t ? 2 : 4;
+            for (u32 at = 0; at + step <= s->len;) {
+                int m = 0;                      /* a run of code */
+                while (at + step <= s->len && !(s->mark[at / 2] & vis)) at += step;
+                while (at + step <= s->len && (s->mark[at / 2] & vis) && m < 1 << 16) {
+                    q[m] = (I){s->addr + at, t ? g16(s->data + at) : g32(s->data + at), (int)step};
+                    if (t && (q[m].w >> 11) == 0x1E && at + 4 <= s->len) { q[m].len = 4; at += 4; } else at += step;
+                    m++;
+                }
+                for (int a = 0; a < m; a++) {
+                    Cmp x, y, z; u32 go, go2;
+                    if (sends(s, q, a, m, t, &x, &go) != 1 || !x.known) continue;
+                    const int k = scale_of(x.v, 256);
+                    if (k < 0) continue;
+                    int found = 0, low = -1;
+                    for (int b = a - 30 < 0 ? 0 : a - 30; b < m && b <= a + 30 && !found; b++) found = b != a && sends(s, q, b, m, t, &y, &go2) == 1 && go2 == go && y.known && scale_of(y.v, 192) == k;
+                    if (!found) continue;
+                    for (int b = a - 1; b >= 0 && b >= a - 12 && low < 0; b--) if (sends(s, q, b, m, t, &z, &go2) == -1 && go2 == go) low = b;
+                    for (int b = a + 1; b < m && b <= a + 10 && low < 0; b++) { int d = sends(s, q, b, m, t, &z, &go2); if (d == -1 && go2 == go) { if (z.rn == x.rn) low = b; else break; } }
+                    /* below, it is the thing's own size: with a plain nothing there it is about a point, which is painted */
+                    if (low < 0 || !compare(s, q, low, t, &z) || (z.known && z.v >= 0) || !sprite(s, q, a, m, t)) continue;
+                    for (int k2 = 0; k2 < 2; k2++) {
+                        int b = k2 ? low : a;
+                        if (b < 0) continue;
+                        put(&o, &n, &cap, (WideSite){q[b].a | (u32)t, q[b].w, k2 ? 1 : -1, k});
+                    }
+                }
+            }
+        }
+    }
+    free(r->site);
+    r->site = o; r->nsite = n;
+}

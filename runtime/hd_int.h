@@ -23,6 +23,7 @@ typedef struct HdTex {
     u32 gl;                     /* its name there, 0 when not made; gl_built: 1 + the filter it was made with */
     int gl_built, gl_bytes, gl_wrap;
     int kshift;                 /* level 0 is 1 << kshift times the original's size */
+    int rows;                   /* each line of it has one colour only: 1 yes, 2 no, 0 nobody has looked */
     u32 *lv[HD_LEVELS];         /* each half the one before, down to half the original's size; 0 beyond */
 } HdTex;
 
@@ -32,7 +33,7 @@ typedef struct HdTex {
 #define GEO_PROJ 32
 #define GEO_MTX 2048
 typedef struct { s32 x, y, z, w, s, t; u8 r, g, b, pad; } GeoVtx;       /* clip space, before anything is cut off */
-typedef struct { u32 attr, tex, pltt, viewport; u16 first, mtx; u8 n, proj, hidden; } GeoPoly;
+typedef struct { u32 attr, tex, pltt, viewport; u16 first, mtx; u8 n, proj, hidden, wide; } GeoPoly;       /* wide: scene_sheets took it to the edges of the display */
 typedef struct {
     u32 npoly, nvtx, nproj, nmtx, swap;
     GeoPoly poly[GEO_POLYS];
@@ -88,6 +89,7 @@ typedef struct { MeshVtx *v; const float (*f)[3]; u32 nv; const u32 *idx; u32 ni
 /* f: the places as if the ground were flat, or 0 when it is
  * roll: as in HdSettings when this scene is wrapped like that, or 0; at: where one of its blocks is, unrolled */
 void mesh_unroll(const float *roll, const float *p, float *flat);         /* a place, as if the ground were flat */
+void scene_sheets(Geo *g, float ext);                   /* hd_scene.c: a tint or a blind over the whole screen covers the whole display. ext: half its width in DS pixels */
 int scene_camera(const s32 *raw, float *P, float *view);                /* hd_scene.c: a projection taken apart; 1 if it has no eye */
 void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use, const HdSettings *set, Mesh *m);
 const u8 *keep_read(const Geo *g, const float (*at)[3], const u8 *how, const u32 *id, const float *age, const float *size, const float *cam, const float *back, int fresh, float step, int which, Mesh *m);     /* hd_keep.c */

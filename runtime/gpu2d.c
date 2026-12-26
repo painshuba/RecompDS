@@ -431,9 +431,11 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
     int objon = (dispcnt >> 12) & 1, any_semi = 0;
     if (objon) any_semi = objects(s, engine, io, dispcnt, line, &obj, 0, SCREEN_W);
     /* windows: per pixel, which layers (bits 0-3 BG, 4 OBJ) and whether effects (5) are on there */
-    u8 wmask[SCREEN_W];
+    u8 wmask[SCREEN_W], hdmask[SCREEN_W];
+    HdSide *D = H ? hires_side(s->hi, engine, line) : 0;
+    if (D) D->won = 0;
     u32 winen = (dispcnt >> 13) & 7;
-    if (!winen) memset(wmask, 0x3F, sizeof wmask);
+    if (!winen) { memset(wmask, 0x3F, sizeof wmask); if (D) D->wm[0] = D->wm[1] = 0x3F; }
     else {
         u16 winin = rd16v(io + 0x48), winout = rd16v(io + 0x4A);
         int in[2] = {0, 0}, c1[2] = {0, 0}, c2[2] = {0, 0};
@@ -449,6 +451,17 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
             if (in[0] && x >= c1[0] && x < c2[0]) m = winin & 0x3F;
             wmask[x] = m;
         }
+        if (D) {        /* a window that ends at the outermost columns goes on beside the screen, and what it hides of them, which a DS's frame covers, is shown */
+            for (int k = 0; k < 2; k++) D->wm[k] = ((winen & 4) && objon && obj.win[k ? SCREEN_W - 5 : 4] ? winout >> 8 : winout) & 0x3F;
+            D->won = (u8)(in[0] | in[1] << 1); D->wi[0] = winin & 0x3F; D->wi[1] = winin >> 8 & 0x3F;
+            memcpy(hdmask, wmask, sizeof hdmask);
+            for (int w = 0; w < 2; w++) { D->wx[w][0] = (s16)c1[w]; D->wx[w][1] = (s16)c2[w]; }
+            for (int k = 0; k < 2; k++) {
+                u8 m = D->wm[k];
+                for (int w = 1; w >= 0; w--) if (in[w] && (k ? c1[w] < SCREEN_W - SIDE_HID && c2[w] >= SCREEN_W - SIDE_HID : c1[w] <= SIDE_HID && c2[w] > SIDE_HID)) m = D->wi[w];
+                memset(hdmask + (k ? SCREEN_W - SIDE_HID : 0), m, SIDE_HID);
+            }
+        }
     }
     int bgprio[4];
     for (int i = 0; i < 4; i++) bgprio[i] = rd16v(io + 8 + 2 * i) & 3;
@@ -463,9 +476,8 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
         if (objon && obj.prios >> pr & 1) { seq_id[nseq] = 4; seq_pr[nseq++] = pr; }
         for (int i = 0; i < 4; i++) if (en[i] && bgprio[i] == pr) { seq_id[nseq] = i; seq_pr[nseq++] = pr; }
     }
-    HdSide *D = H ? hires_side(s->hi, engine, line) : 0;
     if (D) {            /* what is beside the screen */
-        D->on = 1; D->is3d = (u8)is3d; D->backdrop = backdrop & 0x7FFF; D->wm[0] = wmask[4]; D->wm[1] = wmask[SCREEN_W - 5];      /* some games hide the outermost columns, which a DS's frame covers */
+        D->on = 1; D->is3d = (u8)is3d; D->backdrop = backdrop & 0x7FFF;
         Layer far;
         for (int i = 0; i < 4; i++) {
             D->kind[i] = 0;
@@ -506,7 +518,7 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
         H->hofs = rd16v(io + 0x10) & 0x1FF; H->blind = (u8)blind;
         if (blind && !backed && hides_2d(seq_id, seq_pr, nseq, bgs, &obj, wmask)) { bg0_3d(s, io, line, &bgs[0], a3d); blind = 0; H->blind = 2; }
         if (!is3d && hires_hd_plain(s->hi, H->screen)) H->unnoted = 1;
-        else notes(rec, seq_id, seq_pr, nseq, bgs, &obj, wmask, backdrop & 0x7FFF, is3d, blind, any_semi);
+        else notes(rec, seq_id, seq_pr, nseq, bgs, &obj, D && winen ? hdmask : wmask, backdrop & 0x7FFF, is3d, blind, any_semi);
         if (blind) { memset(line_px, 0, SCREEN_W * 2); return; }       /* nobody shows a line without its 3D */
     }
     HiLine hl;

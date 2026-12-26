@@ -38,6 +38,7 @@ typedef struct {
     u32 entry9, entry7, ram9, ram7;
     u8 *arm9_stored; u32 arm9_stored_len;       /* what the machine boots: as the cartridge has it */
     Seg *seg; int nseg;
+    WideSite *site; int nsite;                  /* widen.c */
     char err[160];
 } Rom;
 
@@ -61,6 +62,9 @@ enum { M_VISIT_A = 1, M_VISIT_T = 2, M_LABEL_A = 4, M_LABEL_T = 8, M_SURE = 16 }
 int decode_flow(const Seg *s, int arch, u32 pc, int thumb, Ins *in);    /* 0: outside the segment */
 typedef struct { u32 addr; int thumb; } Extra;
 void discover(Rom *r, int cpu, const Extra *extra, int nextra);
+
+/* ---- widen.c: the compares by which a game leaves out what is beside the screen ---- */
+void widen(Rom *r, int cpu);                             /* after discover(): fills in r->site */
 
 /* ---- a64.c ---- */
 typedef struct { u32 key, off; int seg; } Entry;    /* a label, and where its code starts */
@@ -91,6 +95,7 @@ typedef struct {
     void *exec; size_t exec_len;
     DispatchEntry *t9, *t7; u32 n9, n7;
     const u8 *arm9; u32 arm9_len;       /* the ARM9 image to boot */
+    const WideSite *site; u32 nsite;
 } Pack;
 
 /* Loads a pack and makes its code executable. Fails when it belongs to another ROM or version. */

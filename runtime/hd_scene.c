@@ -7,6 +7,47 @@
 #include <math.h>
 #include "hd_int.h"
 
+static int even(HdTex *t) {
+    if (!t) return 1;
+    if (!t->rows) {
+        t->rows = 1;
+        for (u32 y = 0; y < t->h && t->rows == 1; y++) for (u32 x = 1; x < t->w; x++) if (t->raw[y * t->w + x] != t->raw[y * t->w]) { t->rows = 2; break; }
+    }
+    return t->rows == 1;
+}
+/* What a game lays flat over its whole screen to darken it, to blend from one scene to the next or as black bars above and below ends at the DS's edges.
+ * Where it looks the same all along each line it goes on to the display's. A picture in one piece before a view that goes on (mist, a frame to look through)
+ * is stretched, and the view is not. Any other picture is left alone: see sides() in hd_gl.c. */
+void scene_sheets(Geo *g, float ext) {
+    if (ext < 131) return;
+    int beyond[2] = {0, 0};
+    for (u32 i = 0; i < g->npoly; i++) {
+        const GeoPoly *p = &g->poly[i]; const s32 *P = g->proj[p->proj];
+        if (p->hidden || abs(P[3]) + abs(P[7]) + abs(P[11]) <= 2) continue;
+        for (int k = 0; k < p->n; k++) { const GeoVtx *v = &g->vtx[p->first + k]; if (v->w > 0 && abs(v->x) > v->w + v->w / 32) beyond[v->x > 0]++; }
+    }
+    const int view = beyond[0] > 12 && beyond[1] > 12;
+    for (u32 i = 0; i < g->npoly; i++) {
+        GeoPoly *p = &g->poly[i];
+        GeoVtx *v = &g->vtx[p->first];
+        if (p->n < 3 || p->hidden || (p->viewport & 0xFF) || (p->viewport >> 16 & 0xFF) != 255) continue;
+        s32 top[2] = {INT32_MAX, INT32_MAX}, low[2] = {INT32_MIN, INT32_MIN}; int bad = 0, plain = 1;
+        const s32 w = v->w;
+        for (int k = 0; k < p->n && !bad; k++) {
+            bad = v[k].w <= 0 || abs(v[k].w - w) > w >> 9 ;
+            plain &= v[k].r == v[0].r && v[k].g == v[0].g && v[k].b == v[0].b;
+            if (abs(abs(v[k].x) - w) > w / 50 + 1) continue;
+            int e = v[k].x > 0;
+            if (v[k].y < top[e]) top[e] = v[k].y;
+            if (v[k].y > low[e]) low[e] = v[k].y;
+        }
+        const int l = low[0] > top[0], o = low[1] > top[1];
+        if (bad || !(l || o) || !((view && l && o && p->n == 4) || (plain && even(g->tex[i])))) continue;
+        for (int k = 0; k < p->n; k++) if (abs(abs(v[k].x) - w) <= w / 50 + 1) v[k].x = (s32)((float)v[k].x * (ext + 2) / 128);
+        p->wide = 1;
+    }
+}
+
 typedef struct { float r[9], t[3]; } Pose;              /* row vectors: p' = p r + t */
 static void to(const Pose *m, const float *p, float *o) { for (int i = 0; i < 3; i++) o[i] = p[0] * m->r[i] + p[1] * m->r[3 + i] + p[2] * m->r[6 + i] + m->t[i]; }
 static void turn(const Pose *m, const float *p, float *o) { for (int i = 0; i < 3; i++) o[i] = p[0] * m->r[i] + p[1] * m->r[3 + i] + p[2] * m->r[6 + i]; }

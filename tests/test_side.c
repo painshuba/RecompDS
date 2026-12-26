@@ -1,4 +1,5 @@
 /* What is shown beside the DS's own columns (hd_side.c): layers of each kind, made up line by line, and what is to come of them. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,6 +46,28 @@ static u16 sky(int x, int y) { (void)x; return (u16)(0x8000 | (y / 12) << 10 | 0
 static u16 half(int x, int y) { return x < 264 ? (y > 130 ? 0x8210 + (x * 5 + y * 3) % 7 : 0) : 0; }
 static u16 box(int x, int y) { return y > 140 && y < 180 ? ((x > 60 && x < 90) ? 0xFFFF : 0x8421) : 0; }
 static u16 clouds(int x, int y) { int u = (x + y / 40 * 90) % 256; return u < 60 && y % 40 < 14 ? 0xFFFF : 0; }
+/* a window that shows the front layer from x1(y) to x2(y), and nothing of it elsewhere. miss: columns beside the screen that show other than what a wider DS would, let being how far off its edge may lie */
+static float mid, wide_;
+static float ring(int y, int k) { float q = wide_ * wide_ - ((float)y - 100) * ((float)y - 100); return 128 + (k ? 1.f : -1.f) * (q > 0 ? sqrtf(q) : 0); }
+static float teeth(int y, int k) { int t = (y + 11) % 48; return k ? 2000 : mid + (float)(t < 24 ? t : 48 - t); }
+static int wipe(float (*edge)(int, int), int let) {
+    now++;
+    int miss = 0;
+    for (int y = 0; y < SCREEN_H; y++) {
+        HdSide *D = &side[0][y];
+        float a = edge(y, 0), b = edge(y, 1);
+        a = a < 0 ? 0 : a > 255 ? 255 : a; b = b < 0 ? 0 : b > 255 ? 255 : b;
+        D->won = 1; D->wi[0] = 0x3F; D->wm[0] = D->wm[1] = 0x3D; D->wx[0][0] = (s16)a; D->wx[0][1] = (s16)b;
+    }
+    HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side};
+    side_read(&n, 0, 0, 0, out);
+    for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) {
+        float at = (float)(x < SIDE ? x - SIDE : 256 + x - SIDE) + .5f, a = edge(y, 0), b = edge(y, 1);
+        if (fabsf(at - a) <= (float)let || fabsf(at - b) <= (float)let || a >= b) continue;
+        miss += (out[y][x].id1 == 1) != (at >= a && at < b);
+    }
+    return miss;
+}
 static int count(u8 id) { int c = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) c += out[y][x].id1 == id; return c; }
 int main(void) {
     const int all = SCREEN_H * 2 * SIDE;
@@ -64,6 +87,12 @@ int main(void) {
     scene(); CHECK(show(screenful, 0, 0, 0, 0, 1) == 1, "a full picture over 3D is to fill the display");
     /* a pattern that scrolls fast is no new scene each time, and one full screen after another changes at once */
     scene(); show(0, dots, 0, 0, 0, 0); int turns = 0; for (int i = 0; i < 100; i++) turns += show(0, dots, 0, 0, i * 5, 0) != 0; CHECK(!turns, "a pattern that scrolls changes its shape %d times", turns);
+    /* a circle that closes and opens, and a wipe with teeth: they go on beside the screen as if it were wider */
+    scene(); show(dots, 0, 0, 0, 0, 0);
+    for (wide_ = 155; wide_ > 20; wide_ -= 6) { int m = wipe(ring, 3); CHECK(m < 60, "a circle of %.0f that closes: %d columns are wrong", (double)wide_, m); }
+    for (; wide_ < 215; wide_ += 6) { int m = wipe(ring, 4); CHECK(m < 60, "a circle of %.0f that opens: %d columns are wrong", (double)wide_, m); }
+    now += 100; show(dots, 0, 0, 0, 0, 0);
+    for (mid = 238; mid > -90; mid -= 13) { int m = wipe(teeth, 4); CHECK(m < 200, "teeth at %.0f that come in: %d columns are wrong", (double)mid, m); }
     if (!bad) printf("ok: what goes on beside the screen does, and what does not is not made up\n");
     return bad;
 }

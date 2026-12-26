@@ -21,6 +21,7 @@
 #include "../runtime/state.h"
 #include "../aot/aot.h"
 static u8 *slurp(const char *p, u32 *n) { FILE *f = fopen(p, "rb"); if (!f) return 0; fseek(f, 0, SEEK_END); *n = (u32)ftell(f); rewind(f); u8 *b = calloc(1, *n + 4096); if (fread(b, 1, *n, f) != *n) exit(1); fclose(f); return b; }
+extern const Geo *hires_last_geo(Hires *);
 static u16 keys_of(const char *t) { static const char k[] = "abesEWUDrlxy"; u16 v = 0; for (; *t; t++) { const char *p = strchr(k, *t); if (p) v |= (u16)(1 << (p - k)); } return v; }
 extern u32 mesh_flips; extern int hires_whole;
 static double ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec * 1e-6; }
@@ -158,6 +159,14 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "store %499s", a) == 1) { u8 *q = malloc(state_size(s)); u32 z = state_write(s, q); FILE *f = fopen(a, "wb"); fwrite(q, 1, z, f); fclose(f); free(q); }
         else if (sscanf(l, "load %499s", a) == 1) { u32 z; u8 *q = slurp(a, &z); int r = q ? state_read(s, q, z, 0) : -9; if (r) printf("state: %d\n", r); free(q); }
         else if (sscanf(l, "ds %499s", a) == 1) ds(a);
+        else if (sscanf(l, "oam %d", &x) == 1) {            /* the sprites of an engine: place, size, tile */
+            static const u8 ow[3][4] = {{8, 16, 32, 64}, {16, 32, 32, 64}, {8, 8, 16, 32}};
+            for (int i = 0; i < 128; i++) { u16 q[3]; memcpy(q, s->oam + x * 0x400 + i * 8, 6); if ((q[0] & 0x300) == 0x200 || q[0] >> 14 == 3) continue; int X = q[1] & 511; printf("  %d: %d %d, %d, tile %x\n", i, X >= 304 ? X - 512 : X, q[0] & 255, ow[q[0] >> 14][q[1] >> 14], q[2] & 1023); }
+        }
+        else if (sscanf(l, "polys %d", &x) == 1) {          /* 3D shapes that lie to the right or left of the DS's screen, or just inside, by where they are in its pixels */
+            const Geo *g = hires_last_geo(h);
+            for (u32 i = 0; g && i < g->npoly; i++) { const GeoPoly *p = &g->poly[i]; float a = 1e9f, b = -1e9f, c = 1e9f; for (int k = 0; k < p->n; k++) { const GeoVtx *v = &g->vtx[p->first + k]; float w = v->w ? (float)v->w : 4096, X = 128 + (float)v->x / w * 128, Y = 96 - (float)v->y / w * 96; if (X < a) a = X; if (X > b) b = X; if (Y < c) c = Y; } if (b > x || a < 256 - x) printf("  poly %u: x %.0f to %.0f, y %.0f, tex %x\n", i, a, b, c, p->tex); }
+        }
         else if (sscanf(l, "beside %499s", a) == 1) {       /* both screens as the DS has them, and what the 2D layers have beside them, one below the other */
             extern const HdSide *hires_last_side(Hires *, int, int); extern const HdRec *hires_last(Hires *, int, int, HdLine *);
             enum { WW = SCREEN_W + 2 * SIDE }; static u32 z[WW * 400]; memset(z, 0, sizeof z);
