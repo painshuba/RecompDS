@@ -194,7 +194,7 @@ int main(int argc, char **argv) {
     { double side = 0; gpu3d_io_write(s, 0, 0x350, 4, 0x3F1F0000 | 0x4210);       /* solid behind everything: no flat picture reaches the edge */
       for (int i = 0; i < 60; i++) { frame(.7); hires_draw(h, due, &o, im); }
       paint(0, im[0], 1360, 768, 0, px); for (int y = 100; y < 700; y++) for (int x = 0; x < 100; x++) side += (px[y * 1360 + x] & 0xFFFFFF) != 0; int wide = side > 100 * 600 * .9; CHECK(wide, "in a wide space the 3D does not go on at the sides"); if (wide) printf("in a wide space the 3D goes on at the sides\n"); keep("hd_wide", px, 1360, 768); }
-    for (int k = 0; k < 2; k++) {       /* the 2D screen has a soft copy of itself at the sides, or black when that is off */
+    for (int k = 0; k < 2; k++) {       /* the 2D screen's pattern goes on at the sides, or it is black there when that is off */
         o.hd.wide = !k; hires_draw(h, due, &o, im);
         CHECK(paint(1, im[1], 1360, 768, 0, px), "no 2D screen in a wide space");
         int side = 0, lit = 0;
@@ -203,20 +203,27 @@ int main(int argc, char **argv) {
         keep(k ? "hd_2d_off" : "hd_2d_wide", px, 1360, 768);
     }
     o.hd.wide = 1;
-    /* a menu opens over the 3D (BG2 before it, over the whole screen), and then the 3D goes: the middle never changes its place, and the sides never jump */
-    { static u32 last[1360 * 768]; u16 bg2; double jump = 0; memcpy(&bg2, &s->io[0][0x0C], 2);
+    /* a menu opens over the 3D (BG2 before it, over the whole screen), and then the 3D goes: the picture keeps its shape, and the menu's pattern fills the sides */
+    { u16 bg2; memcpy(&bg2, &s->io[0][0x0C], 2);
       for (int i = 0; i < 90; i++) {
         if (i == 10) io16(0x0C, (u16)(bg2 & ~3)), io16(0x08, 1);          /* the menu */
         if (i == 40) io32(0, 0x10600);                                    /* no 3D behind it any more */
         if (i == 70) { io32(0, 0x10708); io16(0x0C, bg2); }
         frame(.7); hires_draw(h, due, &o, im); paint(0, im[0], 1360, 768, 0, px);
-        CHECK(im[0].gpu == 2, "picture %d is not a wide one", i);
-        double d = 0; for (int y = 0; y < 768; y += 3) for (int x = 0; x < 160; x += 3) d += apart(px + y * 1360 + x, last + y * 1360 + x, 1);
-        d /= 256 * 54; if (i && d > jump) jump = d;
-        if (i == 9 || i == 30 || i == 46 || i == 65 || i == 89) { char nm[40]; snprintf(nm, sizeof nm, "hd_menu%d", i); keep(nm, px, 1360, 768); }
-        memcpy(last, px, sizeof last);
+        CHECK(im[0].gpu == 2 && hires_across(h, 0) == 1, "picture %d is not a wide one", i);
+        if (i == 30 || i == 65) { u64 a = 0, b = 0; for (int y = 200; y < 600; y++) for (int x = 0; x < 160; x++) { a += px[y * 1360 + x] & 255; b += px[y * 1360 + 600 + x] & 255; }
+          CHECK(a * 10 > b * 9 && b * 10 > a * 9, "the menu does not go on at the sides (%.0f, %.0f)", (double)a / 64000, (double)b / 64000); }
+      } }
+    /* a game asks whether a box is in view: one beside the DS's screen is, in a wide picture */
+    { const double one[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; int seen[2][3];
+      for (int k = 0; k < 2; k++) {
+        o.hd.wide = !k; frame(.7); hires_draw(h, due, &o, im); frame(.7);
+        gx(0x10, 0); load(one); gx(0x10, 2); load(one);
+        static const double at[3] = {.5, 1.15, 1.6};
+        for (int i = 0; i < 3; i++) { gx(0x70, (u32)(u16)fx(at[i]) | (u32)(u16)fx(-.05) << 16); gx(0x70, (u32)(u16)fx(-.05) | (u32)(u16)fx(.1) << 16); gx(0x70, (u32)(u16)fx(.1) | (u32)(u16)fx(.1) << 16); s->time += 100000; u32 v = 0; gpu3d_io_read(s, 0, 0x600, 4, &v); seen[k][i] = (int)(v >> 1 & 1); }
       }
-      CHECK(jump < 25, "the sides jump by %.1f when a menu opens", jump); printf("when a menu opens and the 3D goes, the sides change by at most %.1f a frame\n", jump); }
+      CHECK(seen[0][0] && seen[0][1] && !seen[0][2] && seen[1][0] && !seen[1][1] && !seen[1][2], "boxes in view: %d %d %d wide, %d %d %d as the DS", seen[0][0], seen[0][1], seen[0][2], seen[1][0], seen[1][1], seen[1][2]);
+      o.hd.wide = 1; }
     for (int i = 0; i < 20; i++) { frame(.7); hires_draw(h, due, &o, im); }
     /* the filters and every shader over it */
     paint(0, im[0], 1360, 768, 0, other);

@@ -69,6 +69,7 @@ int hires_straight(Hires *h);        /* `hardware` works */
 /* -1: the graphics chip was asked for and can't; 0: not used; 1: used. ms: its time for a picture, 0 when not known. The drawing thread only. */
 int hires_gpu(Hires *h, double *ms, const char **name);
 s64 hires_began(Hires *h);               /* the drawing thread: when the chip got the first of a remastered picture's work, since the last call; 0: none */
+float hires_across(Hires *h, int screen);  /* how much wider than high a DS pixel is on the display, in widescreen. Any thread */
 int hires_remastered(Hires *h);          /* -1: not on this device; 0: not tried yet; 1: it works. Any thread */
 /* For the display: 3D frames a second the game makes (0: no 3D), and what share of its polygons were followed. */
 void hires_info(Hires *h, int *fps3d, int *matched_pct);
@@ -87,6 +88,8 @@ typedef struct {
     u8 *kind, *ea, *eb;
 } HiLine;
 HdLine *hires_hd_line(Hires *h, int engine, int line, HdRec **rec);      /* for the remastered picture; NULL: not wanted */
+HdSide *hires_side(Hires *h, int engine, int line);        /* where what is beside the screen goes; NULL: not wanted */
+int hires_reach(Hires *h);                /* half the width of the view that is shown, in DS pixels: 128, or more in widescreen */
 int hires_hd_plain(Hires *h, int screen);       /* only what has 3D is remastered there */
 int hires_line(Hires *h, int line, HiLine *l);  /* 0: not wanted */
 void hires_line_done(Hires *h, int line, int screen, u32 hofs, u32 master_mode, u32 master_factor);

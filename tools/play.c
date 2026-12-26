@@ -158,6 +158,27 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "store %499s", a) == 1) { u8 *q = malloc(state_size(s)); u32 z = state_write(s, q); FILE *f = fopen(a, "wb"); fwrite(q, 1, z, f); fclose(f); free(q); }
         else if (sscanf(l, "load %499s", a) == 1) { u32 z; u8 *q = slurp(a, &z); int r = q ? state_read(s, q, z, 0) : -9; if (r) printf("state: %d\n", r); free(q); }
         else if (sscanf(l, "ds %499s", a) == 1) ds(a);
+        else if (sscanf(l, "beside %499s", a) == 1) {       /* both screens as the DS has them, and what the 2D layers have beside them, one below the other */
+            extern const HdSide *hires_last_side(Hires *, int, int); extern const HdRec *hires_last(Hires *, int, int, HdLine *);
+            enum { WW = SCREEN_W + 2 * SIDE }; static u32 z[WW * 400]; memset(z, 0, sizeof z);
+            for (int e = 0; e < 2; e++) for (y = 0; y < 192; y++) {
+                HdLine H; hires_last(h, e, y, &H); const HdSide *d = hires_last_side(h, e, y);
+                u32 *q = z + (H.screen * 200 + y) * WW;
+                for (x = 0; x < 256; x++) q[SIDE + x] = s->fb[H.screen][y * 256 + x];
+                if (d && d->on) for (int k = 0; k < 2; k++) for (x = 0; x < SIDE; x++) {
+                    u16 c = d->backdrop; int three = 0;
+                    for (int i = 0; i < d->nseq; i++) {
+                        int id = d->id[i]; if (!(d->wm[k] >> id & 1)) continue;
+                        if (id == 0 && d->is3d) { three = 1; continue; }
+                        u16 v = id == 4 ? (d->oprio[k][x] == d->pr[i] ? d->obj[k][x] : 0) : d->bg[id][k][x];
+                        if (v & 0x8000) { c = v; three = 0; break; }
+                    }
+                    u32 r = (c & 31) * 255 / 31, g = (c >> 5 & 31) * 255 / 31, bl = (c >> 10 & 31) * 255 / 31;
+                    q[k ? SIDE + 256 + x : x] = three ? 0xFFFF00FF : 0xFF000000 | r << 16 | g << 8 | bl;
+                }
+            }
+            png_write(a, z, WW, 392);
+        }
         else if (sscanf(l, "hd %499s", a) == 1) { x = -1; sscanf(l, "hd %*s %d", &x); for (y = 0; y < 3; y++) { step(); draw(due); } hd(a, x); }
         else if (sscanf(l, "set %499s %d", a, &x) == 2) {
 #define S(name, where) if (!strcmp(a, name)) where = x;

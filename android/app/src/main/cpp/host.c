@@ -1007,6 +1007,9 @@ FN(void, keys)(JNIEnv *e, jclass k, jint mask) {
 /* For screens from the next setSurface on: pictures straight to the display (direct.h). */
 FN(void, direct)(JNIEnv *e, jclass k, jboolean on) { atomic_store(&opt_direct, on); }
 FN(void, touch)(JNIEnv *e, jclass k, jboolean down, jint x, jint y) {
+    Hires *hi = atomic_load(&hires);
+    float across = hi && atomic_load(&opt_fit) ? hires_across(hi, 1) : 1;      /* where the picture is stretched over the display, so are its places */
+    if (across > 1) x = (jint)floorf(((float)x - 127.5f) / across + 128);
     x = x < 0 ? 0 : x > 255 ? 255 : x; y = y < 0 ? 0 : y > 191 ? 191 : y;
     u32 now = (down ? 1u << 31 : 0) | (u32)x << 8 | (u32)y, was = atomic_exchange(&in_touch, now);
     if (down && !(was >> 31)) atomic_store(&in_tap, now);

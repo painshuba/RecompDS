@@ -64,9 +64,9 @@ static void bg0_3d(Nds *s, const u8 *io, int line, Layer *L, u8 *alpha) {
 
 /* One map entry and one row of the tile it names per 8 pixels, not per pixel. The row (8 bytes at 256
  * colours, 4 at 16) is aligned and so never leaves its 16 KB block. */
-static void text_bg(Nds *s, int engine, const u8 *io, u32 dispcnt, int bg, int line, Layer *L) {
+static void text_bg(Nds *s, int engine, const u8 *io, u32 dispcnt, int bg, int line, Layer *L, int from, u32 width) {
     u16 cnt = rd16v(io + 8 + 2 * bg);
-    u32 hofs = rd16v(io + 0x10 + 4 * bg) & 0x1FF, vofs = rd16v(io + 0x12 + 4 * bg) & 0x1FF;
+    u32 hofs = (rd16v(io + 0x10 + 4 * bg) + (u32)from) & 0x1FF, vofs = rd16v(io + 0x12 + 4 * bg) & 0x1FF;
     u32 charbase = ((cnt >> 2) & 15) * 0x4000u, scrbase = ((cnt >> 8) & 31) * 0x800u;
     if (engine == 0) { charbase += ((dispcnt >> 24) & 7) * 0x10000u; scrbase += ((dispcnt >> 27) & 7) * 0x10000u; }
     int bpp8 = (cnt >> 7) & 1, size = cnt >> 14;
@@ -76,14 +76,14 @@ static void text_bg(Nds *s, int engine, const u8 *io, u32 dispcnt, int bg, int l
     u32 py = ((u32)line + vofs) & hmask;
     u32 map_row = scrbase + ((py & 255) >> 3) * 64, map_blk_row = (py >> 8) * ((size & 1) ? 2 : 1);
     const u8 *palp = s->pal + engine * 0x400;
-    for (u32 x = 0; x < SCREEN_W;) {
+    for (u32 x = 0; x < width;) {
         u32 px = (x + hofs) & wmask;
         u32 eoff = map_row + ((px >> 8) + map_blk_row) * 0x800 + ((px & 255) >> 3) * 2;
         u16 e = vhalf(s, engine, 0, eoff);
         u32 ty = py & 7, t0 = px & 7, tile = e & 0x3FF;
         if (e & 0x800) ty = 7 - ty;
         u32 n = 8 - t0;
-        if (x + n > SCREEN_W) n = SCREEN_W - x;
+        if (x + n > width) n = width - x;
         int hf = (e & 0x400) != 0;
         if (bpp8) {
             const u8 *row = vptr(engine, 0, charbase + tile * 64 + ty * 8);
@@ -157,12 +157,13 @@ int gpu2d_skip_line(Nds *s, int engine, int line) {
 
 /* type: 1 affine (8-bit map entries), 2 extended (16-bit entries, or a bitmap when BGxCNT.7 is set),
  * 3 the large 512x1024 / 1024x512 bitmap of mode 6 (BG2, engine A) */
-static void affine_bg(Nds *s, int engine, const u8 *io, u32 dispcnt, int bg, int line, Layer *L, int type) {
+static void affine_bg(Nds *s, int engine, const u8 *io, u32 dispcnt, int bg, int line, Layer *L, int type, int from, int width) {
     u16 cnt = rd16v(io + 8 + 2 * bg);
     const u8 *p = io + (bg == 2 ? 0x20 : 0x30);
     s32 pa = (s16)rd16v(p), pb = (s16)rd16v(p + 2), pc = (s16)rd16v(p + 4), pd = (s16)rd16v(p + 6);
     const BgRef *r = &s->bgref[engine][bg - 2];
     s32 x0 = r->v[0] + pb * (line - r->line[0]), y0 = r->v[1] + pd * (line - r->line[1]);
+    x0 += pa * from; y0 += pc * from;
     int size = cnt >> 14, wrap = (cnt >> 13) & 1;
     u32 charbase = ((cnt >> 2) & 15) * 0x4000u, scrbase = ((cnt >> 8) & 31) * 0x800u;
     if (engine == 0) { charbase += ((dispcnt >> 24) & 7) * 0x10000u; scrbase += ((dispcnt >> 27) & 7) * 0x10000u; }
@@ -173,7 +174,7 @@ static void affine_bg(Nds *s, int engine, const u8 *io, u32 dispcnt, int bg, int
         u32 base = ((cnt >> 8) & 31) * 0x4000u;         /* 16 KB steps, without DISPCNT's 64 KB ones */
         int direct = (cnt >> 2) & 1;
         if (type == 3) { w = (size & 1) ? 1024 : 512; hgt = (size & 1) ? 512 : 1024; base = 0; direct = 0; }
-        for (int x = 0; x < SCREEN_W; x++) {
+        for (int x = 0; x < width; x++) {
             s32 tx = (x0 + pa * x) >> 8, ty = (y0 + pc * x) >> 8;
             if (wrap) { tx &= w - 1; ty &= hgt - 1; }
             else if (tx < 0 || ty < 0 || tx >= w || ty >= hgt) { L->px[x] = 0; continue; }
@@ -188,7 +189,7 @@ static void affine_bg(Nds *s, int engine, const u8 *io, u32 dispcnt, int bg, int
         return;
     }
     int dim = 128 << size;
-    for (int x = 0; x < SCREEN_W; x++) {
+    for (int x = 0; x < width; x++) {
         s32 tx = (x0 + pa * x) >> 8, ty = (y0 + pc * x) >> 8;
         if (wrap) { tx &= dim - 1; ty &= dim - 1; }
         else if (tx < 0 || ty < 0 || tx >= dim || ty >= dim) { L->px[x] = 0; continue; }
@@ -213,14 +214,14 @@ static void affine_bg(Nds *s, int engine, const u8 *io, u32 dispcnt, int bg, int
 
 /* A background line. BGxCNT.6 turns the mosaic on: the layer is drawn for the first line of
  * each block of lines and the first pixel of each block of columns is repeated (MOSAIC 0-7). */
-static void bg_line(Nds *s, int engine, const u8 *io, u32 dispcnt, int bg, int type, int line, Layer *L) {
+static void bg_line(Nds *s, int engine, const u8 *io, u32 dispcnt, int bg, int type, int line, Layer *L, int from, int width) {
     u16 cnt = rd16v(io + 8 + 2 * bg), mos = rd16v(io + 0x4C);
     u32 mh = (mos & 15) + 1u, mv = ((mos >> 4) & 15) + 1u;
     int mosaic = (cnt & 0x40) && (mh > 1 || mv > 1);
     if (mosaic) line -= (int)((u32)line % mv);
-    if (type == 0) text_bg(s, engine, io, dispcnt, bg, line, L);
-    else affine_bg(s, engine, io, dispcnt, bg, line, L, type);
-    if (mosaic && mh > 1) for (u32 x = 0; x < SCREEN_W; x++) L->px[x] = L->px[x - x % mh];
+    if (type == 0) text_bg(s, engine, io, dispcnt, bg, line, L, from, (u32)width);
+    else affine_bg(s, engine, io, dispcnt, bg, line, L, type, from, width);
+    if (mosaic && mh > 1) for (u32 x = 0; x < (u32)width; x++) L->px[x] = L->px[x - x % mh];
 }
 
 static const u8 obj_w[3][4] = {{8, 16, 32, 64}, {16, 32, 32, 64}, {8, 8, 16, 32}};
@@ -233,10 +234,11 @@ typedef struct {
     u8 eva[SCREEN_W];           /* that alpha as a coefficient of 1..16 */
     u8 win[SCREEN_W];           /* inside the OBJ window */
     u32 prios;                  /* the priorities some pixel may have */
+    int beyond;                 /* a sprite reaches out of the screen, or is just beside it */
 } ObjLine;
 
 /* Returns whether any sprite pixel is semi-transparent (blends with what is behind it). */
-static int objects(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, ObjLine *o) {
+static int objects(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, ObjLine *o, int from, int width) {      /* columns from `from` on */
     const u8 *oam = s->oam + engine * 0x400;
     int map1d = (dispcnt >> 4) & 1;
     u32 bound = 32u << ((dispcnt >> 20) & 3);
@@ -245,7 +247,7 @@ static int objects(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, ObjL
     u32 omh = ((mos >> 8) & 15) + 1u, omv = ((mos >> 12) & 15) + 1u;
     int any_semi = 0;
     memset(o->col, 0, sizeof o->col); memset(o->prio, 4, sizeof o->prio); memset(o->semi, 0, sizeof o->semi);
-    memset(o->eva, 0, sizeof o->eva); memset(o->win, 0, sizeof o->win); o->prios = 0;
+    memset(o->eva, 0, sizeof o->eva); memset(o->win, 0, sizeof o->win); o->prios = 0; o->beyond = 0;
     for (int i = 127; i >= 0; i--) {
         u16 a0 = rd16v(oam + i * 8), a1 = rd16v(oam + i * 8 + 2), a2 = rd16v(oam + i * 8 + 4);
         int affine = (a0 >> 8) & 1;
@@ -261,8 +263,10 @@ static int objects(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, ObjL
          * shows at the top as well (GBATEK, OBJ Vertical Wrap) */
         int ly = (line - (a0 & 0xFF)) & 0xFF;
         if (ly >= bh) continue;
-        int x = a1 & 0x1FF; if (x >= 256) x -= 512;
-        if (x + bw <= 0 || x >= SCREEN_W) continue;
+        int x = a1 & 0x1FF; if (x >= 256 + (from > 0 ? width : 0)) x -= 512;
+        x -= from;
+        o->beyond |= (x < 0 && x + bw > -SIDE) || x + bw > SCREEN_W || (x < SIDE + SCREEN_W - 512);
+        if (x + bw <= 0 || x >= width) continue;
         int mosaic = (a0 & 0x1000) != 0;
         if (mosaic) { ly -= (int)((u32)line % omv); if (ly < 0) ly = 0; }
         int bpp8 = (a0 >> 13) & 1;
@@ -275,9 +279,9 @@ static int objects(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, ObjL
         }
         for (int sx = 0; sx < bw; sx++) {
             int px = x + sx;
-            if (px < 0 || px >= SCREEN_W) continue;
+            if (px < 0 || px >= width) continue;
             int mx = sx;
-            if (mosaic) { mx -= (int)((u32)px % omh); if (mx < 0) mx = 0; }    /* blocks are aligned to the screen */
+            if (mosaic) { mx -= (int)((u32)(px + from + 512) % omh); if (mx < 0) mx = 0; }    /* blocks are aligned to the screen */
             int tx, ty;
             if (affine) {
                 s32 cx = mx - bw / 2, cy = ly - bh / 2;
@@ -407,7 +411,7 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
     int bgmode = dispcnt & 7;
     Layer bgs[4];
     u8 a3d[SCREEN_W];
-    int en[4] = {0, 0, 0, 0};
+    int en[4] = {0, 0, 0, 0}, types[4] = {0, 0, 0, 0};
     int is3d = engine == 0 && (dispcnt & 8) && (dispcnt & 0x100);
     HdRec *rec;
     HdLine *H = s->hi ? hires_hd_line(s->hi, engine, line, &rec) : 0;
@@ -420,12 +424,12 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
         if (i == 3) type = (bgmode == 1 || bgmode == 2) ? 1 : (bgmode >= 3 && bgmode <= 5) ? 2 : 0;
         if (i == 2) type = (bgmode == 2 || bgmode == 4) ? 1 : (bgmode == 5) ? 2 : 0;
         if (bgmode == 6) { if (i != 0 && !(i == 2 && engine == 0)) continue; if (i == 2) type = 3; }
-        bg_line(s, engine, io, dispcnt, i, type, line, &bgs[i]);
-        en[i] = 1;
+        bg_line(s, engine, io, dispcnt, i, type, line, &bgs[i], 0, SCREEN_W);
+        en[i] = 1; types[i] = type;
     }
     ObjLine obj;
     int objon = (dispcnt >> 12) & 1, any_semi = 0;
-    if (objon) any_semi = objects(s, engine, io, dispcnt, line, &obj);
+    if (objon) any_semi = objects(s, engine, io, dispcnt, line, &obj, 0, SCREEN_W);
     /* windows: per pixel, which layers (bits 0-3 BG, 4 OBJ) and whether effects (5) are on there */
     u8 wmask[SCREEN_W];
     u32 winen = (dispcnt >> 13) & 7;
@@ -458,6 +462,44 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
     for (int pr = 0; pr < 4; pr++) {
         if (objon && obj.prios >> pr & 1) { seq_id[nseq] = 4; seq_pr[nseq++] = pr; }
         for (int i = 0; i < 4; i++) if (en[i] && bgprio[i] == pr) { seq_id[nseq] = i; seq_pr[nseq++] = pr; }
+    }
+    HdSide *D = H ? hires_side(s->hi, engine, line) : 0;
+    if (D) {            /* what is beside the screen */
+        D->on = 1; D->is3d = (u8)is3d; D->backdrop = backdrop & 0x7FFF; D->wm[0] = wmask[4]; D->wm[1] = wmask[SCREEN_W - 5];      /* some games hide the outermost columns, which a DS's frame covers */
+        Layer far;
+        for (int i = 0; i < 4; i++) {
+            D->kind[i] = 0;
+            if (!en[i] || (i == 0 && is3d)) continue;
+            u16 cnt = rd16v(io + 8 + 2 * i);
+            D->kind[i] = types[i] ? 2 : 1; D->cnt[i] = cnt; D->again[i] = 0;
+            if (types[i]) {
+                D->at[i] = (s16)(s->bgref[engine][i - 2].v[0] >> 8); D->down[i] = (s16)((s->bgref[engine][i - 2].v[1] >> 8) - s->bgref[engine][i - 2].line[1]);
+                D->round[i] = (cnt & 0x2000) && (types[i] == 2 && (cnt & 0x80) ? (cnt >> 14) == 1 : (cnt >> 14) <= 1);
+            } else { D->at[i] = (s16)(rd16v(io + 0x10 + 4 * i) & 0x1FF); D->down[i] = (s16)(rd16v(io + 0x12 + 4 * i) & 0x1FF); D->round[i] = !(cnt & 0x4000); }
+            int same = 1;
+            for (int x = 1; x < SCREEN_W; x++) same &= bgs[i].px[x] == bgs[i].px[0];
+            if (same) D->again[i] = 0x80;       /* one colour, which tells nothing */
+            else if (D->round[i]) for (int k = 0; k < 5; k++) {
+                const int by = 8 << k; const u16 *px = bgs[i].px; int not = 0;
+                for (int x = 0; x + by < SCREEN_W; x++) not += px[x] != px[x + by];
+                D->again[i] |= (u8)((not <= 3) << k);
+            }
+            for (int k = 0; k < 2; k++) { bg_line(s, engine, io, dispcnt, i, types[i], line, &far, k ? SCREEN_W : -SIDE, SIDE); memcpy(D->bg[i][k], far.px, SIDE * 2); }
+            memcpy(D->in[i][0], bgs[i].px, SIDE_IN * 2); memcpy(D->in[i][1], bgs[i].px + SCREEN_W - SIDE_IN, SIDE_IN * 2);
+        }
+        u32 prios = 0;
+        for (int k = 0; k < 2; k++) {
+            if (!objon || !obj.beyond) { memset(D->obj[k], 0, sizeof D->obj[k]); continue; }
+            ObjLine o;
+            objects(s, engine, io, dispcnt, line, &o, k ? SCREEN_W : -SIDE, SIDE);
+            prios |= o.prios;
+            memcpy(D->obj[k], o.col, SIDE * 2); memcpy(D->oprio[k], o.prio, SIDE); memcpy(D->osemi[k], o.semi, SIDE); memcpy(D->oeva[k], o.eva, SIDE);
+        }
+        D->nseq = 0;
+        for (int pr = 0; pr < 4; pr++) {
+            if (prios >> pr & 1) { D->id[D->nseq] = 4; D->pr[D->nseq++] = (u8)pr; }
+            for (int i = 0; i < 4; i++) if (en[i] && bgprio[i] == pr) { D->id[D->nseq] = (u8)i; D->pr[D->nseq++] = (u8)pr; }
+        }
     }
     if (H) {            /* the two front-most 2D layers of each pixel, and where the 3D layer lies among them: the remastered picture puts its own 3D in */
         H->is3d = (u8)is3d; H->effect = (u8)effect; H->eva = (u8)eva; H->evb = (u8)evb; H->ey = (u8)ey; H->bldcnt = bldcnt;
@@ -581,7 +623,7 @@ void gpu2d_render_line(Nds *s, int engine, int line, u32 *out) {
     int on = (s->powcnt1 & 1) && (s->powcnt1 & (engine ? 0x200 : 0x2));
     HdRec *rec;
     HdLine *H = s->hi ? hires_hd_line(s->hi, engine, line, &rec) : 0;
-    if (H) { memset(H, 0, sizeof *H); H->screen = (u8)(out >= s->fb[1]); }
+    if (H) { memset(H, 0, sizeof *H); H->screen = (u8)(out >= s->fb[1]); HdSide *D = hires_side(s->hi, engine, line); if (D) D->on = 2; }
     if (!on) { if (H) { H->mb = 2; H->mf = 16; memset(rec, 0, SCREEN_W * sizeof *rec); } for (int x = 0; x < SCREEN_W; x++) out[x] = 0xFF000000u; return; }
     int dmode = (dispcnt >> 16) & (engine ? 1 : 3);
     int cap = engine == 0 && capture_covers(s, line);

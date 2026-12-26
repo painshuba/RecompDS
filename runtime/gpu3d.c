@@ -11,6 +11,7 @@
 #include <string.h>
 #include "nds.h"
 #include "workers.h"
+#include "hires.h"
 
 /* parameters + 1 per command (GBATEK "DS 3D I/O Map"); 0: not a command, ignored */
 static const u8 np1[128] = {
@@ -379,8 +380,9 @@ static void normal(Gpu3d *g, u32 p) {
 }
 
 /* ---- tests ------------------------------------------------------------------------------- */
-/* BOX_TEST: does any face of the box reach into the view volume? */
-static int box_test(Gpu3d *g, const u32 *p) {
+/* BOX_TEST: does any face of the box reach into the view volume? Games ask to leave out what is not seen; in widescreen more is, so the volume is as wide as
+ * the picture. reach: half of that in DS pixels, 128 for the DS's own. */
+static int box_test(Gpu3d *g, const u32 *p, int reach) {
     s32 x = (s16)p[0], y = (s16)(p[0] >> 16), z = (s16)p[1];
     s32 w = (s16)(p[1] >> 16), h = (s16)p[2], d = (s16)(p[2] >> 16);
     G3dClipVtx c[8];
@@ -388,7 +390,7 @@ static int box_test(Gpu3d *g, const u32 *p) {
     for (int i = 0; i < 8; i++) {
         s32 o[4];
         xform(clip_mtx(g), x + ((i & 1) ? w : 0), y + ((i & 2) ? h : 0), z + ((i & 4) ? d : 0), 0x1000, o);
-        c[i].x = o[0]; c[i].y = o[1]; c[i].z = o[2]; c[i].w = o[3];
+        c[i].x = reach > 128 ? (s32)((s64)o[0] * 128 / (reach + 4)) : o[0]; c[i].y = o[1]; c[i].z = o[2]; c[i].w = o[3];
         if (inside(&c[i])) return 1;
     }
     static const u8 face[6][4] = {{0, 1, 3, 2}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 3, 7, 5}};
@@ -484,7 +486,7 @@ static void execute(Nds *s, u8 cmd, const u32 *p) {
     case 0x41: break;                   /* END_VTXS does nothing on the hardware */
     case 0x50: g->swap_next = p[0] & 3; g->halted = 1; break;
     case 0x60: g->viewport = p[0]; break;
-    case 0x70: g->gxstat = (g->gxstat & ~2u) | (u32)box_test(g, p) << 1; break;
+    case 0x70: g->gxstat = (g->gxstat & ~2u) | (u32)box_test(g, p, s->hi ? hires_reach(s->hi) : 128) << 1; break;
     case 0x71:
         g->vx = (s16)p[0]; g->vy = (s16)(p[0] >> 16); g->vz = (s16)p[1];   /* overwrites the vertex */
         xform(clip_mtx(g), g->vx, g->vy, g->vz, 0x1000, g->pos_result);

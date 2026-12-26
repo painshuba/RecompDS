@@ -54,6 +54,7 @@ typedef struct {
     int has3d;
     const HdRec (*rec)[SCREEN_H][SCREEN_W];
     const HdLine (*line)[SCREEN_H];
+    const HdSide (*beside)[SCREEN_H];
     int turns;                  /* the 3D is on one screen and the other in turn, frame by frame, and the other shows a small copy of its last one */
 } HdSnap;
 
@@ -98,6 +99,10 @@ void scene_step(float frames);                           /* how much time the ne
 void scene_view(int which);                              /* the view of the next picture, 0 or 1, each followed by itself */
 void mesh_build(const Geo *g, u32 disp3dcnt, const HdSettings *set, Mesh *m);
 
+/* hd_side.c: what a screen shows beside the DS's own columns. three: whether its 3D goes on there, bit 0 as it has been, bit 1 in this picture. Fills the notes for them (left, right), and
+ * gives how far the picture is to be stretched over the display instead: 0 not at all, 1 fully. */
+float side_read(const HdSnap *n, int engine, int screen, int three, HdRec out[SCREEN_H][2 * SIDE]);
+
 /* hd_gl.c: everything on the drawing thread, in a context of its own that shares its textures with hires_gl.c's. Each call that draws leaves
  * its own context current. */
 int hdgl_open(void *display, void *config, void *share);        /* 0 when it works */
@@ -107,6 +112,7 @@ int hdgl_layer(HdSnap *n, const HdSettings *set, int screen, int w, int h, int a
 typedef struct { u32 tex; int w, h; } HdPicture;                    /* its first row is the top one */
 int hdgl_screen(const HdSnap *n, const HdSettings *set, int screen, int w, int h);      /* 0 when it failed */
 HdPicture hdgl_picture(int screen);
+float hdgl_across(int screen);                           /* how much wider than high a DS pixel is in it: 1, or more where it is stretched over the display */
 double hdgl_spent(void);                                /* the chip's time since the last call, in ms */
 s64 hdgl_began(void);                                   /* when the chip was given the first of what was drawn since the last call; 0: nothing */
 const Mesh *hdgl_mesh(void);                            /* for the tools: the last scene */

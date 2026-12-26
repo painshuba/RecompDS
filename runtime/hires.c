@@ -61,7 +61,7 @@ typedef struct {
     /* for the remastered picture, instead of what lines[] is about */
     int bare;                       /* fb is without the 3D layer */
     int hd, turns, side;            /* turns: see HdSnap; side: the screen with the 3D */
-    HdRec rec[2][H][W]; HdLine line[2][H];
+    HdRec rec[2][H][W]; HdLine line[2][H]; HdSide beside[2][H];
     HdTex *hdt[HPOLYS];             /* by the list's polygons */
 } Shot;
 
@@ -112,6 +112,9 @@ struct Hires {
     struct { u32 geo; int n, gpu, textures; u16 disp3d; u8 regs[0x100]; u32 texver[TEXPG], palver[PALPG]; } have;
     u32 last_frame, last_geo; float last_t; HiresOptions last_o; HiresImage last_img[2]; int fresh;
     atomic_int fps3d, pct;
+    atomic_int wide;                /* half of how wide the remastered picture is, in DS pixels: over 128, what is beside the screen is noted */
+    atomic_int wider;               /* bit by screen: which of them */
+    atomic_int across[2];           /* hires_across, in thousandths */
     atomic_int plain;               /* bit by screen: shown as the DS has it, when it has no 3D */
     atomic_int hd;                  /* the remastered picture: 0 not tried, 1 works, -1 does not */
     HdGeo *hg; u32 hg_list, hg_frame; double hd_at, hd_next; int hd_side, hd_there[2]; double hd_ms;     /* the scene put together last; when it was; the screen it was on */
@@ -152,6 +155,7 @@ int hires_no_need(Hires *h, u32 frame) {        /* one in 32 is drawn all the sa
     return h->hd_want && atomic_load(&h->hd) > 0 && !needs && !hires_whole && (frame & 31);
 }
 s64 hires_began(Hires *h) { return atomic_load(&h->hd) > 0 ? hdgl_began() : 0; }
+float hires_across(Hires *h, int i) { int k = atomic_load(&h->across[i & 1]); return k > 1000 ? (float)k / 1000 : 1; }
 int hires_remastered(Hires *h) { return atomic_load(&h->hd); }
 
 void hires_polygon(Hires *h, const HiVertex *v, int n, u32 id, u32 attr, u32 tex, u32 pltt, u32 view, int shown, const s32 *proj, const s32 *pos) {
@@ -270,8 +274,11 @@ HdLine *hires_hd_line(Hires *h, int e, int y, HdRec **rec) {
     *rec = c->rec[e][y];
     return &c->line[e][y];
 }
+HdSide *hires_side(Hires *h, int e, int y) { Shot *c = h->cur; return c && c->hd && atomic_load(&h->wider) >> c->line[e][y].screen & 1 ? &c->beside[e][y] : 0; }        /* its line's screen is set before */
+int hires_reach(Hires *h) { int w = h->hd_want ? atomic_load(&h->wide) : 0; return w > 128 ? w : 128; }
 int hires_hd_plain(Hires *h, int screen) { return atomic_load(&h->plain) >> screen & 1; }
 const HdRec *hires_last(Hires *h, int e, int y, HdLine *l) { const Shot *c = h->shot[h->frame % NSHOT]; if (!c->hd) return 0; *l = c->line[e][y]; return c->rec[e][y]; }      /* for the tools */
+const HdSide *hires_last_side(Hires *h, int e, int y) { const Shot *c = h->shot[h->frame % NSHOT]; return c->hd && atomic_load(&h->wide) > 128 ? &c->beside[e][y] : 0; }
 int hires_line(Hires *h, int y, HiLine *l) {
     Shot *c = h->cur;
     if (!c || !c->geo || c->hd) return 0;
@@ -1023,7 +1030,7 @@ static HdSnap snap_of(Hires *h, const Shot *S, const Geo *a, const Geo *b, float
     if (a && b) at = (double)a->first + (double)t * (double)(b->first - a->first);
     double step = at - h->hd_at;
     h->hd_next = at;
-    return (HdSnap){h->rd_frame, h->hg, a ? h->hg_list : 0, step < 0 || step > 4 ? 1 : (float)step, S->regs, S->disp3d, S->tex + 0x40000, S->has3d && a, S->rec, S->line, S->turns};
+    return (HdSnap){h->rd_frame, h->hg, a ? h->hg_list : 0, step < 0 || step > 4 ? 1 : (float)step, S->regs, S->disp3d, S->tex + 0x40000, S->has3d && a, S->rec, S->line, S->beside, S->turns};
 }
 static int hd_layer(Hires *h, HdSnap *n, const HiresOptions *o, int screen, int ahead) {
     if (screen < 0 || o->view[screen][0] < 1 || o->view[screen][1] < 1) return 0;
@@ -1034,6 +1041,14 @@ static int hd_layer(Hires *h, HdSnap *n, const HiresOptions *o, int screen, int 
 static void hd_failed(Hires *h) { fprintf(stderr, "remastered picture: given up\n"); atomic_store(&h->hd, -1); }
 
 static int remastered(Hires *h, const Shot *S, const Geo *a, const Geo *b, float t, const HiresOptions *o, HiresImage out[2]) {
+    int reach = 128, wider = 0;
+    for (int i = 0; i < 2 && o->hd.wide; i++) {
+        int x = o->view[i][1] > 0 ? 96 * o->view[i][0] / o->view[i][1] + 1 : 0;
+        if (x > 130) wider |= 1 << i;
+        if (x > reach) reach = x;
+    }
+    atomic_store(&h->wider, wider);
+    atomic_store(&h->wide, reach > 220 ? 220 : reach < 131 ? 128 : reach);
     HdSnap n = snap_of(h, S, a, b, t);
     int ok = !n.has3d || hd_layer(h, &n, o, S->side, 0) >= 0;
     for (int i = 0; ok && i < 2; i++) {
@@ -1044,9 +1059,10 @@ static int remastered(Hires *h, const Shot *S, const Geo *a, const Geo *b, float
         if (!mine) for (int e = 0; e < 2; e++) more &= S->line[e][H / 2].screen != i || !S->line[e][H / 2].unnoted;
         if ((mine || more) && w > 0 && hh > 0) {
             ok = hdgl_screen(&n, &o->hd, i, w, hh);
+            atomic_store(&h->across[i], (int)(hdgl_across(i) * 1000));
             h->hd_there[i] = ok;
             out[i] = (HiresImage){0, 4, 2};
-        } else { memcpy(h->out[i], S->fb[i], sizeof S->fb[i]); out[i] = (HiresImage){h->out[i], 1, 0}; h->hd_there[i] = 0; }
+        } else { memcpy(h->out[i], S->fb[i], sizeof S->fb[i]); out[i] = (HiresImage){h->out[i], 1, 0}; h->hd_there[i] = 0; atomic_store(&h->across[i], 1000); }
     }
     if (S->side >= 0) h->hd_side = S->side;
     gl_current(h->gl);

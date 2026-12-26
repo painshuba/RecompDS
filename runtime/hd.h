@@ -24,6 +24,21 @@ typedef struct {
     u8 unnoted;                 /* nothing wants this line's pixels: its HdRecs are not filled in */
 } HdLine;
 
+/* What the 2D layers have beside the screen: as many columns more on each side, as the DS would show them if it were wider. */
+#define SIDE 48
+#define SIDE_IN 16              /* and as many inside it, next to the edge, to see whether it goes on */
+typedef struct {
+    u8 on, is3d, nseq, wm[2];   /* on: 1 there are layers here, 2 a plain picture, 0 it was not noted; wm: what the windows let through at the left and the right edge */
+    u8 id[8], pr[8];            /* the layers, front to back */
+    u8 kind[4];                 /* of a background: 0 not shown, 1 text, 2 affine or a bitmap */
+    u8 round[4];                /* its map is as wide as the screen: what is beside it is its other edge again */
+    u8 again[4];                /* bit k: this line repeats every 8 << k pixels; bit 7: it has one colour only */
+    u16 cnt[4]; s16 at[4], down[4];     /* BGxCNT, and how far it is scrolled */
+    u16 backdrop;
+    u16 bg[4][2][SIDE], in[4][2][SIDE_IN];      /* left, right, each from left to right; colour | 0x8000 */
+    u16 obj[2][SIDE]; u8 oprio[2][SIDE], osemi[2][SIDE], oeva[2][SIDE];
+} HdSide;
+
 enum { HD_TEX_ORIGINAL, HD_TEX_SMOOTH, HD_TEX_PAINTED };
 typedef struct {
     int scale;                  /* 1 to 4: 0.7, 1, 1.5 or 2 times the screen's own resolution */
