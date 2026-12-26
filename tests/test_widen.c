@@ -25,6 +25,12 @@ int main(void) {
     CHECK(r.nsite == 2 && has(&r, 0, 1) && has(&r, 2, -1), "a way out for each direction: %d places", r.nsite);
     own[7] = 0xE3550064; r = look(own, 12);                             /* 100 and not 192 */
     CHECK(!r.nsite, "a compare with 256 alone was changed");
+    /* a model on the ground of a world, about the point the camera looks at: d = |x - view.x|; d > r7: out; z > r8: out; z < -r9: out */
+    u32 box[] = {0xE59F2048, 0xE590105C, 0xE5923000, 0xE0414003, 0xE3540000, 0xB2644000, 0xE5901064, 0xE5923008, 0xE0416003, 0xE1540007, 0xCA000004, 0xE1560008, 0xCA000002, 0xE2699000, 0xE1560009, 0xAA000001, 0xE3A00001, 0xE12FFF1E, 0xE3A00000, 0xE12FFF1E, 0x021C309C};
+    #define BOX() (r = look(box, 20), r.seg->len = sizeof box, widen(&r, 9), r.nsite)
+    CHECK(BOX() == 1 && r.site[0].key == 0x02000024 && r.site[0].side == 3, "a box on the ground about the view: %d places", r.nsite);
+    const u32 z = box[12]; box[12] = 0xB2666000; CHECK(!BOX(), "a box about a person was made wide");       /* z made positive, too */
+    box[12] = z; box[14] = 0xE1A00000; CHECK(!BOX(), "a box with no near side was made wide");
     if (!bad) printf("ok: sprites that a game leaves out beside the screen are found\n");
     return bad;
 }
