@@ -65,10 +65,14 @@ static int ends(const HdSide *S, int bg, int k) {
 /* A frame before the 3D (a helmet, a cockpit) that sways with the player is drawn a little wider than the screen, and its map ends there at one column:
  * how many columns are there beside the screen, or -1 when it does not end like that. The last of them goes on. */
 static int brim(const HdSide *S, int bg, int k, int was) {
-    int rows = 0, there = 0, e = SIDE;
-    for (; e && !rows; e--) for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg]) rows += S[y].bg[bg][k][k ? e - 1 : SIDE - e] >> 15;
-    if (rows) e++;
-    if (e == SIDE || (!e && !was)) return -1;
+    int rows = 0, there = 0, e = 0;
+    for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg]) {     /* from outside in, and never again where one line has something already */
+        const u16 *o = S[y].bg[bg][k]; int i = SIDE;
+        while (i > e && !(o[k ? i - 1 : SIDE - i] & 0x8000)) i--;
+        if (i > e) { e = i; rows = 1; } else if (e && o[k ? e - 1 : SIDE - e] & 0x8000) rows++;
+        if (e == SIDE) return -1;
+    }
+    if (!e && !was) return -1;
     for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg]) there += S[y].in[bg][k][k ? SIDE_IN - 1 : 0] >> 15;
     return there >= 24 && (!e || rows * 3 >= there * 2) ? e : -1;
 }
