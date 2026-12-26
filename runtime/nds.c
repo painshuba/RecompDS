@@ -106,6 +106,8 @@ static void map_mirror(Cpu *c, u32 start, u32 end, u32 period, u32 off, u8 *mem,
     for (u32 base = start; base < end; base += period) map_pages(c, base + off, size, mem, 1, rw8);
 }
 
+static void map_vram(Nds *s);
+static void map_tcm(Nds *s);
 void nds_remap(Nds *s) {
     Cpu *a9 = &s->arm9, *a7 = &s->arm7;
     for (int k = 0; k < 2; k++) {
@@ -127,7 +129,21 @@ void nds_remap(Nds *s) {
     if (sw7) map_mirror(a7, 0x03000000, 0x03800000, sw7n, 0, sw7, sw7n, 1);
     else map_mirror(a7, 0x03000000, 0x03800000, 0x10000, 0, s->wram7, 0x10000, 1);
     map_mirror(a7, 0x03800000, 0x04000000, 0x10000, 0, s->wram7, 0x10000, 1);
-    /* VRAM */
+    map_vram(s);
+    map_tcm(s);
+}
+/* Games move VRAM banks about several times a frame: only that part of the tables is made anew then, not all 3 MB of them. */
+static void remap_vram(Nds *s) {
+    enum { FIRST = 0x06000000 >> PAGE_SHIFT, MANY = 0x01000000 >> PAGE_SHIFT };
+    for (int k = 0; k < 2; k++) {
+        Cpu *c = k ? &s->arm7 : &s->arm9;
+        memset(c->rp + FIRST, 0, MANY * sizeof *c->rp); memset(c->wp + FIRST, 0, MANY * sizeof *c->wp); memset(c->wp8 + FIRST, 0, MANY * sizeof *c->wp8);
+    }
+    map_vram(s);
+    if ((s->arm9.cp15_ctrl & (1u << 16)) && s->arm9.cp15_dtcm >= 0x05F00000 && s->arm9.cp15_dtcm < 0x07000000) map_tcm(s);        /* it lies over the VRAM, which nobody does */
+}
+static void map_vram(Nds *s) {
+    Cpu *a9 = &s->arm9, *a7 = &s->arm7;
     memset(abg, 0, sizeof abg); memset(bbg, 0, sizeof bbg); memset(aobj, 0, sizeof aobj); memset(bobj, 0, sizeof bobj);
     memset(vram_texslot, 0, sizeof vram_texslot); memset(vram_texpal, 0, sizeof vram_texpal); memset(vram_extpal, 0, sizeof vram_extpal);
     for (int b = 0; b < 9; b++) {
@@ -157,6 +173,9 @@ void nds_remap(Nds *s) {
         case R_BOBJEXT: vram_extpal[3][0] = m; break;
         }
     }
+}
+static void map_tcm(Nds *s) {
+    Cpu *a9 = &s->arm9;
     /* TCM (ARM9): ITCM mirrored below 32 MB, DTCM at its base; both override the rest */
     if (a9->cp15_ctrl & (1u << 18)) {
         u32 isize = 512u << ((a9->cp15_itcm >> 1) & 0x1F);
@@ -521,9 +540,9 @@ static u32 io_read32(Nds *s, int cpu, u32 a) {
 }
 
 static void vramcnt_write(Nds *s, int idx, u8 v) {
-    if (idx == 7) { s->wramcnt = v & 3; nds_remap(s); return; }
+    if (idx == 7) { if (s->wramcnt != (v & 3)) { s->wramcnt = v & 3; nds_remap(s); } return; }
     int b = idx < 7 ? idx : idx - 1;
-    if (s->vramcnt[b] != v) { s->vramcnt[b] = v; nds_remap(s); }
+    if (s->vramcnt[b] != v) { s->vramcnt[b] = v; remap_vram(s); }
 }
 
 static void debug_char(Nds *s, int ch) {
