@@ -296,7 +296,8 @@ static void plain_sides(const HdSnap *n, const HdRec (*rec)[SCREEN_W], int scree
     /* once black, black for as long as the scene is there */
     if (fresh) mem[screen].uneven = even ? 0 : 10; else if (mem[screen].uneven < 10) mem[screen].uneven = even ? 0 : mem[screen].uneven + 1;
     const int black = mem[screen].uneven >= 10;
-    const u16 one[2] = {most_there(rec, screen, 0, fresh), most_there(rec, screen, 1, fresh)};
+    u16 one[2] = {most_there(rec, screen, 0, fresh), most_there(rec, screen, 1, fresh)};
+    if (one[0] != one[1]) one[0] = one[1] = 0;          /* two sides of different colours are no frame */
     for (int y = 0; y < SCREEN_H; y++) for (int k = 0; k < 2; k++) {
         const HdRec v = black || (!even && !own[k][y].pos3d) ? (HdRec){one[k], 0, 5, 5, 3, 0} : own[k][y];
         HdRec *o = out[y] + (k ? 2 * SIDE - wide : 0);
@@ -516,7 +517,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             }
             const int b = edge->id1;             /* a level that ends at the edge for want of its next tiles */
             const int film = !three && D->is3d && !edge->pos3d && (edge->fl & HD_SOLID3D) && side_sheet[screen][k][y];           /* a film, or a picture, that the 3D shows */
-            const int late = written_now && b < 4 && (edge->pos3d || !(three && (edge->fl & HD_SOLID3D))) && !lays[e][b].ok[k] && rim[b][k] < 0 && !flat[b][k][y] && !strip[b][y] && !D->round[b];
+            const int late = b < 4 && (edge->pos3d || !(three && (edge->fl & HD_SOLID3D))) && !lays[e][b].ok[k] && rim[b][k] < 0 && !flat[b][k][y] && !strip[b][y] && !D->round[b];
             bad[k] += film || late || (hole * 2 > SIDE && (written_now || bare || (mosaic && edge->id1 == 4)));
         }
     }
