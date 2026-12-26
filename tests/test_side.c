@@ -46,6 +46,7 @@ static u16 sky(int x, int y) { (void)x; return (u16)(0x8000 | (y / 12) << 10 | 0
 static u16 half(int x, int y) { return x < 264 ? (y > 130 ? 0x8210 + (x * 5 + y * 3) % 7 : 0) : 0; }
 static u16 box(int x, int y) { return y > 140 && y < 180 ? ((x > 60 && x < 90) ? 0xFFFF : 0x8421) : 0; }
 static u16 clouds(int x, int y) { int u = (x + y / 40 * 90) % 256; return u < 60 && y % 40 < 14 ? 0xFFFF : 0; }
+static u16 helmet(int x, int y) { return y > 140 && ((x >= 117 && x < 160) || (x >= 350 && x < 395)) ? (u16)(0x8000 | (y / 9 * 0x421)) : 0; }      /* seen from 128 on: 11 columns more on each side than the screen */
 /* a window that shows the front layer from x1(y) to x2(y), and nothing of it elsewhere. miss: columns beside the screen that show other than what a wider DS would, let being how far off its edge may lie */
 static float mid, wide_;
 static float ring(int y, int k) { float q = wide_ * wide_ - ((float)y - 100) * ((float)y - 100); return 128 + (k ? 1.f : -1.f) * (q > 0 ? sqrtf(q) : 0); }
@@ -85,6 +86,9 @@ int main(void) {
     CHECK(count(1) > 500, "clouds that drift come round: %d", count(1));
     scene(); CHECK(show(panel, 0, 0, 0, 0, 1) == 0 && !count(1), "a panel over 3D that goes on: the 3D beside it");
     scene(); CHECK(show(screenful, 0, 0, 0, 0, 1) == 1, "a full picture over 3D is to fill the display");
+    scene(); CHECK(show(helmet, 0, 1, 0, 128, 1) == 0, "a helmet's corners before 3D change the picture's shape");
+    int gap = 0; for (int y = 141; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) gap += out[y][x].id1 != 1; CHECK(!gap && count(1) == 51 * 2 * SIDE, "a helmet's corners go on to the display's edge: %d are missing, %d", gap, count(1));
+    for (int i = 0; i < 24; i++) { show(helmet, 0, 1, 0, 128 + (i % 12 < 6 ? i % 6 : 6 - i % 6), 1); CHECK(count(1) == 51 * 2 * SIDE, "a helmet that sways: %d", count(1)); }
     /* a pattern that scrolls fast is no new scene each time, and one full screen after another changes at once */
     scene(); show(0, dots, 0, 0, 0, 0); int turns = 0; for (int i = 0; i < 100; i++) turns += show(0, dots, 0, 0, i * 5, 0) != 0; CHECK(!turns, "a pattern that scrolls changes its shape %d times", turns);
     /* a circle that closes and opens, and a wipe with teeth: they go on beside the screen as if it were wider */
