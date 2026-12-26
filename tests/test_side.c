@@ -96,6 +96,11 @@ int main(void) {
     for (int y = 0; y < SCREEN_H; y += 2) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){0x443, 0, 4, 5, 1, HD_SOLID3D};
     { HdSnap n = {.frame = now, .has3d = 1, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; side_read(&n, 0, 0, 3, out); }
     CHECK(count(4) == all / 2 && out[0][0].id1 == 4 && out[1][0].id1 != 4, "a tint of every other line: %d of %d", count(4), all / 2);
+    /* bars above and below made of sprites */
+    scene(); show(0, dots, 0, 0, 0, 0); now++;
+    for (int y = 0; y < SCREEN_H; y++) if (y < 16 || y > 175) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){0, 0, 4, 5, 3, 0};
+    { HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; side_read(&n, 0, 0, 0, out); }
+    CHECK(count(4) == 32 * 2 * SIDE, "bars of sprites go on: %d", count(4));
     /* a pattern that scrolls fast is no new scene each time, and one full screen after another changes at once */
     scene(); show(0, dots, 0, 0, 0, 0); int turns = 0; for (int i = 0; i < 100; i++) turns += show(0, dots, 0, 0, i * 5, 0) != 0; CHECK(!turns, "a pattern that scrolls changes its shape %d times", turns);
     /* a circle that closes and opens, and a wipe with teeth: they go on beside the screen as if it were wider */

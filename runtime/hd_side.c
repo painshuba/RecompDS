@@ -254,6 +254,15 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         for (int y = 0; y + 2 < SCREEN_H; y++) same += lined[y] == lined[y + 2] && lined[y] != lined[y + 1];
     }
     const int comb = some > 80 && same > 170;
+    /* bars of sprites from edge to edge */
+    static u8 bar[SCREEN_H]; memset(bar, 0, sizeof bar);
+    if (!over && !comb) for (int y = 0, from = 0; y <= SCREEN_H; y++) {
+        const HdRec *r = rec[y < SCREEN_H ? y : 0]; int x = 0;
+        if (y < SCREEN_H && r[0].id1 == 4) for (x = 4; x <= SCREEN_W; x += 4) if (r[x - (x == SCREEN_W)].id1 != 4 || r[x - (x == SCREEN_W)].c1 != r[0].c1 || r[x - (x == SCREEN_W)].fl != r[0].fl) break;
+        if (x > SCREEN_W) continue;
+        if (y - from >= 6) memset(bar + from, 1, (size_t)(y - from));
+        from = y + 1;
+    }
     int bad[2] = {0, 0}, framed = 0; const int all = 2 * SCREEN_H;
     for (int y = 0; y < SCREEN_H; y++) {
         const HdSide *D = &S[y];
@@ -272,7 +281,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                 int m = D->wm[k];
                 for (int w = 1; w >= 0; w--) if (D->won >> w & 1) { const float at = (float)(k ? SCREEN_W + x : x - SIDE) + .5f; if (at >= wins[e][w].x[0][y] && at < wins[e][w].x[1][y]) m = D->wi[w]; }
                 u16 c[2] = {D->backdrop, D->backdrop}; u8 id[2] = {5, 5}; int f = 0, ps = 16; u8 fl = (u8)(m >> 5 & 1);
-                if (over || (comb && lined[y])) { c[0] = edge->c1; id[0] = 4; f = 1; fl = (u8)((fl & 1) | (edge->fl & ~3)); }
+                if (over || bar[y] || (comb && lined[y])) { c[0] = edge->c1; id[0] = 4; f = 1; fl = (u8)((fl & 1) | (edge->fl & ~3)); }
                 for (int i = 0; i < D->nseq; i++) {
                     const int b = D->id[i];
                     if (!(m >> b & 1)) continue;
