@@ -46,6 +46,7 @@ static u16 sky(int x, int y) { (void)x; return (u16)(0x8000 | (y / 12) << 10 | 0
 static u16 half(int x, int y) { return x < 264 ? (y > 130 ? 0x8210 + (x * x / 13 + y * 3) % 7 : 0) : 0; }
 static u16 box(int x, int y) { return y > 140 && y < 180 ? ((x > 60 && x < 90) ? 0xFFFF : 0x8421) : 0; }
 static u16 clouds(int x, int y) { int u = (x + y / 40 * 90) % 256; return u < 60 && y % 40 < 14 ? 0xFFFF : 0; }
+static u16 seam(int x, int y) { int u = (x + 10 + 128) % 256 - 128, v = (y - 60) * 3; return u * u + v * v < 1600 ? 0xFFFF : 0; }
 static u16 helmet(int x, int y) { return y > 140 && ((x >= 117 && x < 160) || (x >= 350 && x < 395)) ? (u16)(0x8000 | (y / 9 * 0x421)) : 0; }      /* seen from 128 on: 11 columns more on each side than the screen */
 static int filled; static u16 tape[512];
 static u16 stream(int x, int y) { return y > 90 + (tape[x & 511] * 7 & 31) ? (u16)(0x8000 | tape[x & 511] * 29 + y / 8 * 3) : 0; }       /* a level of any length on a map of 512 columns */
@@ -122,6 +123,15 @@ int main(void) {
     { int off = 0; for (int y = 161; y < 178; y++) for (int x = 0; x < 2 * SIDE; x++) off += out[y][x].c1 != (chequers((x < SIDE ? x - SIDE : 256 + x - SIDE) + 17 * 4, y) & 0x7FFF); CHECK(!off, "a strip of chequers 17 columns apart goes on: %d are other", off); }
     scene(); show(clouds, sky, 0, 1, 0, 0); for (int i = 0; i < 90; i++) show(clouds, sky, 0, 1, i / 4, 0);
     CHECK(count(1) > 500, "clouds that drift come round: %d", count(1));
+    scene(); show(seam, sky, 0, 1, 0, 0); CHECK(count(1) > 300, "a cloud across the map's seam is cut at the screen's edge: %d", count(1));
+    /* clouds on a map that is scrolled further with every line, and a letter that waves */
+    for (int wave = 0; wave < 2; wave++) {
+        scene(); show(wave ? box : clouds, sky, 0, 1, 0, 0);
+        for (int y = 0; y < SCREEN_H; y++) side[0][y].at[1] = (s16)(wave ? 8 + 8 * sin(y / 9.) : 98 - y / 3);
+        now += 100; HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; side_read(&n, 0, 0, 0, out);
+        text = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) text += out[y][x].c1 == 0x7FFF && out[y][x].id1 == 1;
+        CHECK((text > 500) == !wave, "%s: %d", wave ? "what waves comes again" : "a sky laid over a curve is cut at the screen's edges", text);
+    }
     scene(); CHECK(show(panel, upright, 0, 0, 0, 0) == 0 && count(2) == all, "upright stripes behind a menu go on: %d of %d", count(2), all);
     scene(); show(stars, upright, 0, 0, 0, 0); CHECK(!count(1), "stars that may be anything come again: %d", count(1));
     for (int i = 0; i < 40; i++) { fell = -i / 3; show(stars, upright, 0, 0, -i / 3, 0); } CHECK(count(1) > 1500, "stars that drift aslant go on: %d", count(1));

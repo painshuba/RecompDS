@@ -44,6 +44,30 @@ static int goes_on(const HdSide *S, int bg, int k, int *clash) {
     if (rows < 6) return -1;
     return seam <= near * 2 + rows * 14 * 2 || hard * 12 <= rows;
 }
+/* A drawing that lies across the seam of a map as wide as the screen, as a cloud does on a sky that comes round: a part of it at each edge of the screen, which fit
+ * line by line, with a slanting outline there, and nothing round it. A bar from edge to edge has a straight one. */
+static int across_seam(const HdSide *S, int bg) {
+    int rows = 0, not = 0, clear = 0, slant[2] = {0, 0};
+    for (int y = 0; y < SCREEN_H; y++) {
+        const HdSide *D = &S[y]; if (D->on != 1 || !D->kind[bg]) continue;
+        const u16 *l = D->in[bg][0], *r = D->in[bg][1] + SIDE_IN - 1; const int a = l[0] >> 15, b = r[0] >> 15;
+        clear += !a && !b; rows += a && b; not += a != b || (a && apart(l[0], r[0]) > 12);
+        for (int k = 0; k < 2; k++) { int c = 0; for (int i = 0; i < SIDE_IN; i++) c += (k ? r[-i] : l[i]) >> 15; slant[k] += c && c < SIDE_IN; }
+    }
+    return rows >= 4 && clear > 90 && not * 4 <= rows && slant[0] > 2 && slant[1] > 2;
+}
+/* A sky laid over a curve: a map as wide as the screen that is scrolled further from line to line, always the same way. Where it comes round lies at another place
+ * in every line, on the screen for some, so it was drawn to come round. */
+static int curved(const HdSide *S, int bg) {
+    int lines = 0, way = 0, off = 0;
+    for (int y = 1; y < SCREEN_H; y++) if (S[y].on == 1 && S[y - 1].on == 1 && S[y].kind[bg] && S[y - 1].kind[bg]) {
+        const int d = (s8)(S[y].at[bg] - S[y - 1].at[bg]); lines++;
+        if (abs(d) > 4) off++; else way += d;
+    }
+    if (lines < 150 || off > 2 || abs(way) < 40) return 0;
+    for (int y = 1; y < SCREEN_H; y++) { const int d = (s8)(S[y].at[bg] - S[y - 1].at[bg]); off += abs(d) <= 4 && d * way < 0; }
+    return off <= 2;
+}
 /* the line is plain near that edge */
 static int plain(const u16 *in, int k) {
     const u16 *p = k ? in + SIDE_IN - 4 : in;
@@ -330,9 +354,10 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg]) clear += !(S[y].in[bg][0][0] & 0x8000) || !(S[y].in[bg][1][SIDE_IN - 1] & 0x8000);
         for (int k = 0; k < (clear > 8 ? 3 : 5); k++) pattern |= lines > 7 && again[k] * 10 >= lines * 9;
         if (before >> bg & 1 && !D->round[bg]) for (int k = 0; k < 2; k++) { rim[bg][k] = brim(S, bg, k, L->brim >> k & 1); if (rim[bg][k] > 0) L->brim |= (u8)(1 << k); }
+        const int seam = D->round[bg] && !pattern && (across_seam(S, bg) || curved(S, bg));
         for (int k = 0; k < 2; k++) {
             int clash, go = goes_on(S, bg, k, &clash), ok;
-            if (D->round[bg]) ok = pattern || L->goes > 1 || (moved && (go > 0 || (go < 0 && L->moved != 99))) || (go > 0 && stripes(S, bg, k));
+            if (D->round[bg]) ok = pattern || seam || L->goes > 1 || (moved && (go > 0 || (go < 0 && L->moved != 99))) || (go > 0 && stripes(S, bg, k));
             /* a larger map: what has been scrolled is a place, and goes on. What has not may be another page, or not filled in there. That an object begins or
              * ends just at the edge says nothing. */
             else if (L->fills > 1) { ok = 0; written_now = 1; }
