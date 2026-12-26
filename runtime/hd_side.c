@@ -292,6 +292,8 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                 for (x1 = x0; x1 < SIDE && (float)x1 + at < *hi;) x1++;
                 in[w][0] = x0; in[w][1] = x1;
             }
+            /* a figure turning before a painted page: where the page shows at the edge and does not go on, there is nothing beside it but the backdrop. Told as a scene begins: a game that is being played does not change its shape */
+            const int bare = (fresh || mem[screen].stretched) && three && !edge->pos3d && edge->id1 < 4 && edge->id1 && !(edge->fl & HD_SOLID3D) && !lays[e][edge->id1].ok[k];
             const int blank = !((edge->id1 == 4 ? edge->id2 : edge->id1) == 5 && !(edge->pos3d == 0 && !three && (edge->fl & HD_SOLID3D)));
             for (int from = 0, to; from < SIDE; from = to) {
                 int m = D->wm[k];
@@ -334,7 +336,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                     }
                     o[x] = (HdRec){c[0], c[1], id[0], id[1], (u8)(ps > 1 ? 3 : ps), fl};
                     /* nothing but the backdrop there, though the edge shows something */
-                    hole += id[0] == 5 && !(ps <= 1 && three) && blank;
+                    hole += id[0] == 5 && (!(ps <= 1 && three) || bare) && blank;
                 }
             }
             const int b = edge->id1;             /* a level that ends at the edge for want of its next tiles */
@@ -349,6 +351,11 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         else if (++mem[screen].turn > 10) { mem[screen].stretched = now; mem[screen].turn = 0; }
         float to = (float)mem[screen].stretched, step = .1f;
         mem[screen].to = mem[screen].to < to ? (mem[screen].to + step > to ? to : mem[screen].to + step) : (mem[screen].to - step < to ? to : mem[screen].to - step);
+    }
+    /* until it is stretched there is nothing to show there but the backdrop, and no one was meant to see that: often a glaring colour. The edge's own goes on */
+    if (now && mem[screen].to < 1) for (int k = 0; k < 2; k++) if (bad[k] * 4 > SCREEN_H) for (int y = 0; y < SCREEN_H; y++) {
+        const HdRec *edge = &rec[y][k ? 251 : 4]; HdRec *o = out[y] + k * SIDE;
+        if (edge->id1 < 5) for (int x = 0; x < SIDE; x++) if (o[x].id1 == 5) { o[x].c1 = edge->c1; o[x].id1 = edge->id1; }
     }
     mem[screen].known = 1; mem[screen].frame = n->frame; mem[screen].engine = e;
     float x = hd_side_to[screen] = mem[screen].to;
