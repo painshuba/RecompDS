@@ -95,9 +95,29 @@ static void hung_sheets(Geo *g, float ext) {
         }
     }
 }
+/* two pieces beside polygon i, right after it, that show nothing but the colours along its left and its right edge */
+static int wings(Geo *g, u32 i, float ext) {
+    if (g->npoly + 2 > GEO_POLYS || g->nvtx + 8 > GEO_VERTS) return 0;
+    const GeoVtx *v = &g->vtx[g->poly[i].first]; GeoVtx o[8]; int n = 0;
+    for (int k = 0; k < 4 && n < 8; k++) {
+        const int a = k, b = (k + 1) & 3; if ((v[a].x > 0) != (v[b].x > 0)) continue;
+        const int of[4] = {b, a, a, b}, from[4] = {(b + 1) & 3, (a + 3) & 3, (a + 3) & 3, (b + 1) & 3};      /* round the other way than along its edge, so that it faces the same side */
+        for (int c = 0; c < 4; c++) {
+            GeoVtx q = v[of[c]]; const GeoVtx *f = &v[from[c]];
+            q.s += (f->s > q.s) * 8 - (f->s < q.s) * 8; q.t += (f->t > q.t) * 8 - (f->t < q.t) * 8;           /* the middle of the outermost texel */
+            if (c > 1) q.x = (s32)((float)q.x * (ext + 2) / 128);
+            o[n++] = q;
+        }
+    }
+    if (n != 8) return 0;
+    memmove(&g->poly[i + 3], &g->poly[i + 1], (g->npoly - i - 1) * sizeof *g->poly); memmove(&g->tex[i + 3], &g->tex[i + 1], (g->npoly - i - 1) * sizeof *g->tex);
+    for (u32 k = 1; k < 3; k++) { g->poly[i + k] = g->poly[i]; g->poly[i + k].first = (u16)(g->nvtx + (k - 1) * 4); g->poly[i + k].wide = 1; g->tex[i + k] = g->tex[i]; }
+    memcpy(&g->vtx[g->nvtx], o, sizeof o); g->nvtx += 8; g->npoly += 2;
+    return 1;
+}
 /* What a game lays flat over its whole screen to darken it, to blend from one scene to the next or as black bars above and below ends at the DS's edges.
  * Where it looks the same all along each line it goes on to the display's. A picture in one piece before a view that goes on (mist, a frame to look through)
- * is stretched, and the view is not. Any other picture is left alone: see sides() in hd_gl.c. */
+ * keeps its shape, and the colours at its edges go on beside it. Any other picture is left alone: see sides() in hd_gl.c. */
 void scene_sheets(Geo *g, float ext) {
     if (ext < 131) return;
     hung_sheets(g, ext);
@@ -125,6 +145,7 @@ void scene_sheets(Geo *g, float ext) {
         const int l = low[0] > top[0], o = low[1] > top[1];
         if (!bad && l && o && p->n == 4 && goes_round(p, v, g->tex[i], ext)) { p->wide = 1; continue; }
         if (bad || !(l || o) || !((view && l && o && p->n == 4) || (plain && even(g->tex[i])))) continue;
+        if (!(plain && even(g->tex[i]))) { if (wings(g, i, ext)) { p->wide = 1; i += 2; } continue; }
         for (int k = 0; k < p->n; k++) if (abs(abs(v[k].x) - w) <= w / 50 + 1) v[k].x = (s32)((float)v[k].x * (ext + 2) / 128);
         p->wide = 1;
     }

@@ -99,6 +99,20 @@ static float hung(int repeat, int one, float *at) {
     scene_sheets(&g, 171);
     *at = (float)v[0].s / 16; return 128 + 128 * (float)v[0].x / (float)v[0].w;
 }
+/* a picture with a drawing in it before a view that goes on: 0 when it keeps its shape, with two pieces right after it in the colours of its edges */
+static int framed(void) {
+    static Geo g; static HdTex t; static u32 raw[64 * 64]; memset(&g, 0, sizeof g);
+    for (int i = 0; i < 64 * 64; i++) raw[i] = (u32)i * 77;
+    t = (HdTex){.raw = raw, .w = 64, .h = 64};
+    for (int i = 0; i < 9; i++) if (i != 1) { g.poly[i] = (GeoPoly){.attr = 31u << 16, .viewport = 0xBFFF0000u, .first = (u16)(i * 4), .n = 4, .proj = 1}; for (int k = 0; k < 4; k++) g.vtx[i * 4 + k] = (GeoVtx){k == 1 || k == 2 ? 9000 : -9000, k > 1 ? -4000 : 4000, 4096, 4096, 0, 0, (u8)k, 0, 0, 0}; }
+    g.poly[1] = (GeoPoly){.attr = 31u << 16, .tex = 3u << 26, .viewport = 0xBFFF0000u, .first = 4, .n = 4}; g.tex[1] = &t; g.poly[2].mtx = 7;
+    for (int k = 0; k < 4; k++) { int r = k == 1 || k == 2, d = k > 1; g.vtx[4 + k] = (GeoVtx){r ? 4096 : -4096, d ? -4096 : 4096, 0, 4096, r * 1024, d * 1024, 255, 255, 255, 0}; }
+    g.proj[1][11] = -4096; g.npoly = 9; g.nvtx = 36; g.nproj = 2;
+    scene_sheets(&g, 171);
+    int bad_ = g.npoly != 11 || g.nvtx != 44 || g.poly[4].mtx != 7 || g.vtx[5].x != 4096 || g.tex[3] != &t;
+    for (int i = 2; i < 4 && !bad_; i++) { const GeoVtx *v = &g.vtx[g.poly[i].first]; float far = 0; for (int k = 0; k < 4; k++) { bad_ |= v[k].s != v[0].s || v[k].s < 8 || v[k].s > 1016; far = fmaxf(far, fabsf((float)v[k].x)); } bad_ |= far < 4096 * 1.33f; }
+    return bad_;
+}
 static u16 black(int x, int y) { (void)x; (void)y; return 0x8000; }
 static float film(void) {
     show(0, black, 0, 0, 0, 0); now++;
@@ -187,6 +201,7 @@ int main(void) {
     now += 100; show(dots, 0, 0, 0, 0, 0);
     for (mid = 238; mid > -90; mid -= 13) { int m = wipe(teeth, 4); CHECK(m < 200, "teeth at %.0f that come in: %d columns are wrong", (double)mid, m); }
     { float t, a = hung(1, 0, &t); CHECK(a < -42 && t < -10, "a sky hung up just beyond the screen's edges ends at %.0f, texel %.0f", (double)a, (double)t); a = hung(0, 0, &t); CHECK(a > -12, "one whose picture does not repeat is drawn out to %.0f", (double)a); a = hung(1, 1, &t); CHECK(a > -12, "one that ends on one side alone is drawn out to %.0f", (double)a); }
+    CHECK(!framed(), "a picture before a view does not keep its shape, or its edges do not go on");
     float tx; float x = sheet(0, 0, 40, &tx); CHECK(x > 171, "a sheet that gets lighter downwards ends at %.0f", (double)x);
     x = sheet(1u << 30 | 3u << 16, 256, 40, &tx); CHECK(x > 171 && fabsf(tx - (128 + x)) < 1, "a pattern goes on to %.0f, with the texel %.0f", (double)x, (double)tx);
     x = sheet(1u << 30, 256, 40, &tx); CHECK(x < 129, "a picture that does not come round was made wider: %.0f", (double)x);
