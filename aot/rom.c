@@ -99,13 +99,14 @@ static int find_params(const u8 *img, u32 n, u32 *off) {
     return 0;
 }
 
-/* SDK 4's ARM7 has the parameters without the signature: see dsnative's _find_params_unsigned. */
+/* SDK 4's ARM7 has the parameters without the signature: see dsnative's _find_params_unsigned. The first SDKs' has five of them and no word about
+ * compression: the program itself follows. */
 static int find_params_unsigned(const u8 *img, u32 n, u32 ram, u32 *off) {
     for (u32 o = 0; o + 4 <= n && o < 0x400; o += 4) {
         u32 q = g32(img + o) - ram;
         if (n < 24 || q > n - 24 || q % 4) continue;
         u32 lst = g32(img + q) - ram, end = g32(img + q + 4) - ram, src = g32(img + q + 8) - ram, comp = g32(img + q + 20);
-        if (!src || src > lst || lst >= end || end != n || (end - lst) % 12 || comp) continue;
+        if (!src || src > lst || lst >= end || end != n || (end - lst) % 12 || (comp && q + 20 != src)) continue;
         u64 sum = 0;
         for (u32 e = lst; e < end; e += 12) sum += g32(img + e + 4);
         if (sum == lst - src) { *off = q; return 1; }
