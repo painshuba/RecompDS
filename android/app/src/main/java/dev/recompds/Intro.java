@@ -14,9 +14,9 @@ import android.view.View;
  */
 final class Intro extends View {
     // when things happen, in ms
-    private static final int OPEN = 220, OPENED = 900, LIT = 760, PEN = 890, TAP = 1820, LIFT = 1845, NAME = 2350, MERGE = 3750, FLY = 4210, LAND = 5410, SHUT = 4120, END = 5440;
+    private static final int OPEN = 220, OPENED = 900, LIT = 760, PEN = 890, TAP = 1820, LIFT = 1845, NAME = 3200, MERGE = 4600, FLY = 5060, LAND = 6260, SHUT = 4970, END = 6290;
     /** When the library behind may come in. */
-    static final int PAGE = 4360;
+    static final int PAGE = 5210;
 
     private static final int LID = 0xFF8F66DE, LID_DARK = 0xFF5C3FA0, BASE = 0xFF222127, BASE_DARK = 0xFF38363F, RIM = 0xFF55525F, KEYS = 0xFFC9C6D4, STICK = 0xFF1B1A20, EDGE = 0xFFE6E3EF, INK = 0xFF0B0B0F, WHITE = 0xFFF4FBF8;
     private static final float HIGH = 1.1f, GAP = .03f, THICK = .09f, FAR = 7;          // a half's height, half the slit between them, how thick each is, the viewer's distance
