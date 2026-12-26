@@ -3,8 +3,9 @@
  * A 2D layer is a window on a map that often is larger than the screen, or repeats: what the DS would show if it were wider is known (gpu2d.c, HdSide).
  * But not all of it is meant to be seen: a logo, a dialogue or a menu on a map as wide as the screen would come back at the other edge, and the
  * second half of a larger one may hold another page. So each layer is judged by what it is like: does the drawing go on across the edge, does it
- * repeat like a pattern, has it been scrolled? Where too little of the sides can be told, the picture is stretched over the display: nothing is made up,
- * and there are no bars. */
+ * repeat like a pattern, has it been scrolled? A picture keeps its shape, always: where a layer ends at the edge, those behind it go on, and where nothing
+ * does, the sides are plain, in the colour that most of the picture's edge has or else black. (Still stretched: a map that is written just beside the
+ * screen, a picture made of sprites, a film, a page behind 3D.) */
 #include <math.h>
 #include <string.h>
 #include "hd_int.h"
@@ -12,7 +13,7 @@
 typedef struct {
     u16 cnt; s16 at, down, way; u8 seen, moved, still, slid, brim, slant, goes, fills, last, ok[2], turn[2];     /* goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise */
 } Lay;
-static struct { u32 frame; int known, stretched, turn, engine, young, busy; float to; u16 small[24][32]; } mem[2];
+static struct { u32 frame; int known, stretched, turn, engine, young, busy; float to; int covered, cturn; u16 paint[2]; u8 pturn[2]; u16 small[24][32]; } mem[2];
 static u32 drifts[16]; static int ndrifts;      /* layers that were seen drifting: engine, number and BGxCNT; they are known when they come again */
 #define GOES (1u << 30)         /* on and on, so that it must fit itself where its map begins again */
 u8 side_sheet[2][2][SCREEN_H];
@@ -333,7 +334,18 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         if (y - from >= 6 || (!from && y)) memset(bar + from, 1, (size_t)(y - from));
         from = y + 1;
     }
-    int bad[2] = {0, 0}, framed = 0; const int all = 2 * SCREEN_H;
+    /* what a panel that ends at the edge hides there on every line is not to come out beside it */
+    int shut[2] = {0, 0};
+    #define ENDS(r, k, y) ((r)->id1 < 4 && !lays[e][(r)->id1].ok[k] && !flat[(r)->id1][k][y] && rim[(r)->id1][k] < 0 && ((r)->pos3d || !three))
+    for (int bg = 0; bg < 4; bg++) for (int k = 0; k < 2; k++) {
+        int hid = 0, shown = 0;
+        for (int y = 0; y < SCREEN_H && !shown; y++) if (S[y].on == 1 && S[y].kind[bg] && S[y].in[bg][k][k ? SIDE_IN - 5 : 4] & 0x8000) {
+            const HdRec *r = &rec[y][k ? 251 : 4];
+            if (ENDS(r, k, y) && r->id1 != bg && !(r->id2 == bg && (r->fl & 1) && (n->line[e][y].bldcnt >> 6 & 3) == 1 && n->line[e][y].bldcnt >> r->id1 & 1)) hid++; else shown = 1;
+        }
+        if (hid && !shown) shut[k] |= 1 << bg;
+    }
+    int bad[2] = {0, 0}, framed = 0; static u8 open_[SCREEN_H][2 * SIDE]; memset(open_, 0, sizeof open_);         /* open_: nothing goes on there, and no window hides it */ const int all = 2 * SCREEN_H;
     for (int y = 0; y < SCREEN_H; y++) {
         const HdSide *D = &S[y];
         for (int k = 0; k < 2; k++) {
@@ -359,6 +371,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             /* a figure turning before a painted page: where the page shows at the edge and does not go on, there is nothing beside it but the backdrop. Told as a scene begins: a game that is being played does not change its shape */
             const int bare = (fresh || mem[screen].stretched) && three && !edge->pos3d && edge->id1 < 4 && edge->id1 && !(edge->fl & HD_SOLID3D) && !lays[e][edge->id1].ok[k];
             const int blank = (mosaic && edge->id1 == 4) || !((edge->id1 == 4 ? edge->id2 : edge->id1) == 5 && !(edge->pos3d == 0 && !three && (edge->fl & HD_SOLID3D)));
+            int panel = 99; if (ENDS(edge, k, y)) for (int i = 0; i < D->nseq; i++) if (D->id[i] == edge->id1) panel = i;        /* sprites behind it stay there, too */
             for (int from = 0, to; from < SIDE; from = to) {
                 int m = D->wm[k];
                 to = SIDE;
@@ -369,7 +382,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                 const u16 *px[8]; u16 one[8]; u8 what[8], num[8], pr[8]; int ns = 0;      /* what: 0 the 3D, 1 columns, 2 one colour, 3 sprites */
                 for (int i = 0; i < D->nseq; i++) {
                     const int b = D->id[i];
-                    if (!(m >> b & 1)) continue;
+                    if (!(m >> b & 1) || shut[k] >> b & 1 || (b == 4 && i > panel)) continue;
                     num[ns] = (u8)b; pr[ns] = D->pr[i]; px[ns] = 0; one[ns] = 0;
                     if (b == 0 && D->is3d) what[ns] = 0;
                     else if (b == 4) { what[ns] = 3; px[ns] = D->obj[k]; }
@@ -400,16 +413,19 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                     }
                     o[x] = (HdRec){c[0], c[1], id[0], id[1], (u8)(ps > 1 ? 3 : ps), fl};
                     /* nothing but the backdrop there, though the edge shows something */
-                    hole += id[0] == 5 && (!(ps <= 1 && three) || bare) && blank;
+                    const int none = id[0] == 5 && (!(ps <= 1 && three) || bare) && blank;
+                    hole += none; open_[y][k * SIDE + x] = (u8)(none && edge->id1 < 5 && (m >> edge->id1 & 1));
                 }
             }
             const int b = edge->id1;             /* a level that ends at the edge for want of its next tiles */
             const int film = !three && D->is3d && !edge->pos3d && (edge->fl & HD_SOLID3D) && side_sheet[screen][k][y];           /* a film, or a picture, that the 3D shows */
-            bad[k] += hole * 2 > SIDE || film || ((edge->pos3d || !(three && (edge->fl & HD_SOLID3D))) && b < 4 && !lays[e][b].ok[k] && rim[b][k] < 0 && !flat[b][k][y] && !D->round[b]);
+            const int late = written_now && b < 4 && (edge->pos3d || !(three && (edge->fl & HD_SOLID3D))) && !lays[e][b].ok[k] && rim[b][k] < 0 && !flat[b][k][y] && !D->round[b];
+            bad[k] += film || late || (hole * 2 > SIDE && (written_now || bare || (mosaic && edge->id1 == 4)));
         }
     }
+    #undef ENDS
     const int worst = bad[0] > bad[1] ? bad[0] : bad[1], stays = !fresh && mem[screen].stretched;       /* it changes its mind for good reasons only */
-    const int now = stays ? worst * 12 > SCREEN_H || framed * 3 > all : worst * 4 > SCREEN_H || framed * 5 > all * 3;        /* framed: a picture as large as the screen lies before it all */
+    const int now = stays ? worst * 12 > SCREEN_H : worst * 4 > SCREEN_H;
     if (fresh) { mem[screen].stretched = now; mem[screen].to = (float)now; mem[screen].turn = 0; }
     else {
         if (now != mem[screen].stretched && written_now) mem[screen].turn = 10;         /* no waiting with a hole there */
@@ -417,6 +433,24 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         else if (++mem[screen].turn > 10) { mem[screen].stretched = now; mem[screen].turn = 0; }
         float to = (float)mem[screen].stretched, step = .1f;
         mem[screen].to = mem[screen].to < to ? (mem[screen].to + step > to ? to : mem[screen].to + step) : (mem[screen].to - step < to ? to : mem[screen].to - step);
+    }
+    /* a picture as large as the screen before the 3D: that is not to look out at its sides */
+    const int cover = three && !written_now && (mem[screen].covered && !fresh ? framed * 3 > all : framed * 5 > all * 3);
+    if (fresh || cover == mem[screen].covered) { mem[screen].covered = cover; mem[screen].cturn = 0; }
+    else if (++mem[screen].cturn > 4) { mem[screen].covered = cover; mem[screen].cturn = 0; }
+    if (!now && !mem[screen].stretched) for (int k = 0; k < 2; k++) {
+        int any = mem[screen].covered, votes = 0, lines = 0, c = 0; u16 most = 0;
+        for (int y = 0; y < SCREEN_H; y++) any |= memchr(open_[y] + k * SIDE, 1, SIDE) != 0;
+        if (!any) { mem[screen].pturn[k] = 255; continue; }
+        for (int y = 0; y < SCREEN_H; y++) { const u16 v = rec[y][k ? 251 : 4].c1; if (!c) most = v; c += v == most ? 1 : -1; }
+        for (int y = 0; y < SCREEN_H; y++) { votes += rec[y][k ? 251 : 4].c1 == most; lines++; }
+        if (votes * 5 < lines * 3) most = 0;
+        u16 *p = &mem[screen].paint[k]; u8 *t = &mem[screen].pturn[k];         /* the same for a while, whatever moves at the edge */
+        if (fresh || *t == 255 || most == *p) *p = most, *t = 0; else if (++*t > 8) *p = most, *t = 0;
+        for (int y = 0; y < SCREEN_H; y++) {
+            const HdRec *edge = &rec[y][k ? 251 : 4]; HdRec *o = out[y] + k * SIDE;
+            for (int x = 0; x < SIDE; x++) if (mem[screen].covered || open_[y][k * SIDE + x]) o[x] = (HdRec){*p, 0, edge->id1, 5, 3, (u8)(edge->fl & 1)};
+        }
     }
     /* until it is stretched there is nothing to show there but the backdrop, and no one was meant to see that: often a glaring colour. The edge's own goes on */
     if (now && mem[screen].to < 1) for (int k = 0; k < 2; k++) if (bad[k] * 4 > SCREEN_H) for (int y = 0; y < SCREEN_H; y++) {

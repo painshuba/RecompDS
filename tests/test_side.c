@@ -76,6 +76,10 @@ static int wipe(float (*edge)(int, int), int let) {
     return miss;
 }
 static int count(u8 id) { int c = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) c += out[y][x].id1 == id; return c; }
+static int plain_sides(void) { for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) if (out[y][x].c1 != out[0][x / SIDE * SIDE].c1 || out[y][x].id1 == 5) return 0; return 1; }
+static u16 edged(int x, int y) { return y > 20 && y < 188 ? (x < 3 || x > 252 ? 0x9234 + (y & 3) * 9 : 0x8421) : 0; }
+static u16 ribbon(int x, int y) { (void)x; return y > 90 && y < 120 ? 0xA222 : 0; }
+static u16 marks(int x, int y) { return y > 90 && y < 120 ? (x % 32 < 12 ? 0xFFFF : 0xA222) : 0; }
 /* a sheet of 3D from edge to edge, blue above and light below; tex: its texture's word, s: how many texels of it lie across the screen. How far it reaches to the right, in DS pixels, and the texel there */
 static float sheet(u32 tex, int s, int light, float *at) {
     static Geo g; static HdTex t; GeoVtx *vtx = g.vtx; static u32 raw[64 * 64];
@@ -98,9 +102,13 @@ int main(void) {
     scene(); CHECK(show(panel, dots, 0, 0, 0, 0) == 0 && count(2) == all, "a menu on a pattern: the pattern goes on, %d of %d", count(2), all);
     int off = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SIDE; x++) off += (out[y][x].c1 | 0x8000) != dots((x - SIDE) & 255, y);
     CHECK(!off, "%d pixels of the pattern are out of step", off);
-    scene(); CHECK(show(screenful, 0, 0, 0, 0, 0) == 1, "a full picture with nothing beside it is to fill the display");
+    /* a panel as wide as the screen on a pattern, and a bar behind it that it hides at the edges: the pattern goes on, the bar does not come out beside it */
+    scene(); { float f = show(edged, dots, 0, 0, 0, 0); CHECK(f == 0 && count(2) == all, "a panel from edge to edge on a pattern: stretched by %.1f, the pattern on %d of %d, %d %d", (double)f, count(2), all, count(1), out[50][5].c1); }
+    scene(); show(edged, ribbon, 0, 0, 0, 0); { int out_ = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) out_ += out[y][x].c1 == 0x2222; CHECK(!out_, "a bar behind a panel comes out beside it: %d", out_); }
+    scene(); show(edged, marks, 0, 0, 0, 0); CHECK(!count(2), "a pattern on a bar behind a panel comes out beside it: %d", count(2));
+    scene(); CHECK(show(screenful, 0, 0, 0, 0, 0) == 0 && count(5) == 0 && plain_sides(), "a full picture keeps its shape, with plain sides");
     scene(); CHECK(show(level, sky, 1, 1, 40, 0) == 0 && count(2) > 0 && count(1) > all / 8, "a level goes on at the sides");
-    scene(); CHECK(show(half, sky, 1, 1, 0, 0) == 1, "a level whose next tiles are missing is to fill the display");
+    scene(); CHECK(show(half, sky, 1, 1, 0, 0) == 0, "a level whose next tiles are missing keeps its shape");
     scene(); for (int i = 0; i < 300; i++) { float f = show(level, sky, 1, 1, i, 0); CHECK(f == 0, "a level that scrolls changes its shape at %d", i); if (f) break; }
     scene(); show(box, sky, 0, 1, 0, 0);
     int text = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) text += out[y][x].c1 == 0x7FFF;
@@ -117,13 +125,13 @@ int main(void) {
     scene(); filled = 0; fill(376); { float f = 0; for (int i = 0; i < 200; i++) { fill((i * 2 + 256 + 120) & ~7); f = show(stream, sky, 1, 1, i * 2, 0); } CHECK(f == 0 && count(1), "a level that is written far ahead does not go on"); }
     scene(); show(0, 0, 0, 0, 0, 0); filled = 0; memset(tape, 0, sizeof tape); fill(280); { float f = 0; for (int i = 0; i < 100; i++) { fill((i * 2 + 256 + 24) & ~7); f = show(stream, sky, 1, 1, i * 2, 0); } CHECK(f == 1, "a level that is written beside the screen is shown as it is written"); }
     scene(); CHECK(show(panel, 0, 0, 0, 0, 1) == 0 && !count(1), "a panel over 3D that goes on: the 3D beside it");
-    scene(); CHECK(show(screenful, 0, 0, 0, 0, 1) == 1, "a full picture over 3D is to fill the display");
+    scene(); CHECK(show(screenful, 0, 0, 0, 0, 1) == 0 && plain_sides() && !(out[90][3].fl & HD_SOLID3D), "a full picture over 3D keeps its shape, and the 3D does not look out beside it");
     scene(); CHECK(show(helmet, 0, 1, 0, 128, 1) == 0, "a helmet's corners before 3D change the picture's shape");
     int gap = 0; for (int y = 141; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) gap += out[y][x].id1 != 1; CHECK(!gap && count(1) == 51 * 2 * SIDE, "a helmet's corners go on to the display's edge: %d are missing, %d", gap, count(1));
     for (int i = 0; i < 24; i++) { show(helmet, 0, 1, 0, 128 + (i % 12 < 6 ? i % 6 : 6 - i % 6), 1); CHECK(count(1) == 51 * 2 * SIDE, "a helmet that sways: %d", count(1)); }
     /* a picture comes up where only black was, on a screen whose 3D layer is on with nothing in it: it fills the display from the first */
     scene(); for (int i = 0; i < 30; i++) show(0, 0, 0, 0, 0, 0); show(screenful, 0, 0, 0, 0, 0); for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x].pos3d = 0, rec[0][y][x].fl |= HD_FX; now++;
-    { HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; float f = side_read(&n, 0, 0, 0, out); CHECK(f == 1, "a picture that comes up is made as wide as the display late: %.2f", (double)f); }
+    { HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; float f = side_read(&n, 0, 0, 0, out); CHECK(f == 0 && plain_sides(), "a picture that comes up changes its shape: %.2f", (double)f); }
     /* a film shown by the 3D as one polygon before a black layer */
     scene(); memset(side_sheet, 0, sizeof side_sheet); CHECK(show(0, black, 0, 0, 0, 0) == 0, "black alone changes the picture's shape");
     scene(); memset(side_sheet[0], 1, sizeof side_sheet[0]); { float f = film(); CHECK(f == 1, "a film in the 3D layer is to fill the display: %.2f", (double)f); } memset(side_sheet, 0, sizeof side_sheet);
