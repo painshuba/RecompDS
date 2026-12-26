@@ -47,6 +47,9 @@ static u16 half(int x, int y) { return x < 264 ? (y > 130 ? 0x8210 + (x * 5 + y 
 static u16 box(int x, int y) { return y > 140 && y < 180 ? ((x > 60 && x < 90) ? 0xFFFF : 0x8421) : 0; }
 static u16 clouds(int x, int y) { int u = (x + y / 40 * 90) % 256; return u < 60 && y % 40 < 14 ? 0xFFFF : 0; }
 static u16 helmet(int x, int y) { return y > 140 && ((x >= 117 && x < 160) || (x >= 350 && x < 395)) ? (u16)(0x8000 | (y / 9 * 0x421)) : 0; }      /* seen from 128 on: 11 columns more on each side than the screen */
+static int filled; static u16 tape[512];
+static u16 stream(int x, int y) { return y > 90 + (tape[x & 511] * 7 & 31) ? (u16)(0x8000 | tape[x & 511] * 29 + y / 8 * 3) : 0; }       /* a level of any length on a map of 512 columns */
+static void fill(int to) { for (; filled < to; filled++) tape[filled & 511] = (u16)(filled % 97); }
 static u16 upright(int x, int y) { (void)y; return (u16)(0x9000 | (abs(x - 128) / 6 & 15)); }
 static u16 stars(int x, int y) { int u = (x + y / 64 * 37) % 85 - 20, v = y % 64 - 20; return u * u + v * v < 200 ? (u16)(0xFFFF - (x / 85 + y / 64) * 3) : 0; }
 static u16 buttons(int x, int y) { return x % 128 > 3 && x % 128 < 125 && y > 20 && y < 90 ? (u16)(0x8000 | (x % 128 / 9 * 3 + y) % 31) : 0; }
@@ -104,6 +107,9 @@ int main(void) {
     for (int i = 0; i < 40; i++) { fell = -i / 3; show(stars, upright, 0, 0, -i / 3, 0); } CHECK(count(1) > 1500, "stars that drift aslant go on: %d", count(1));
     fell = -20 + 64; show(stars, upright, 0, 0, -20, 0); CHECK(count(1) > 1500, "and when they are put back by a tile: %d", count(1)); fell = 0;
     scene(); show(box, upright, 0, 0, 0, 0); for (int i = 0; i < 40; i++) { fell = i < 20 ? 20 - i : 0; show(box, upright, 0, 0, 0, 0); } text = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) text += out[y][x].c1 == 0x7FFF; CHECK(!text, "a box that comes in slowly is no pattern: %d", text); fell = 0;
+    /* a level whose next column is written into the map just before it comes into sight, and one that is far ahead */
+    scene(); filled = 0; fill(376); { float f = 0; for (int i = 0; i < 200; i++) { fill((i * 2 + 256 + 120) & ~7); f = show(stream, sky, 1, 1, i * 2, 0); } CHECK(f == 0 && count(1), "a level that is written far ahead does not go on"); }
+    scene(); show(0, 0, 0, 0, 0, 0); filled = 0; memset(tape, 0, sizeof tape); fill(280); { float f = 0; for (int i = 0; i < 100; i++) { fill((i * 2 + 256 + 24) & ~7); f = show(stream, sky, 1, 1, i * 2, 0); } CHECK(f == 1, "a level that is written beside the screen is shown as it is written"); }
     scene(); CHECK(show(panel, 0, 0, 0, 0, 1) == 0 && !count(1), "a panel over 3D that goes on: the 3D beside it");
     scene(); CHECK(show(screenful, 0, 0, 0, 0, 1) == 1, "a full picture over 3D is to fill the display");
     scene(); CHECK(show(helmet, 0, 1, 0, 128, 1) == 0, "a helmet's corners before 3D change the picture's shape");

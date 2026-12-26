@@ -10,7 +10,7 @@
 #include "hd_int.h"
 
 typedef struct {
-    u16 cnt; s16 at, down, way; u8 seen, moved, still, slid, brim, slant, goes, ok[2], turn[2];     /* goes: 1 a layer of that kind went on and on, 3 this one does; ok: it goes on at that side; turn: for how many pictures it has looked otherwise */
+    u16 cnt; s16 at, down, way; u8 seen, moved, still, slid, brim, slant, goes, fills, last, ok[2], turn[2];     /* goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise */
 } Lay;
 static struct { u32 frame; int known, stretched, turn, engine, young, busy; float to; u16 small[24][32]; } mem[2];
 static u32 drifts[16]; static int ndrifts;      /* layers that were seen drifting: engine, number and BGxCNT; they are known when they come again */
@@ -83,6 +83,36 @@ static int stripes(const HdSide *S, int bg, int k) {
     for (int x = 0; x < SIDE; x++) if (!(a[x] & 0x8000)) return 0;
     for (int y = 0; y < SCREEN_H; y++) if (S[y].on != 1 || !S[y].kind[bg] || (memcmp(S[y].bg[bg][k], a, sizeof S[y].bg[bg][k]) && ++unlike > 2)) return 0;
     return 1;
+}
+/* A game with a level larger than its map writes the next column of tiles into it just before that comes into sight, and a wider display sees it happen, with what
+ * is left of another place beyond. What a tile's line looked like is kept by its place in the map: a column beside the screen that is another at once, where
+ * all nearer ones are as before, was written there. Twice, at two places, and the layer does not go on. */
+static struct { u16 v[64][64]; u32 at[64]; } tiles[2][4];
+static u32 fills[16]; static int nfills;        /* layers that did: like drifts */
+static int written(const HdSide *S, int e, int bg, u32 frame) {        /* the column of the map, or -1 */
+    int col = -1;
+    for (int k = 0; k < 2; k++) {
+        const int at = S[96].at[bg], first = 8 - (at & 7) & 7;
+        int n = 0, clean = 1, got = -1;
+        for (int i = -2; i < 5; i++) {          /* from the last one that is all inside to the outermost that the display shows */
+            const int sx = k ? SCREEN_W + first + 8 * i : first - 8 * (i + 1), c = (sx + at) >> 3 & 63;
+            const int in = sx >= 0 && sx + 8 <= SCREEN_W, o = in ? (k ? sx - SCREEN_W + SIDE_IN : sx) : k ? sx - SCREEN_W : sx + SIDE;
+            if (o < 0 || o + 8 > (in ? SIDE_IN : SIDE) || (!in && (k ? sx < SCREEN_W : sx + 8 > 0))) continue;
+            const int known = frame - tiles[e][bg].at[c] < 5; int off = 0;
+            for (int y = (3 - S[96].down[bg]) & 7; y < SCREEN_H; y += 8) {
+                if (S[y].on != 1 || S[y].kind[bg] != 1 || S[y].at[bg] != at || S[y].down[bg] != S[96].down[bg]) continue;
+                const u16 *p = (in ? S[y].in[bg][k] : S[y].bg[bg][k]) + o; u32 h = 0;
+                for (int j = 0; j < 8; j++) h = h * 31 + p[j];
+                u16 *v = &tiles[e][bg].v[c][(y + S[y].down[bg]) >> 3 & 63], now = (u16)(h ^ h >> 16);
+                off += known && *v != now; *v = now;
+            }
+            tiles[e][bg].at[c] = frame; n++;
+            if (off > 4 && clean && n > 1 && got < 0) got = c;
+            if (off) clean = 0;
+        }
+        if (got >= 0) col = got;
+    }
+    return col;
 }
 /* how far a layer went, when a pattern is put back by a tile of 64 now and then */
 static int short_way(int d) { return abs(d) > 60 && abs(d) < 68 ? d - (d < 0 ? -64 : 64) : d; }
@@ -201,6 +231,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     else if (mem[screen].young) { mem[screen].young--; fresh = 1; }
     memset(flat, 0, sizeof flat);
     int rim[4][2]; memset(rim, -1, sizeof rim);
+    int written_now = 0;
     int before = 0;                             /* the layers in front of the 3D */
     if (three && S[96].on == 1 && S[96].is3d) for (int i = 0; i < S[96].nseq && S[96].id[i]; i++) before |= 1 << S[96].id[i];
     for (int bg = 0; bg < 4; bg++) {
@@ -208,7 +239,12 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         const HdSide *D = &S[96];
         if (D->on != 1 || !D->kind[bg]) { L->seen = 0; continue; }
         const u32 name = 1u << 31 | (u32)e << 20 | (u32)bg << 16 | D->cnt[bg];
-        if (L->cnt != D->cnt[bg]) { *L = (Lay){.cnt = D->cnt[bg], .at = D->at[bg], .down = D->down[bg]}; for (int i = 0; i < 16; i++) if ((drifts[i] & ~GOES) == name) { if (drifts[i] == name) L->moved = 100; else L->goes = 1; } }
+        if (L->cnt != D->cnt[bg]) { *L = (Lay){.cnt = D->cnt[bg], .at = D->at[bg], .down = D->down[bg]}; for (int i = 0; i < 16; i++) if ((drifts[i] & ~GOES) == name) { if (drifts[i] == name) L->moved = 99; else L->goes = 1; } }
+        if (!D->round[bg] && D->kind[bg] == 1) {
+            if (L->fills < 2) for (int i = 0; i < 16; i++) if (fills[i] == name) L->fills = 2;
+            const int c = written(S, e, bg, n->frame);
+            if (c >= 0 && L->fills < 2 && c != L->last && L->slid) { L->last = (u8)c; if (++L->fills == 2) fills[nfills++ & 15] = name; }
+        }
         if (!L->seen) L->goes &= 1;                 /* another one may have that place now: it is to move first */
         const int ax = (s16)((D->at[bg] - L->at) << 7) >> 7, ay = (s16)((D->down[bg] - L->down) << 7) >> 7, dy = abs(ay); int by = abs(ax);
         if (dy > by) by = dy;
@@ -222,8 +258,9 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         if (by && (abs(sx) > 8 || abs(sy) > 8)) L->goes &= 1;
         if (L->still > 120) L->goes = 0;
         if (!L->goes && L->seen && (L->slant > 6 || way > 256)) { L->goes = 3; drifts[ndrifts++ & 15] = name | GOES; }
+        if (by && L->moved == 99) L->moved = 100;           /* 99: known from before, and not seen to move since; 100: it stays so */
         if (by) {
-            if (by < 3 && L->still > 1) { if (L->moved < 100 && ++L->moved == 3) drifts[ndrifts++ & 15] = name; }      /* slowly: a sky, not a box that comes in */
+            if (by < 3 && L->still > 1) { if (L->moved < 98 && ++L->moved == 3) drifts[ndrifts++ & 15] = name; }      /* slowly: a sky, not a box that comes in */
             else if (L->moved < 100) L->moved = 0;
             L->still = 0; L->slid |= by < 24 && !fresh;
         } else if (L->still < 250) L->still++;
@@ -236,12 +273,13 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         if (before >> bg & 1 && !D->round[bg]) for (int k = 0; k < 2; k++) { rim[bg][k] = brim(S, bg, k, L->brim >> k & 1); if (rim[bg][k] > 0) L->brim |= (u8)(1 << k); }
         for (int k = 0; k < 2; k++) {
             int clash, go = goes_on(S, bg, k, &clash), ok;
-            if (D->round[bg]) ok = pattern || L->goes > 1 || (moved && go) || (go > 0 && stripes(S, bg, k));
+            if (D->round[bg]) ok = pattern || L->goes > 1 || (moved && (go > 0 || (go < 0 && L->moved != 99))) || (go > 0 && stripes(S, bg, k));
             /* a larger map: what has been scrolled is a place, and goes on. What has not may be another page, or not filled in there. That an object begins or
              * ends just at the edge says nothing. */
+            else if (L->fills > 1) { ok = 0; written_now = 1; }
             else if (slid) ok = 1;
             else ok = go < 0 ? !anything(S, bg, k) : clash < 20 && !ends(S, bg, k);
-            if (!L->seen || fresh) L->ok[k] = (u8)ok, L->turn[k] = 0;
+            if (!L->seen || fresh || L->fills > 1) L->ok[k] = (u8)ok, L->turn[k] = 0;
             else if (ok == L->ok[k]) L->turn[k] = 0;
             else if (++L->turn[k] > 8) L->ok[k] = (u8)ok, L->turn[k] = 0;
             if (L->ok[k]) continue;
@@ -366,6 +404,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     const int now = stays ? worst * 12 > SCREEN_H || framed * 3 > all : worst * 4 > SCREEN_H || framed * 5 > all * 3;        /* framed: a picture as large as the screen lies before it all */
     if (fresh) { mem[screen].stretched = now; mem[screen].to = (float)now; mem[screen].turn = 0; }
     else {
+        if (now != mem[screen].stretched && written_now) mem[screen].turn = 10;         /* no waiting with a hole there */
         if (now == mem[screen].stretched) mem[screen].turn = 0;
         else if (++mem[screen].turn > 10) { mem[screen].stretched = now; mem[screen].turn = 0; }
         float to = (float)mem[screen].stretched, step = .1f;
