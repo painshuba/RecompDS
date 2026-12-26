@@ -98,12 +98,13 @@ static const char fs_blur[] = HEAD
 "in vec2 q;out vec4 o;uniform sampler2D ao;uniform vec2 px;\n" FAR
 "void main(){float w=off(q),s=0.,n=0.;for(int y=-2;y<2;y++)for(int x=-2;x<2;x++){vec2 u=q+(vec2(x,y)+.5)*px;float k=off(u);\n"
 " float m=max(0.,1.-abs(k-w)/(w*.04))+1e-3;s+=texture(ao,u).r*m;n+=m;}o=vec4(s/n);}";
-/* the shading onto the picture, times two so that it can brighten: a light edge where something stands before a farther thing, towards the sun */
+/* the shading onto the picture, times two so that it can brighten: a light edge where something stands before a farther thing, towards the sun.
+ * Ground that goes away flat gets farther as quickly near the horizon, but evenly: one over the distance is a straight line on any plane. */
 static const char fs_shade[] = HEAD
 "in vec2 q;out vec4 o;uniform sampler2D ao;uniform vec2 to;uniform float rim;\n" FAR
 "void main(){float w=far(q);if((int(texture(g,q).w*255.+.5)&12)!=4||w<=0.){o=vec4(.5);return;}\n"
-" float f=texture(ao,q).r,z=off(q+to),z2=off(q+to*.5);\n"
-" f*=1.+rim*(step(w*1.05,z)*.5+step(w*1.05,z2)*.5);o=vec4(vec3(f*.5),.5);}";
+" float f=texture(ao,q).r,z=w/off(q+to),z2=w/off(q+to*.5),e=1.+z-2.*z2;\n"
+" f*=1.+rim*(step(.0476,e)+step(e,-.0476)*.5);o=vec4(vec3(f*.5),.5);}";
 /* outlines, onto the solid things before anything that is seen through or shines comes over them; then fog, as the DS has it */
 #define DEPTHS "uniform vec2 dc;float ds(float z){return dc.x==0.?z:dc.x/((z*2.-1.+dc.y)*4096.);}\n"
 static const char fs_edge[] = HEAD
