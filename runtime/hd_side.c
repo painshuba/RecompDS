@@ -15,6 +15,7 @@ typedef struct {
 static struct { u32 frame; int known, stretched, turn, engine, young, busy; float to; u16 small[24][32]; } mem[2];
 static u32 drifts[16]; static int ndrifts;      /* layers that were seen drifting: engine, number and BGxCNT; they are known when they come again */
 #define GOES (1u << 30)         /* on and on, so that it must fit itself where its map begins again */
+u8 side_sheet[2][2][SCREEN_H];
 float hd_side_to[2];                             /* how far each screen's picture is stretched, for tools */
 static Lay lays[2][4];          /* by engine: a game that swaps its screens takes its layers along */
 
@@ -397,7 +398,8 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                 }
             }
             const int b = edge->id1;             /* a level that ends at the edge for want of its next tiles */
-            bad[k] += hole * 2 > SIDE || ((edge->pos3d || !(three && (edge->fl & HD_SOLID3D))) && b < 4 && !lays[e][b].ok[k] && rim[b][k] < 0 && !flat[b][k][y] && !D->round[b]);
+            const int film = !three && D->is3d && !edge->pos3d && (edge->fl & HD_SOLID3D) && side_sheet[screen][k][y];           /* a film, or a picture, that the 3D shows */
+            bad[k] += hole * 2 > SIDE || film || ((edge->pos3d || !(three && (edge->fl & HD_SOLID3D))) && b < 4 && !lays[e][b].ok[k] && rim[b][k] < 0 && !flat[b][k][y] && !D->round[b]);
         }
     }
     const int worst = bad[0] > bad[1] ? bad[0] : bad[1], stays = !fresh && mem[screen].stretched;       /* it changes its mind for good reasons only */

@@ -87,6 +87,12 @@ static float sheet(u32 tex, int s, int light, float *at) {
     scene_sheets(&g, 171);
     *at = (float)vtx[1].s / 16; return (float)vtx[1].x / 32;
 }
+static u16 black(int x, int y) { (void)x; (void)y; return 0x8000; }
+static float film(void) {
+    show(0, black, 0, 0, 0, 0); now++;
+    for (int y = 0; y < SCREEN_H; y++) { side[0][y].is3d = 1; for (int x = 0; x < SCREEN_W; x++) { rec[0][y][x].pos3d = 0; if (y > 20 && y < 170) rec[0][y][x].fl |= HD_SOLID3D; } }
+    HdSnap n = {.frame = now, .has3d = 1, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; return side_read(&n, 0, 0, 0, out);
+}
 int main(void) {
     const int all = SCREEN_H * 2 * SIDE;
     scene(); CHECK(show(panel, dots, 0, 0, 0, 0) == 0 && count(2) == all, "a menu on a pattern: the pattern goes on, %d of %d", count(2), all);
@@ -118,6 +124,9 @@ int main(void) {
     /* a picture comes up where only black was, on a screen whose 3D layer is on with nothing in it: it fills the display from the first */
     scene(); for (int i = 0; i < 30; i++) show(0, 0, 0, 0, 0, 0); show(screenful, 0, 0, 0, 0, 0); for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x].pos3d = 0, rec[0][y][x].fl |= HD_FX; now++;
     { HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; float f = side_read(&n, 0, 0, 0, out); CHECK(f == 1, "a picture that comes up is made as wide as the display late: %.2f", (double)f); }
+    /* a film shown by the 3D as one polygon before a black layer */
+    scene(); memset(side_sheet, 0, sizeof side_sheet); CHECK(show(0, black, 0, 0, 0, 0) == 0, "black alone changes the picture's shape");
+    scene(); memset(side_sheet[0], 1, sizeof side_sheet[0]); { float f = film(); CHECK(f == 1, "a film in the 3D layer is to fill the display: %.2f", (double)f); } memset(side_sheet, 0, sizeof side_sheet);
     /* sprites over everything on every other line: a tint, which goes on in the same way */
     scene(); show(0, 0, 0, 0, 0, 1); now++;
     for (int y = 0; y < SCREEN_H; y += 2) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){0x443, 0, 4, 5, 1, HD_SOLID3D};

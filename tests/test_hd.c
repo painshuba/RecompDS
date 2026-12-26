@@ -268,19 +268,19 @@ int main(int argc, char **argv) {
     o.remaster = 1; o.scale = 1; hires_remaster(s, 1);
 
     /* a long strip with all steps of a walk, 32 x 512: every part of it is there when it is painted, the last ones too */
-    { const double one[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; int off = 0;
+    for (int far = 0; far < 2; far++) { const double one[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, z = far; int off = 0;        /* far: just on the last plane, where films are shown */
       for (int i = 0; i < 8192; i++) texmem[0x4000 + i] = i < 4096 ? 0x11 : 0x22;
       pal(8, 1, rgb(31, 0, 0)); pal(8, 2, rgb(0, 31, 0));
       o.hd.textures = HD_TEX_PAINTED; o.hd.shading = o.hd.shadows = 0;
       for (int f = 0; f < 3; f++) {
         gx(0x10, 0); load(one); gx(0x10, 2); load(one); gx(0x60, 0xBFFF0000); gx(0x20, 0x7FFF); gx(0x29, 0x1F0000 | 0xC0 | 5u << 24);
         gx(0x2A, 0x4000 / 8 | 2u << 20 | 6u << 23 | 3u << 26); gx(0x2B, 16); gx(0x40, 1);
-        const double p[4][3] = {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}, t[4][2] = {{0, 510}, {32, 510}, {32, 260}, {0, 260}}; quad(p, t);
+        const double p[4][3] = {{-1, -1, z}, {1, -1, z}, {1, 1, z}, {-1, 1, z}}, t[4][2] = {{0, 510}, {32, 510}, {32, 260}, {0, 260}}; quad(p, t);
         gx(0x41, 0); gx(0x50, 0); frame(-1000); hires_draw(h, due, &o, im);
       }
       paint(0, im[0], 1024, 768, 0, px);
       for (int y = 300; y < 600; y++) for (int x = 600; x < 1000; x++) off += (px[y * 1024 + x] & 255) > 40 || (px[y * 1024 + x] >> 8 & 255) < 200;
-      CHECK(off < 1200, "a long texture is not painted to its end (%d of 120000 pixels are wrong)", off);
+      CHECK(off < 1200, "%s (%d of 120000 pixels are wrong)", far ? "what lies on the last plane is left out" : "a long texture is not painted to its end", off);
       printf("a long texture: %d of 120000 pixels wrong\n", off); }
 
     /* a texture painted over by hand: the bricks in one colour. The folder is read when it is set */

@@ -104,6 +104,7 @@ void mesh_build(const Geo *g, u32 disp3dcnt, const HdSettings *set, Mesh *m);
 
 /* hd_side.c: what a screen shows beside the DS's own columns. three: whether its 3D goes on there, bit 0 as it has been, bit 1 in this picture. Fills the notes for them (left, right), and
  * gives how far the picture is to be stretched over the display instead: 0 not at all, 1 fully. */
+extern u8 side_sheet[2][2][SCREEN_H];       /* by screen, side and line: where a picture made of polygons, without a view, reaches the screen's edge */
 float side_read(const HdSnap *n, int engine, int screen, int three, HdRec out[SCREEN_H][2 * SIDE]);
 
 /* hd_gl.c: everything on the drawing thread, in a context of its own that shares its textures with hires_gl.c's. Each call that draws leaves

@@ -26,8 +26,9 @@ static const char vs_scene[] = PREC
 "out vec3 vn;out vec3 fn;out vec2 t;out vec4 col;out float w;out float wd;out vec3 sp;flat out vec4 lim;\n"
 /* half a texel of the game's is kept from what must not be mixed in */
 "void main(){vec4 k=P*vec4(p,1.),z=tsize;lim=vec4(lm.x>254.?-1e6:(lm.x*8.+.5)*z.x,lm.z>254.?-1e6:(lm.z*8.+.5)*z.y,lm.y>254.?1e6:(lm.y*8.-.5)*z.x,lm.w>254.?1e6:(lm.w*8.-.5)*z.y);\n"
+/* what lies just on the last plane, as the pictures of a film do, is there on a DS (.999999) */
 /* a layer lying on another: as if that much nearer, by the distance the DS allows; the ground: a little further off than what lies on it */
-"if(pull.x!=0.)k.z=(pull.z/max(k.w-pull.x,k.w*.5)-pull.y)*k.w;gl_Position=vec4(k.xy*vp.xy+vp.zw*k.w,k.z,k.w);vn=n;t=uv;col=c;w=k.w;wd=k.w-pull.x;vec3 f=f0,fm=n;if(roll.z>0.){vec2 u=normalize(p.yz-roll.xy);fm=vec3(n.x,dot(n.yz,u),dot(n.yz,vec2(-u.y,u.x)));}if(ground>0.){fm=vec3(0.,1.,0.);if(abs(f.y)<.3)f.y=0.;}fn=fm;sp=(L*vec4(f+fm*bias+sunv*own,1.)).xyz*.5+.5;}";
+"if(pull.x!=0.)k.z=(pull.z/max(k.w-pull.x,k.w*.5)-pull.y)*k.w;gl_Position=vec4(k.xy*vp.xy+vp.zw*k.w,k.z*.999999,k.w);vn=n;t=uv;col=c;w=k.w;wd=k.w-pull.x;vec3 f=f0,fm=n;if(roll.z>0.){vec2 u=normalize(p.yz-roll.xy);fm=vec3(n.x,dot(n.yz,u),dot(n.yz,vec2(-u.y,u.x)));}if(ground>0.){fm=vec3(0.,1.,0.);if(abs(f.y)<.3)f.y=0.;}fn=fm;sp=(L*vec4(f+fm*bias+sunv*own,1.)).xyz*.5+.5;}";
 static const char fs_scene[] = PREC
 "in vec3 vn;in vec3 fn;in vec2 t;in vec4 col;in float w;in float wd;in vec3 sp;flat in vec4 lim;\n"
 "layout(location=0)out vec4 o;layout(location=1)out vec4 a1;\n"
@@ -860,6 +861,7 @@ static int sides(const HdSnap *n, int e, int screen, int is3d) {
             }
         }
     }
+    memcpy(side_sheet[screen], sheet, sizeof sheet);
     int drawn = 0;
     for (int s = 0; s < 192; s++) drawn += sheet[0][s] + sheet[1][s];
     /* ... nor where its shapes end just there, at both edges: one that was drawn for the DS's screen alone. That a wall or a room ends near it says nothing:
