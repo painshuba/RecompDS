@@ -64,7 +64,6 @@ final class Intro extends View {
     Intro(Look look, float loud, View[] target, Runnable page, Runnable done) {
         super(look.c);
         this.loud = loud;
-        try { String[] q = new String(java.nio.file.Files.readAllBytes(new java.io.File(look.c.getFilesDir(), "hold.txt").toPath())).trim().split(" "); hold = Float.parseFloat(q[0]); leave = Integer.parseInt(q[1]); } catch (Exception e) { }
         if (loud > 0) {
             sounds = new android.media.SoundPool.Builder().setMaxStreams(2).setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_GAME).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build();
             tap = load(Tune.TAP, R.raw.tap);
@@ -100,7 +99,7 @@ final class Intro extends View {
         if (over) return;
         long now = getDrawingTime();            // of the display, evenly spaced; the clock at this moment is not
         if (began == 0) began = now;            // from the first picture on: starting the app takes its own time
-        float t = now - began; if (hold >= 0) t = hold;
+        float t = now - began;
         if (t >= TAP - 30 && tap != 0 && sounds != null) { if (t < TAP + 200) sounds.play(tap, loud, loud, 1, 0, 1); tap = 0; }      // a little early: sound takes longer to come out
         if (t >= NAME - 30 && hello != 0 && sounds != null) { if (t < NAME + 200) sounds.play(hello, loud, loud, 1, 0, 1); hello = 0; }
         if (t >= PAGE && !paged) { paged = true; post(page); }
@@ -169,7 +168,6 @@ final class Intro extends View {
     private void spot(boolean lid, float x, float y) { at(lid, x, y, 0); }
     // Wide open and seen from the front, nothing is slanted: then the parts are the plain shapes that a GPU draws many of at once, not a path each.
     private boolean flat;
-    private float hold = -1; private int leave;     // TEMPORARY, to find what an emulator cannot draw
     private float px(float x) { return cx + x * s; }
     private float py(float y) { return cy - (y + up) * s; }
 
@@ -287,7 +285,7 @@ final class Intro extends View {
         // the lower half
         if (!flat) for (int i = 0; i < 6; i++) { colour(BASE_DARK, 1); plate(false, -1, GAP, 1, GAP + HIGH, -THICK * (1 - i / 6f), .05f, .17f); c.drawPath(path, paint); }
         base(c);
-        if (open > 0 && (leave & 1) == 0) lower(c, t, 1);
+        if (open > 0) lower(c, t, 1);
 
         // the lid: which side of it is seen?
         boolean inside = foldS * tiltS - foldC * tiltC > .02f;
@@ -296,7 +294,7 @@ final class Intro extends View {
         float light = Math.abs(foldS * tiltS - foldC * tiltC);           // seen from its edge it is darker
         colour(blend(LID_DARK, LID, .35f + .65f * light), 1);
         plate(true, -1, GAP, 1, GAP + HIGH, inside ? 0 : -THICK, .05f, .17f); c.drawPath(path, paint);
-        if (inside) { if ((leave & 2) == 0) upper(c, t, 1); }
+        if (inside) upper(c, t, 1);
         else {          // the mark on the closed lid
             colour(0xFFC9B2FF, 1);
             float m = GAP + HIGH / 2;
@@ -425,7 +423,7 @@ final class Intro extends View {
         // it draws back a little, strikes, springs off at once and goes back to where it was
         float lift = out(part(t, LIFT, LIFT + 420));          // one movement, fastest as it leaves the screen
         float alpha = part(t, PEN, PEN + 160) * shown;
-        if (alpha <= 0 || (leave & 4) != 0) return;
+        if (alpha <= 0) return;
         float high = (.2f + .05f * raise) * (1 - down * down) + .5f * (1 - come) + .2f * lift + .25f * gentle(part(t, MERGE, SHUT));         // over the screen, and away from it before the lid shuts
         at(false, TIP_X, TIP_Y, 0);
         float x = pt[0], y = pt[1];
@@ -436,17 +434,11 @@ final class Intro extends View {
             float l = LONG * s, r = WIDE * s / 2;
             if (k == 0) { colour(0xFF000000, .28f * alpha * (1 - Math.min(1, high))); shaft(c, l, r, 0); }
             else {
-                if ((leave & 8) != 0) { colour(EDGE, alpha); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(s * .022f); shaft(c, l, r, 0); paint.setStyle(Paint.Style.FILL); } else if ((leave & 16) != 0) {
-                paint.setShader(new LinearGradient(-r, 0, r, 0, new int[]{0xFF2B2A32, 0xFF5B5966, STICK, 0xFF0C0B0E}, new float[]{0, .3f, .6f, 1}, Shader.TileMode.CLAMP));
-                paint.setAlpha(Math.round(255 * alpha)); shaft(c, l, r, 0);
-                paint.setShader(null);
-                } else {
                 colour(EDGE, alpha); shaft(c, l, r, s * .011f);         // its bright edge: the same shape, a little larger
                 colour(STICK, alpha); shaft(c, l, r, 0);
                 for (int i = 0; i < SHEEN.length; i++) { colour(SHEEN[i], alpha); c.drawRect(r * (i * 2f / SHEEN.length - 1), -l * .984f, r, -l * .16f, paint); }     // the light along it
                 colour(SHEEN[3], alpha);                                 // and on the cone
                 path.rewind(); path.moveTo(-r * .55f, -l * .161f); path.lineTo(-r * .15f, -l * .161f); path.lineTo(-r * .08f, -l * .038f); path.lineTo(-r * .28f, -l * .038f); path.close(); c.drawPath(path, paint);
-                }
                 colour(EDGE, alpha); quad(c, -r * 1.15f, -l * .965f, -r * .75f, -l * .875f);        // the slit beside the clip
             }
             c.restoreToCount(id);
