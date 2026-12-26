@@ -295,32 +295,33 @@ static void find_up(const Geo *g, const float (*pos)[3], const u8 *use, const Po
 }
 
 /* ---- is there a roof? rays from what is on the picture, spread over it: to the sun, and up. A few in each picture, all at once in a new place. ---- */
-typedef struct { float a[3], e[3], f[3]; } Tri3;
-static Tri3 tri3[GEO_POLYS * 2]; static u32 ntri3;
+#define ROW 8                           /* so many triangles are tried at once */
+static float tri3[9][GEO_POLYS * 2 + ROW]; static u32 ntri3;      /* a corner, and the ways from it to the other two */
 static void solid(const Geo *g, const float (*pos)[3], const u8 *use) {
     ntri3 = 0;
     for (u32 i = 0; i < g->npoly; i++) if (use[i] == 1) for (u32 t = 0; t + 2 < g->poly[i].n && ntri3 < GEO_POLYS * 2; t++) {
         const float *a = pos[g->poly[i].first], *b = pos[g->poly[i].first + t + 1], *c = pos[g->poly[i].first + t + 2];
-        Tri3 *o = &tri3[ntri3++];
-        for (int k = 0; k < 3; k++) { o->a[k] = a[k]; o->e[k] = b[k] - a[k]; o->f[k] = c[k] - a[k]; }
+        for (int k = 0; k < 3; k++) { tri3[k][ntri3] = a[k]; tri3[3 + k][ntri3] = b[k] - a[k]; tri3[6 + k][ntri3] = c[k] - a[k]; }
+        ntri3++;
     }
+    for (int k = 0; k < 9; k++) memset(tri3[k] + ntri3, 0, ROW * sizeof **tri3);        /* what fills the last row is hit by nothing */
 }
 static float hit(const float *p, const float *d, float least, int any, u32 *which) {      /* how far along d, or -1 */
     float best = 1e30f;
-    for (u32 i = 0; i < ntri3; i++) {
-        const Tri3 *t = &tri3[i];
-        const float h[3] = {d[1] * t->f[2] - d[2] * t->f[1], d[2] * t->f[0] - d[0] * t->f[2], d[0] * t->f[1] - d[1] * t->f[0]};
-        float k = dot(t->e, h);
-        if (k > -1e-9f && k < 1e-9f) continue;
-        k = 1 / k;
-        const float s[3] = {p[0] - t->a[0], p[1] - t->a[1], p[2] - t->a[2]};
-        float u = dot(s, h) * k;
-        if (u < 0 || u > 1) continue;
-        const float q[3] = {s[1] * t->e[2] - s[2] * t->e[1], s[2] * t->e[0] - s[0] * t->e[2], s[0] * t->e[1] - s[1] * t->e[0]};
-        float v = dot(d, q) * k;
-        if (v < 0 || u + v > 1) continue;
-        float l = dot(t->f, q) * k;
-        if (l > least && l < best) { best = l; if (which) *which = i; if (any) return l; }
+    const float d0 = d[0], d1 = d[1], d2 = d[2], p0 = p[0], p1 = p[1], p2 = p[2];
+    for (u32 i = 0; i < ntri3; i += ROW) {
+        float at[ROW]; int some = 0;
+        const float *a0 = tri3[0] + i, *a1 = tri3[1] + i, *a2 = tri3[2] + i, *e0 = tri3[3] + i, *e1 = tri3[4] + i, *e2 = tri3[5] + i, *f0 = tri3[6] + i, *f1 = tri3[7] + i, *f2 = tri3[8] + i;
+        for (int j = 0; j < ROW; j++) {
+            const float h0 = d1 * f2[j] - d2 * f1[j], h1 = d2 * f0[j] - d0 * f2[j], h2 = d0 * f1[j] - d1 * f0[j];
+            const float e = e0[j] * h0 + e1[j] * h1 + e2[j] * h2, k = 1 / e;
+            const float s0 = p0 - a0[j], s1 = p1 - a1[j], s2 = p2 - a2[j], u = (s0 * h0 + s1 * h1 + s2 * h2) * k;
+            const float q0 = s1 * e2[j] - s2 * e1[j], q1 = s2 * e0[j] - s0 * e2[j], q2 = s0 * e1[j] - s1 * e0[j], v = (d0 * q0 + d1 * q1 + d2 * q2) * k;
+            const float l = (f0[j] * q0 + f1[j] * q1 + f2[j] * q2) * k;
+            const int hits = (fabsf(e) >= 1e-9f) & (u >= 0) & (u <= 1) & (v >= 0) & (u + v <= 1) & (l > least);
+            at[j] = hits ? l : 1e30f; some |= hits;
+        }
+        if (some) for (u32 j = 0; j < ROW; j++) if (at[j] < best) { best = at[j]; if (which) *which = i + j; if (any) return best; }
     }
     return best < 1e29f ? best : -1;
 }
@@ -338,7 +339,7 @@ static void covered(const float *sun, const float *up, float wide, float high, u
         float l = hit(o, d, 1e-4f, 0, &w);
         if (l <= 0) continue;                           /* only the sky is there */
         float p[3], nrm[3], eps = l * .004f;
-        cross(tri3[w].e, tri3[w].f, nrm); unit(nrm);
+        { const float e[3] = {tri3[3][w], tri3[4][w], tri3[5][w]}, f[3] = {tri3[6][w], tri3[7][w], tri3[8][w]}; cross(e, f, nrm); unit(nrm); }
         if (dot(nrm, d) > 0) for (int i = 0; i < 3; i++) nrm[i] = -nrm[i];
         for (int i = 0; i < 3; i++) p[i] = d[i] * l + nrm[i] * eps;
         if (dot(nrm, sun) > .1f) { sum[1]++; sum[0] += hit(p, sun, eps, 1, 0) > 0; }
