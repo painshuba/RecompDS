@@ -98,9 +98,10 @@ int main(void) {
     scene(); CHECK(show(panel, dots, 0, 0, 0, 0) == 0 && count(2) == all, "a menu on a pattern: the pattern goes on, %d of %d", count(2), all);
     int off = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SIDE; x++) off += (out[y][x].c1 | 0x8000) != dots((x - SIDE) & 255, y);
     CHECK(!off, "%d pixels of the pattern are out of step", off);
-    scene(); CHECK(show(screenful, 0, 0, 0, 0, 0) == 1, "a full picture with nothing beside it is to fill the display");
+    scene(); CHECK(show(screenful, 0, 0, 0, 0, 0) == 1, "a full picture with nothing beside it is to have plain sides");
+    { int lit = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) lit += out[y][x].c1 != 0; CHECK(!lit, "sides of a picture that is not even at its edge are to be black: %d are not", lit); }
     scene(); CHECK(show(level, sky, 1, 1, 40, 0) == 0 && count(2) > 0 && count(1) > all / 8, "a level goes on at the sides");
-    scene(); CHECK(show(half, sky, 1, 1, 0, 0) == 1, "a level whose next tiles are missing is to fill the display");
+    scene(); CHECK(show(half, sky, 1, 1, 0, 0) == 1, "a level whose next tiles are missing is to have plain sides");
     scene(); for (int i = 0; i < 300; i++) { float f = show(level, sky, 1, 1, i, 0); CHECK(f == 0, "a level that scrolls changes its shape at %d", i); if (f) break; }
     scene(); show(box, sky, 0, 1, 0, 0);
     int text = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) text += out[y][x].c1 == 0x7FFF;
@@ -117,16 +118,16 @@ int main(void) {
     scene(); filled = 0; fill(376); { float f = 0; for (int i = 0; i < 200; i++) { fill((i * 2 + 256 + 120) & ~7); f = show(stream, sky, 1, 1, i * 2, 0); } CHECK(f == 0 && count(1), "a level that is written far ahead does not go on"); }
     scene(); show(0, 0, 0, 0, 0, 0); filled = 0; memset(tape, 0, sizeof tape); fill(280); { float f = 0; for (int i = 0; i < 100; i++) { fill((i * 2 + 256 + 24) & ~7); f = show(stream, sky, 1, 1, i * 2, 0); } CHECK(f == 1, "a level that is written beside the screen is shown as it is written"); }
     scene(); CHECK(show(panel, 0, 0, 0, 0, 1) == 0 && !count(1), "a panel over 3D that goes on: the 3D beside it");
-    scene(); CHECK(show(screenful, 0, 0, 0, 0, 1) == 1, "a full picture over 3D is to fill the display");
+    scene(); CHECK(show(screenful, 0, 0, 0, 0, 1) == 1, "a full picture over 3D is to have plain sides");
     scene(); CHECK(show(helmet, 0, 1, 0, 128, 1) == 0, "a helmet's corners before 3D change the picture's shape");
     int gap = 0; for (int y = 141; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) gap += out[y][x].id1 != 1; CHECK(!gap && count(1) == 51 * 2 * SIDE, "a helmet's corners go on to the display's edge: %d are missing, %d", gap, count(1));
     for (int i = 0; i < 24; i++) { show(helmet, 0, 1, 0, 128 + (i % 12 < 6 ? i % 6 : 6 - i % 6), 1); CHECK(count(1) == 51 * 2 * SIDE, "a helmet that sways: %d", count(1)); }
-    /* a picture comes up where only black was, on a screen whose 3D layer is on with nothing in it: it fills the display from the first */
+    /* a picture comes up where only black was, on a screen whose 3D layer is on with nothing in it: its sides are plain from the first */
     scene(); for (int i = 0; i < 30; i++) show(0, 0, 0, 0, 0, 0); show(screenful, 0, 0, 0, 0, 0); for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x].pos3d = 0, rec[0][y][x].fl |= HD_FX; now++;
-    { HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; float f = side_read(&n, 0, 0, 0, out); CHECK(f == 1, "a picture that comes up is made as wide as the display late: %.2f", (double)f); }
+    { HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; float f = side_read(&n, 0, 0, 0, out); CHECK(f == 1, "a picture that comes up has plain sides late: %.2f", (double)f); }
     /* a film shown by the 3D as one polygon before a black layer */
     scene(); memset(side_sheet, 0, sizeof side_sheet); CHECK(show(0, black, 0, 0, 0, 0) == 0, "black alone changes the picture's shape");
-    scene(); memset(side_sheet[0], 1, sizeof side_sheet[0]); { float f = film(); CHECK(f == 1, "a film in the 3D layer is to fill the display: %.2f", (double)f); } memset(side_sheet, 0, sizeof side_sheet);
+    scene(); memset(side_sheet[0], 1, sizeof side_sheet[0]); { float f = film(); CHECK(f == 1, "a film in the 3D layer is to have plain sides: %.2f", (double)f); } memset(side_sheet, 0, sizeof side_sheet);
     /* sprites over everything on every other line: a tint, which goes on in the same way */
     scene(); show(0, 0, 0, 0, 0, 1); now++;
     for (int y = 0; y < SCREEN_H; y += 2) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){0x443, 0, 4, 5, 1, HD_SOLID3D};
@@ -137,8 +138,13 @@ int main(void) {
         scene(); show(0, 0, 0, 0, 0, 0); now++;
         for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) if (!few || x > 180) rec[0][y][x] = (HdRec){screenful(x, y) & 0x7FFF, 0, 4, 5, 3, 0};
         HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; float f = side_read(&n, 0, 0, 0, out);
-        CHECK(f == !few, "%s: %.1f", few ? "a large sprite at the edge changes the picture's shape" : "a picture made of sprites is to fill the display", (double)f);
+        CHECK(f == !few, "%s: %.1f", few ? "a large sprite at the edge changes the picture's shape" : "a picture made of sprites is to have plain sides", (double)f);
     }
+    /* one whose edge is even: its colours go on, line by line */
+    scene(); show(0, 0, 0, 0, 0, 0); now++;
+    for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){x > 20 && x < 230 ? screenful(x, y) & 0x7FFF : y < 40 ? 0x7C1F : 0x1234, 0, 4, 5, 3, 0};
+    { HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; side_read(&n, 0, 0, 0, out); }
+    int off_ = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) off_ += out[y][x].c1 != (y < 40 ? 0x7C1F : 0x1234); CHECK(!off_, "the even edge of a picture goes on: %d are other", off_);
     /* bars above and below made of sprites */
     scene(); show(0, dots, 0, 0, 0, 0); now++;
     for (int y = 0; y < SCREEN_H; y++) if (y < 16 || y > 175) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){y > 4 && y < 12 && x > 60 && x < 190 && x % 7 < 4 ? 0x7FFF : 0, 0, 4, 5, 3, 0};
@@ -147,10 +153,10 @@ int main(void) {
     CHECK(count(4) == 32 * 2 * SIDE && !lit, "bars of sprites go on, the text on them does not: %d, %d", count(4), lit);
     /* a pattern that scrolls fast is no new scene each time, and one full screen after another changes at once */
     scene(); show(0, dots, 0, 0, 0, 0); int turns = 0; for (int i = 0; i < 100; i++) turns += show(0, dots, 0, 0, i * 5, 0) != 0; CHECK(!turns, "a pattern that scrolls changes its shape %d times", turns);
-    /* a figure turning in 3D before a painted page that ends at the edges: the page is stretched, with nothing of the backdrop beside it */
+    /* a figure turning in 3D before a painted page that ends at the edges: its sides are plain, with nothing of the backdrop there */
     scene(); show(0, screenful, 0, 0, 0, 1); now += 100;
     for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){screenful(x, y) & 0x7FFF, 0, side[0][y].id[1], 5, 0, 0};
-    { HdSnap n = {.frame = now, .has3d = 1, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; float to = side_read(&n, 0, 0, 3, out); CHECK(to == 1, "a page behind 3D that ends at the edges is stretched by %.2f", (double)to); }
+    { HdSnap n = {.frame = now, .has3d = 1, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; float to = side_read(&n, 0, 0, 3, out); CHECK(to == 1, "a page behind 3D that ends at the edges has sides plain by %.2f", (double)to); }
     /* a circle that closes and opens, and a wipe with teeth: they go on beside the screen as if it were wider */
     scene(); show(dots, 0, 0, 0, 0, 0);
     for (wide_ = 155; wide_ > 20; wide_ -= 6) { int m = wipe(ring, 3); CHECK(m < 60, "a circle of %.0f that closes: %d columns are wrong", (double)wide_, m); }
