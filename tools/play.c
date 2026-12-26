@@ -7,6 +7,9 @@
  *   seq N PREFIX K     N frames, every K-th picture kept as PREFIX000.png...; K 0: none
  *   flick N PREFIX     N frames: where a picture's pixels change and change back at once though the DS's do not; the worst three kept as PREFIX_k_0..2.png,
  *                      with what the sun does
+ *   audit N PREFIX     N frames with the keys as they are: what looks wrong in either screen, by six measures; the worst of each kept as PREFIX_NAMEk.png (the
+ *                      picture before it, this one, the DS's own) with PREFIX_NAMEk.state, from up to 80 frames before it
+ *   look FILE          both screens in one picture
  *   runs               what the last scene is made of
  *   time N             N frames: how long the machine, the notes, the scene and the drawing take
  *   even N             N frames: this thread's own processor time for each, the worst ones and what they had to make
@@ -134,6 +137,134 @@ static void flick(int frames, const char *prefix) {
     printf("; jumps %d, %d bad, worst %d@%d", frames3 ? jump_all / frames3 : 0, jump_bad, jump_most, jump_at);
     printf("; faces to flat %u; light changed: size %u %u up %u lost %u closed %u bodies %u sun %u unsure %u\n", mesh_flips, hd_moved[0], hd_moved[1], hd_moved[2], hd_moved[3], hd_moved[4], hd_moved[5], hd_moved[6], hd_moved[7]);
 }
+/* ---- audit: looks at every picture of both screens for what should not be, against the DS's own and against the one before ----
+ * miss: places (of 8 x 8 DS pixels, of 768) whose colour is not the DS's, whatever the light: something is missing, garbled or not where it belongs
+ * line: how many rows have a seam at the old border; again: per cent of what is drawn beside the screen that is the opposite side of the screen once more
+ * pop: how much changes at once beside the screen while next to it, inside, little does; shape: the picture is stretched otherwise than before
+ * born, gone: a thing that comes or goes at once beside the screen or next to its border, and not over the display's own edge: shapes of 3D, or 12 for a sprite
+ * jerk: places that change at once and back though the DS's do not (shadows and light that tremble) */
+extern float hd_side_to[2] __attribute__((weak));
+enum { A_MISS, A_LINE, A_AGAIN, A_POP, A_SHAPE, A_JERK, A_BORN, A_GONE, A_N };
+static const char *const a_name[A_N] = {"miss", "line", "again", "pop", "shape", "jerk", "born", "gone"};
+static const int a_least[A_N] = {4, 40, 60, 60, 1, 60, 12, 12};
+typedef struct { int v, screen, frame; u8 *state; u32 len; u32 *pic[2], *own; } Worst;
+static void cells(const u32 *p, float (*o)[3]) {
+    for (int c = 0; c < 768; c++) { float m[3] = {0}; for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) { u32 q = p[(c / 32 * 8 + y) * 256 + c % 32 * 8 + x]; for (int i = 0; i < 3; i++) m[i] += (float)(q >> i * 8 & 255) / 64; } memcpy(o[c], m, sizeof m); }
+}
+/* the things of a picture, by where they are: 3D shapes by their texture, sprites by nothing but their size */
+typedef struct { const void *what; float x, y, r; } Thing_;
+static int things(Thing_ *o, int max, int k) {
+    int n = 0;
+    if (k == side()) { const Geo *g = hires_last_geo(h);
+        for (u32 i = 0; i < g->npoly && n < max; i++) {
+            const GeoPoly *p = &g->poly[i]; float a = 1e9f, b = -1e9f, c = 1e9f, d = -1e9f; int in = 1;
+            if (p->hidden || !(p->attr >> 16 & 31)) continue;
+            for (int v = 0; v < p->n; v++) { const GeoVtx *q = &g->vtx[p->first + v]; if (q->w <= 64) { in = 0; break; } const float x = 128 + 128.f * q->x / q->w, y = 96 - 96.f * q->y / q->w; a = fminf(a, x); b = fmaxf(b, x); c = fminf(c, y); d = fmaxf(d, y); }
+            if (!in || (b - a) * (d - c) < 24) continue;
+            o[n++] = (Thing_){g->tex[i] ? (const void *)g->tex[i] : (const void *)(size_t)(p->attr | 1), (a + b) / 2, (c + d) / 2, (b - a) / 2};
+        }
+    }
+    const int e = (s->powcnt1 >> 15 & 1) == (k == 0) ? 0 : 1; const u8 *m = s->oam + e * 0x400;
+    if (s->io[0][e * 0x1000 + 1] >> 4 & 1) for (int i = 0; i < 128 && n < max; i++) {
+        u16 a0, a1; memcpy(&a0, m + i * 8, 2); memcpy(&a1, m + i * 8 + 2, 2);
+        static const u8 W[4][4] = {{8, 16, 32, 64}, {16, 32, 32, 64}, {8, 8, 16, 32}, {8, 8, 8, 8}}, H_[4][4] = {{8, 16, 32, 64}, {8, 8, 16, 32}, {16, 32, 32, 64}, {8, 8, 8, 8}};
+        if ((a0 >> 8 & 3) == 2) continue;
+        int x = a1 & 511, y = a0 & 255, w = W[a0 >> 14][a1 >> 14], hh = H_[a0 >> 14][a1 >> 14]; if ((a0 >> 8 & 3) == 3) w *= 2, hh *= 2;
+        if (x > 400) x -= 512;
+        if (y > 191 || w < 16) continue;
+        o[n++] = (Thing_){0, (float)x + w / 2.f, (float)y + hh / 2.f, w / 2.f};
+    }
+    return n;
+}
+/* how many of a that b has not, in the strips where a wide picture is made: from a little inside the old border to a little inside the display's */
+static int lacks(const Thing_ *a, int n, const Thing_ *b, int m, float reach) {
+    int c = 0;
+    for (int i = 0; i < n; i++) {
+        const float off = fabsf(a[i].x - 128); int ok = 0;
+        if (off - a[i].r < 100 || off + a[i].r > reach - 10 || off > reach - 16 || a[i].y < 12 || a[i].y > 180) continue;
+        for (int j = 0; j < m && !ok; j++) ok = b[j].what == a[i].what && fabsf(b[j].x - a[i].x) < 26 && fabsf(b[j].y - a[i].y) < 26;
+        c += ok ? 0 : a[i].what ? 1 : 12;
+    }
+    return c;
+}
+static void audit(int frames, const char *prefix) {
+    static Thing_ was[2][8192], are[8192]; int nw[2] = {-1, -1};
+    static Worst top[A_N][2]; static u32 *last[2], *pre[2]; static u32 small[2][3][256 * 192], tiny[2][3][256 * 192]; static float own[2][3][768][3];
+    int n[2] = {0, 0}, seen[A_N] = {0}, most[A_N] = {0}; float shape[2] = {-1, -1};
+    const int sz = 1024 * 1024;
+    for (int k = 0; k < 2; k++) if (!last[k]) { last[k] = malloc(sz * 4); pre[k] = malloc(sz * 4); }
+    for (int m = 0; m < A_N; m++) for (int q = 0; q < 2; q++) top[m][q].v = 0;
+    u8 *st[3] = {0}; u32 sl[3] = {0}; hires_whole = 1;           /* a state a little before each, to see it come */
+    for (int i = 0; i < frames; i++) {
+        if (i % 40 == 0) { free(st[0]); st[0] = st[1]; sl[0] = sl[1]; st[1] = malloc(state_size(s)); sl[1] = state_write(s, st[1]); }
+        step(); draw(due);
+        for (int k = 0; k < 2; k++) {
+            const int w = o.view[k][0], hh = o.view[k][1], cw = hh * 4 / 3, x0 = (w - cw) / 2, t = n[k] % 3;
+            if (w * hh > sz || cw > w) { printf("audit: too large\n"); return; }
+            for (int j = 0; j < 256 * 192; j++) { u32 c = s->fb[k][j]; small[k][t][j] = (c & 0xFF00) | (c & 255) << 16 | (c >> 16 & 255); }
+            cells(small[k][t], own[k][t]);
+            if (!paint(k)) { n[k] = 0; continue; }
+            int v[A_N] = {0}; const float to = &hd_side_to[0] ? hd_side_to[k] : 0;
+            static u32 mid[1024 * 1024]; static float mine[768][3];
+            for (int y = 0; y < hh; y++) memcpy(mid + y * cw, px + y * w + x0, (size_t)cw * 4);
+            shrink(mid, cw, hh, tiny[k][t]); cells(tiny[k][t], mine);
+            if (n[k] > 2 && to == 0) {
+                for (int c = 0; c < 768; c++) {
+                    float best = 999;
+                    for (int f = 0; f < 3 && best > 26; f++) {
+                        const float *d = own[k][f][c], *r = mine[c]; float dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] + 1, g = (d[0] * r[0] + d[1] * r[1] + d[2] * r[2]) / dd, e = 0;
+                        g = g < .5f ? .5f : g > 1.5f ? 1.5f : g;
+                        for (int j = 0; j < 3; j++) e = fmaxf(e, fabsf(r[j] - g * d[j]));
+                        best = fminf(best, e);
+                    }
+                    v[A_MISS] += best > 26;
+                }
+                const int P_ = x0, Q = x0 + cw;
+                for (int e = 0; e < 2; e++) { int rows = 0; for (int y = 0; y < hh; y++) { const u32 *p = px + y * w; int most_ = 0; for (int c = (e ? Q : P_) - 1; c <= (e ? Q : P_) + 1; c++) if (apart(p[c], p[c - 1]) > 20 && apart(p[c - 2], p[c - 3]) < 8 && apart(p[c + 2], p[c + 1]) < 8) most_ = 1; rows += most_; } rows = rows * 192 / hh; if (rows > v[A_LINE]) v[A_LINE] = rows; }
+                for (int e = 0; e < 2 && P_ > 8; e++) {            /* the wing against the inside of the opposite edge */
+                    int all = 0, like = 0; const int by = e ? -cw : cw, a = e ? Q + 1 : 1, b = e ? w - 1 : P_ - 1;
+                    for (int y = 0; y < hh; y += 2) for (int x = a + 1; x < b; x++) { const u32 *p = px + y * w; if (apart(p[x], p[x - 1]) <= 14) continue; all++; like += apart(p[x], p[x + by]) < 14; }
+                    if (all > 300 && like * 100 / all > v[A_AGAIN]) v[A_AGAIN] = like * 100 / all;
+                }
+                long wing = 0, in = 0; int wn = 0, inn = 0;
+                for (int y = 0; y < hh; y++) for (int x = 0; x < w; x++) { const int o_ = x < P_ - 1 || x > Q, i_ = (x > P_ + 2 && x < P_ + 60) || (x < Q - 3 && x > Q - 60); if (!o_ && !i_) continue; const int c = apart(px[y * w + x], last[k][y * w + x]) > 36; if (o_) wing += c, wn++; else in += c, inn++; }
+                if (wn && inn) { const double p = 2000.0 * ((double)wing / wn - 1.5 * (double)in / inn); v[A_POP] = p > 0 ? (int)p : 0; }
+                { const int a = (t + 1) % 3, b = (t + 2) % 3; int c = 0;
+                  for (int j = 0; j < 256 * 192; j++) c += apart(tiny[k][a][j], tiny[k][b][j]) > 24 && apart(tiny[k][b][j], tiny[k][t][j]) > 24 && apart(tiny[k][a][j], tiny[k][t][j]) < 10 && apart(small[k][a][j], small[k][b][j]) < 10 && apart(small[k][b][j], small[k][t][j]) < 10;
+                  v[A_JERK] = c; }
+            }
+            const int na = things(are, 8192, k);
+            {   /* a cut to another place makes all new */
+                int cut = 0; for (int c = 0; c < 768 && n[k]; c++) { const float *p = own[k][t][c], *q = own[k][(t + 2) % 3][c]; cut += fabsf(p[0] - q[0]) + fabsf(p[1] - q[1]) + fabsf(p[2] - q[2]) > 60; }
+                if (n[k] > 2 && nw[k] >= 0 && to == 0 && cut < 250) { const float reach = 96.f * w / hh; v[A_BORN] = lacks(are, na, was[k], nw[k], reach); v[A_GONE] = lacks(was[k], nw[k], are, na, reach); }
+            }
+            if (shape[k] >= 0 && to != shape[k] && (shape[k] == 0 || shape[k] == 1)) v[A_SHAPE] = 1;
+            shape[k] = to;
+            for (int m = 0; m < A_N; m++) if (v[m] >= a_least[m]) {
+                seen[m]++; if (v[m] > most[m]) most[m] = v[m];
+                int at = -1; for (int q = 0; q < 2; q++) if (top[m][q].v && abs(top[m][q].frame - (int)s->frame) < 30) at = q;
+                if (at >= 0) { if (v[m] <= top[m][at].v) continue; } else { at = top[m][0].v <= top[m][1].v ? 0 : 1; if (v[m] <= top[m][at].v) continue; }
+                Worst *W = &top[m][at]; W->v = v[m]; W->screen = k; W->frame = (int)s->frame;
+                for (int q = 0; q < 2; q++) { if (!W->pic[q]) W->pic[q] = malloc(sz * 4); memcpy(W->pic[q], q ? px : last[k], (size_t)(w * hh) * 4); }
+                if (!W->own) W->own = malloc(256 * 192 * 4); for (int j = 0; j < 256 * 192; j++) W->own[j] = small[k][t][j] | 0xFF000000u;
+                const int e = st[0] ? 0 : 1; free(W->state); W->state = malloc(sl[e]); W->len = sl[e]; memcpy(W->state, st[e], sl[e]);
+            }
+            memcpy(last[k], px, (size_t)(w * hh) * 4); n[k]++; memcpy(was[k], are, (size_t)na * sizeof *are); nw[k] = na;
+        }
+    }
+    printf("audit %s: %d frames to @%u;", prefix, frames, s->frame);
+    for (int m = 0; m < A_N; m++) printf(" %s %d (most %d)", a_name[m], seen[m], most[m]);
+    printf("\n");
+    for (int m = 0; m < A_N; m++) for (int q = 0; q < 2; q++) if (top[m][q].v) {        /* the one before, this one, the DS's own; and the state */
+        const Worst *W = &top[m][q]; const int w = o.view[W->screen][0], hh = o.view[W->screen][1], g = 4; char f[700];
+        static u32 sheet[3000 * 1100]; const int sw = w * 2 + 256 + 2 * g; memset(sheet, 0, (size_t)(sw * hh) * 4);
+        for (int y = 0; y < hh; y++) { memcpy(sheet + y * sw, W->pic[0] + y * w, (size_t)w * 4); memcpy(sheet + y * sw + w + g, W->pic[1] + y * w, (size_t)w * 4); if (y < 192) memcpy(sheet + y * sw + 2 * (w + g), W->own + y * 256, 1024); }
+        snprintf(f, sizeof f, "%s_%s%d.png", prefix, a_name[m], q); png_write(f, sheet, (u32)sw, (u32)hh);
+        printf("  %s %d screen %d @%d: %s\n", a_name[m], W->v, W->screen, W->frame, f);
+        snprintf(f, sizeof f, "%s_%s%d.state", prefix, a_name[m], q); FILE *z = fopen(f, "wb"); if (z) { fwrite(W->state, 1, W->len, z); fclose(z); }
+    }
+    for (int k = 0; k < 2; k++) free(st[k]);
+}
 int main(int argc, char **argv) {
     u32 n; static Pack pack; char err[200], l[700], a[500], b[500]; int x, y;
     u8 *rom = slurp(argv[1], &n);
@@ -199,6 +330,11 @@ int main(int argc, char **argv) {
         }
         else if (sscanf(l, "seq %d %499s %d", &x, b, &y) == 3) for (int i = 0; i < x; i++) { step(); draw(due); if (y && i % y == 0) { snprintf(a, sizeof a, "%s%03d.png", b, i); hd(a, -1); } }
         else if (sscanf(l, "flick %d %499s", &x, b) == 2) flick(x, b);
+        else if (sscanf(l, "audit %d %499s", &x, b) == 2) audit(x, b);
+        else if (sscanf(l, "look %499s", a) == 1) {             /* both screens in one picture, the upper one left; "look FILE" advances nothing */
+            static u32 two[2 * 1024 * 1024]; const int w = o.view[0][0], w1 = o.view[1][0], hh = o.view[0][1] > o.view[1][1] ? o.view[0][1] : o.view[1][1]; draw(due); memset(two, 0, sizeof two);
+            if ((w + w1 + 4) * hh <= 2 * 1024 * 1024) { for (int k = 0; k < 2; k++) if (paint(k)) for (int j = 0; j < o.view[k][1]; j++) memcpy(two + j * (w + w1 + 4) + (k ? w + 4 : 0), px + j * o.view[k][0], (size_t)o.view[k][0] * 4); png_write(a, two, (u32)(w + w1 + 4), (u32)hh); }
+        }
         else if (sscanf(l, "film %d %499s", &x, b) == 2) {     /* every picture of both screens one after the other in a file, as raw colours; and how each is stretched */
             extern float hd_side_to[2]; FILE *f = fopen(b, "ab"); snprintf(a, sizeof a, "%s.txt", b); FILE *g = fopen(a, "a");
             for (int i = 0; f && g && i < x; i++) {
