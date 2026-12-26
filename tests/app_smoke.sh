@@ -19,6 +19,9 @@ adb root; sleep 3; adb wait-for-device
 adb shell wm size 1080x1920; adb shell wm density 400
 adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1
 adb shell settings put secure immersive_mode_confirmations confirmed
+# the way through the pages is that of a wide screen: a device that has only just started may miss the first order to turn
+wide() { for i in 1 2 3 4 5 6 7 8 9 10; do adb shell dumpsys window displays | grep -q "cur=1920x1080" && return; adb shell settings put system user_rotation 0; sleep 1; adb shell settings put system user_rotation 1; sleep 3; done; echo "the screen does not turn"; }
+wide
 adb shell cmd uimode night yes
 adb install -r "$1" || exit 1
 adb logcat -c
@@ -31,6 +34,7 @@ for i in 0 1 2 3 4 5 6; do
     adb shell "echo name=Test $i > $D/mine.txt; echo last=17000000000$i > $D/played.txt; echo seconds=${i}000 >> $D/played.txt"
 done
 adb shell "chown -R $U:$U /data/data/$P/files; restorecon -R /data/data/$P"
+wide
 adb shell am start -W -n $P/.LibraryActivity; look library LibraryActivity 5
 key 20 22; look card LibraryActivity
 key 99; look options LibraryActivity
