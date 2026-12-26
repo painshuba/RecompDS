@@ -3,7 +3,8 @@
  *   run N | keys abxylrseUDWE or - | press KEYS [frames] | touch X Y | up | tap X Y | mash N | store FILE | load FILE
  *   ds FILE            both screens as the DS has them, PNG
  *   hd FILE [screen]   the remastered one of the screen with the 3D
- *   set NAME VALUE     w h scale tex shading shadows round wide hud soft smooth remaster size
+ *   set NAME VALUE     w h scale tex shading shadows round wide hud soft smooth remaster size phase (microseconds from a frame to its picture)
+ *   moves N, regs N E  N frames: how the 2D layers, windows and sprites are placed in each, of both engines or in full of engine E
  *   seq N PREFIX K     N frames, every K-th picture kept as PREFIX000.png...; K 0: none
  *   flick N PREFIX     N frames: where a picture's pixels change and change back at once though the DS's do not; the worst three kept as PREFIX_k_0..2.png,
  *                      with what the sun does
@@ -42,7 +43,8 @@ static HiresOptions o = {.scale = 1, .gpu = 1, .remaster = 1, .view = {{960, 540
 static HiresImage im[2]; static int which = -1;
 static u32 px[4096 * 2160];
 static void step(void) { due += FR; hires_time(h, due); hires_remaster(s, o.remaster); nds_run_to(s, 192); s16 b[2048]; while (nds_audio_take(s, b, 1024) == 1024) {} }
-static void draw(s64 at) { hires_draw(h, at, &o, im); if (im[0].gpu != im[1].gpu) which = im[1].gpu > im[0].gpu; }
+static int phase;               /* how long after a frame its picture is made, in microseconds */
+static void draw(s64 at) { hires_draw(h, at + phase * 1000LL, &o, im); if (im[0].gpu != im[1].gpu) which = im[1].gpu > im[0].gpu; }
 static void ds(const char *f) { static u32 q[2 * SCREEN_W * SCREEN_H]; for (int i = 0; i < 2 * SCREEN_W * SCREEN_H; i++) { u32 c = s->fb[i / (SCREEN_W * SCREEN_H)][i % (SCREEN_W * SCREEN_H)]; q[i] = 0xFF000000u | (c & 0xFF00) | (c & 255) << 16 | (c >> 16 & 255); } png_write(f, q, SCREEN_W, SCREEN_H * 2); }
 static int side(void) { return s->powcnt1 >> 15 & 1 ? 0 : 1; }
 static int paint(int k) { HiresPaint p = {.screen = k, .remastered = im[k].gpu == 2, .px = im[k].px, .scale = im[k].scale, .size = im[k].scale, .fit = 1, .strength = 1, .w = o.view[k][0], .h = o.view[k][1], .out = px, .stride = o.view[k][0]}; return hires_paint(h, &p); }
@@ -347,7 +349,7 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "hd %499s", a) == 1) { x = -1; sscanf(l, "hd %*s %d", &x); for (y = 0; y < 3; y++) { step(); draw(due); } hd(a, x); }
         else if (sscanf(l, "set %499s %d", a, &x) == 2) {
 #define S(name, where) if (!strcmp(a, name)) where = x;
-            S("w", o.view[0][0]) S("h", o.view[0][1]) S("w1", o.view[1][0]) S("h1", o.view[1][1]) S("scale", o.hd.scale) S("tex", o.hd.textures) S("shading", o.hd.shading) S("shadows", o.hd.shadows) S("round", o.hd.round) S("wide", o.hd.wide) S("hud", o.hd.hud) S("soft", o.hd.smooth2d) S("smooth", o.smooth) S("remaster", o.remaster) S("size", o.scale) S("whole", hires_whole) S("alog", aspect_log)
+            S("w", o.view[0][0]) S("h", o.view[0][1]) S("w1", o.view[1][0]) S("h1", o.view[1][1]) S("scale", o.hd.scale) S("tex", o.hd.textures) S("shading", o.hd.shading) S("shadows", o.hd.shadows) S("round", o.hd.round) S("wide", o.hd.wide) S("hud", o.hd.hud) S("soft", o.hd.smooth2d) S("smooth", o.smooth) S("remaster", o.remaster) S("size", o.scale) S("phase", phase) S("whole", hires_whole) S("alog", aspect_log)
             { extern float gl_noise; if (!strcmp(a, "noise")) gl_noise = (float)x / 1000; }
         }
         else if (sscanf(l, "seq %d %499s %d", &x, b, &y) == 3) for (int i = 0; i < x; i++) { step(); draw(due); if (y && i % y == 0) { snprintf(a, sizeof a, "%s%03d.png", b, i); hd(a, -1); } }
@@ -379,6 +381,28 @@ int main(int argc, char **argv) {
                 for (int i = 0; i < d->nseq; i++) { int b = d->id[i]; c += snprintf(is + c, 60, b < 4 ? " %d(%04x at %d,%d r%d)" : " %d", b, d->cnt[b & 3], d->at[b & 3], d->down[b & 3], d->round[b & 3]); }
                 c += snprintf(is + c, 60, " | %d %04x .. %d %04x fl %x", r[0].id1, r[0].c1, r[255].id1, r[255].c1, r[0].fl);
                 if (strcmp(is, was)) printf("  %d: %s\n", y, is); strcpy(was, is); }
+        }
+        else if (sscanf(l, "moves %d", &x) == 1) {          /* N frames: how the 2D layers of both engines are scrolled and where window 0 reaches, in the lines 30, 96 and 170; sprites by a sum of their places */
+            extern const HdSide *hires_last_side(Hires *, int, int); extern const HdRec *hires_last(Hires *, int, int, HdLine *);
+            for (int i = 0; i < x; i++) { step(); draw(due); extern u32 hires_last_list(Hires *);
+                printf("%u list %u", s->frame, hires_last_list(h));
+                for (int e = 0; e < 2; e++) { printf(" |%c", 'A' + e); u32 sum = 0; const u8 *oam = s->oam + e * 0x400; int n = 0;
+                    for (int k = 0; k < 1024; k++) if (k % 8 < 6) sum = sum * 31 + oam[k];
+                    for (int k = 0; k < 128; k++) n += (oam[k * 8 + 1] & 3) != 2;
+                    for (int k = 0; k < 3; k++) { static const int at[3] = {30, 96, 170}; HdLine H; const HdRec *r = hires_last(h, e, at[k], &H); const HdSide *d = hires_last_side(h, e, at[k]); if (!r || !d) break;
+                        if (!k) printf(" 3d%d", H.is3d);
+                        printf(" [");
+                        for (int b = 0; b < 4; b++) if (d->kind[b]) printf("%d:%d,%d ", b, d->at[b], d->down[b]);
+                        for (int w = 0; w < 2; w++) if (d->won >> w & 1) printf("w%d %d-%d", w, d->wx[w][0], d->wx[w][1]);
+                        printf("]"); }
+                    printf(" obj %d %04x", n, sum & 0xFFFF); }
+                printf("\n"); }
+        }
+        else if (sscanf(l, "regs %d %d", &x, &y) == 2) for (int i = 0; i < x; i++) {      /* N frames: engine X's display registers after each, and its sprites that show */
+            step(); draw(due); const u8 *io = s->io[0] + (y ? 0x1000 : 0), *q = s->oam + y * 0x400;
+            printf("%u cnt %08x bg", s->frame, *(const u32 *)(const void *)io); for (int k = 8; k < 0x56; k += 2) if (k < 0x20 || k >= 0x40) printf("%s%04x", k == 0x10 || k == 0x40 || k == 0x48 || k == 0x50 ? " | " : " ", *(const u16 *)(const void *)(io + k));
+            printf("\n    "); for (int k = 0; k < 128; k++) { const u16 *a = (const u16 *)(const void *)(q + k * 8); if ((a[0] & 0x300) != 0x200 && (a[0] & 255) != 192) printf(" %d:%d,%d t%x", k, a[1] & 511, a[0] & 255, a[2]); }
+            printf("\n");
         }
         else if (!strncmp(l, "light", 5)) { const Mesh *m = hdgl_mesh(); printf("light: kept %u young %u ", m->nkv / 3, m->nyoung); printf("light: sun %.2f walls %.2f closed %.2f sky %.1f body %.2f, %u runs, up %.2f %.2f %.2f\n", m->fade, m->walls, m->closed, m->sky, m->body, m->nrun, m->up[0], m->up[1], m->up[2]); }
         else if (!strncmp(l, "why", 3)) {          /* what keeps runs from being one draw call */

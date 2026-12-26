@@ -65,6 +65,14 @@ typedef struct {
     HdTex *hdt[HPOLYS];             /* by the list's polygons */
 } Shot;
 
+/* one engine's 2D on its way between two steps of the game */
+typedef struct {
+    u32 at, made, after;        /* the frame it is shown instead of (0: it is not done), the one it was made in, and how much later that was */
+    int lines;
+    HdRec rec[H][W]; HdLine line[H]; HdSide beside[H]; u32 fb[W * H]; HdHud hud;
+} Way;
+#define NMID 5
+
 typedef struct { u32 key[3]; u32 sum, psum, span; u32 *px; u32 bytes, used, place, sheet; int sw, sh, stale; } Tex;     /* sw, sh: log2 of the stored size */
 #define NTEX 1024
 #define TEX_BUDGET (96u << 20)
@@ -87,6 +95,7 @@ struct Hires {
     Shot *shot[NSHOT]; Geo *geo[NGEO];
     u32 frame, seq;                 /* the last published frame and list */
     u32 ahead;                      /* the frame being made, once its 3D state is noted; 0: none */
+    const Way *rd_mid[2]; struct { int by; u32 from, to; } late;        /* late: 2D without 3D moves in steps: the display is `by` frames behind until frame `to`, but not back before `from` */
     u32 rd_frame, rd_geo;           /* what hires_draw reads now: that frame, and lists from rd_geo to rd_geo + 1; 0: nothing */
     /* the machine's thread only */
     Shot *cur; Geo *build;
@@ -97,6 +106,7 @@ struct Hires {
     u8 *tex, *pal;
     int last_screen; u32 flips;
     int hd_want, sides[8], bare, needs;
+    Moves moves[2]; Way *mid[2][NMID], *mid_now[2], *mid_line; int mid_n[2]; u32 quick;     /* mid_line: while a line of it is drawn; quick: when 2D last moved in two frames running */
     /* the drawing thread only */
     Pool pool;
     Tex t[NTEX]; u32 tex_bytes, tick;
@@ -110,10 +120,11 @@ struct Hires {
     Gl *gl; int gpu;                /* 0: not tried, 1: works, -1: does not */
     GlVertex *gv; u32 cgv;
     struct { u32 geo; int n, gpu, textures; u16 disp3d; u8 regs[0x100]; u32 texver[TEXPG], palver[PALPG]; } have;
-    u32 last_frame, last_geo; float last_t; HiresOptions last_o; HiresImage last_img[2]; int fresh;
+    u32 last_frame, last_geo, last_mid[2]; float last_t; HiresOptions last_o; HiresImage last_img[2]; int fresh;
     atomic_int fps3d, pct;
     atomic_int wide;                /* half of how wide the remastered picture is, in DS pixels: over 128, what is beside the screen is noted */
     atomic_int wider;               /* bit by screen: which of them */
+    atomic_int moving;              /* pictures between the game's own are wanted */
     atomic_int hud;                 /* a HUD goes to the display's edges */
     atomic_int across[2];           /* hires_across, in thousandths */
     atomic_int plain;               /* bit by screen: shown as the DS has it, when it has no 3D */
@@ -224,8 +235,21 @@ void hires_shown(Nds *s) {
         c->has3d = scr >= 0 && c->geo;
         if (!c->hd && __builtin_popcount(h->flips & 0xFF) >= 2) { memset(c->lines, 0, sizeof c->lines); c->has3d = 0; }
     }
+    u32 move = 0; int by = 0;
+    if (c && c->hd && atomic_load(&h->moving)) for (int e = 0; e < 2; e++) {
+        const MvStep *b = &h->moves[e].st[(h->moves[e].at + 1) & 3];
+        if (!moves_end(&h->moves[e])) continue;
+        const MvStep *n = &h->moves[e].st[(h->moves[e].at + 1) & 3];
+        if (b->frame && n->frame - b->frame < 2) h->quick = n->frame;
+        if (h->moves[e].frames > by) by = h->moves[e].frames, move = b->frame;
+    }
     pthread_mutex_lock(&h->mu);
     h->ahead = 0; h->cur = 0;
+    for (int e = 0; e < 2; e++) if (h->mid_now[e]) { if (c && h->mid_now[e]->lines == H) h->mid_now[e]->at = h->cur_frame - h->mid_now[e]->after; h->mid_now[e] = 0; }
+    if (by && h->cur_frame - h->quick > 60) {           /* not where a game moves in every frame: that is shown at once */
+        if (h->cur_frame > h->late.to) h->late.from = move;
+        h->late.by = by; h->late.to = h->cur_frame + 2 * (u32)by;
+    }
     if (c) { c->frame = h->cur_frame; h->frame = h->cur_frame; }
     pthread_mutex_unlock(&h->mu);
 }
@@ -271,13 +295,38 @@ void hires_frame(Nds *s, int drawn) {
     pthread_mutex_unlock(&h->mu);
 }
 
+void hires_moves(Hires *h, int e, int y, const u8 *io, const u8 *oam, int screen, int not) {
+    if (!h->cur || !h->cur->hd || !atomic_load(&h->moving)) { h->moves[e].part = 0; return; }
+    moves_line(&h->moves[e], h->cur_frame, y, io, oam, screen, not);
+}
+const Moves *hires_part(Hires *h, int e, int y) {
+    const Moves *m = &h->moves[e];
+    if (!m->part) return 0;
+    if (!y) {
+        pthread_mutex_lock(&h->mu);
+        Way **p = &h->mid[e][++h->mid_n[e] % NMID];
+        if (*p && *p == h->rd_mid[e]) p = &h->mid[e][++h->mid_n[e] % NMID];
+        if (*p) (*p)->at = 0;
+        pthread_mutex_unlock(&h->mu);
+        if (!*p && !(*p = calloc(1, sizeof **p))) return 0;
+        h->mid_now[e] = *p;
+        (*p)->lines = 0; (*p)->made = h->cur_frame; (*p)->after = (u32)m->frames; memset((*p)->hud.on, 0, sizeof (*p)->hud.on);
+    }
+    h->mid_line = h->mid_now[e];
+    return h->mid_line ? m : 0;
+}
+void hires_no_part(Hires *h, int e) { h->moves[e].part = 0; h->mid_now[e] = h->mid_line = 0; }
+u32 *hires_part_px(Hires *h, int e, int y) { (void)e; return h->mid_line->fb + y * W; }
+void hires_parted(Hires *h) { h->mid_line->lines++; h->mid_line = 0; }
+
 HdLine *hires_hd_line(Hires *h, int e, int y, HdRec **rec) {
+    if (h->mid_line) { *rec = h->mid_line->rec[y]; return &h->mid_line->line[y]; }
     Shot *c = h->cur;
     if (!c || !c->hd) return 0;
     *rec = c->rec[e][y];
     return &c->line[e][y];
 }
-HdSide *hires_side(Hires *h, int e, int y) { Shot *c = h->cur; return c && c->hd && atomic_load(&h->wider) >> c->line[e][y].screen & 1 ? &c->beside[e][y] : 0; }        /* its line's screen is set before */
+HdSide *hires_side(Hires *h, int e, int y) { Shot *c = h->cur; return c && c->hd && atomic_load(&h->wider) >> c->line[e][y].screen & 1 ? h->mid_line ? &h->mid_line->beside[y] : &c->beside[e][y] : 0; }        /* its line's screen is set before */
 HdHud *hires_hud(Hires *h, int e, int y, int *world) {
     Shot *c = h->cur;
     if (!c || !c->hd || c->line[e][y].screen || !atomic_load(&h->hud) || !(atomic_load(&h->wider) & 1)) return 0;
@@ -290,11 +339,12 @@ HdHud *hires_hud(Hires *h, int e, int y, int *world) {
         }
         *world = g && g->world == 2;
     }
-    return &c->hud;
+    return h->mid_line ? &h->mid_line->hud : &c->hud;
 }
 int hires_reach(Hires *h) { int w = h->hd_want ? atomic_load(&h->wide) : 0; return w > 128 ? w : 128; }
 int hires_hd_plain(Hires *h, int screen) { return atomic_load(&h->plain) >> screen & 1; }
 const HdRec *hires_last(Hires *h, int e, int y, HdLine *l) { const Shot *c = h->shot[h->frame % NSHOT]; if (!c->hd) return 0; *l = c->line[e][y]; return c->rec[e][y]; }      /* for the tools */
+u32 hires_last_list(Hires *h) { const Shot *c = h->shot[h->frame % NSHOT]; return c->has3d ? c->geo : 0; }
 const HdGeo *hires_last_geo(Hires *h) { return h->hg; }
 const HdSide *hires_last_side(Hires *h, int e, int y) { const Shot *c = h->shot[h->frame % NSHOT]; return c->hd && atomic_load(&h->wide) > 128 ? &c->beside[e][y] : 0; }
 int hires_line(Hires *h, int y, HiLine *l) {
@@ -1042,14 +1092,19 @@ static void scene_of(Hires *h, const Shot *S, const Geo *a, const Geo *b, float 
     }
     h->hg_list = b ? 0 : a->seq;
 }
-static HdSnap snap_of(Hires *h, const Shot *S, const Geo *a, const Geo *b, float t) {
+static HdSnap snap_of(Hires *h, const Shot *S, const Way *const mid[2], const Geo *a, const Geo *b, float t) {
     pthread_mutex_lock(&h->mu); h->hg_frame = S->frame ? S->frame : h->rd_frame; pthread_mutex_unlock(&h->mu);      /* a frame drawn ahead has no number yet */
     if (a) { scene_of(h, S, a, b, t); scene_sheets(h->hg, (float)atomic_load(&h->wide)); } else h->hg->npoly = h->hg->nvtx = h->hg->nproj = h->hg->nmtx = 0;
     double at = (double)h->rd_frame;
     if (a && b) at = (double)a->first + (double)t * (double)(b->first - a->first);
     double step = at - h->hd_at;
     h->hd_next = at;
-    return (HdSnap){h->rd_frame, h->hg, a ? h->hg_list : 0, step < 0 || step > 4 ? 1 : (float)step, S->regs, S->disp3d, S->tex + 0x40000, S->has3d && a, S->rec, S->line, S->beside, &S->hud, S->turns};
+    HdSnap n = {h->rd_frame, h->hg, a ? h->hg_list : 0, step < 0 || step > 4 ? 1 : (float)step, S->regs, S->disp3d, S->tex + 0x40000, S->has3d && a, {S->rec[0], S->rec[1]}, {S->line[0], S->line[1]}, {S->beside[0], S->beside[1]}, &S->hud, S->turns, 0};
+    for (int e = 0; e < 2 && mid; e++) if (mid[e]) {
+        n.rec[e] = mid[e]->rec; n.line[e] = mid[e]->line; n.beside[e] = mid[e]->beside; n.mid = n.mid * 31 + mid[e]->made;
+        if (!mid[e]->line[0].screen) n.hud = &mid[e]->hud;
+    }
+    return n;
 }
 static int hd_layer(Hires *h, HdSnap *n, const HiresOptions *o, int screen, int ahead) {
     if (screen < 0 || o->view[screen][0] < 1 || o->view[screen][1] < 1) return 0;
@@ -1059,7 +1114,7 @@ static int hd_layer(Hires *h, HdSnap *n, const HiresOptions *o, int screen, int 
 }
 static void hd_failed(Hires *h) { fprintf(stderr, "remastered picture: given up\n"); atomic_store(&h->hd, -1); }
 
-static int remastered(Hires *h, const Shot *S, const Geo *a, const Geo *b, float t, const HiresOptions *o, HiresImage out[2]) {
+static int remastered(Hires *h, const Shot *S, const Way *const mid[2], const Geo *a, const Geo *b, float t, const HiresOptions *o, HiresImage out[2]) {
     int reach = 128, wider = 0;
     for (int i = 0; i < 2 && o->hd.wide; i++) {
         int x = o->view[i][1] > 0 ? 96 * o->view[i][0] / o->view[i][1] + 1 : 0;
@@ -1068,20 +1123,20 @@ static int remastered(Hires *h, const Shot *S, const Geo *a, const Geo *b, float
     }
     atomic_store(&h->wider, wider); atomic_store(&h->hud, o->hd.hud);
     atomic_store(&h->wide, reach > 220 ? 220 : reach < 131 ? 128 : reach);
-    HdSnap n = snap_of(h, S, a, b, t);
+    HdSnap n = snap_of(h, S, mid, a, b, t);
     int ok = !n.has3d || hd_layer(h, &n, o, S->side, 0) >= 0;
     for (int i = 0; ok && i < 2; i++) {
         int mine = n.has3d && S->side == i, w = o->view[i][0], hh = o->view[i][1];
         if (S->turns && !mine && h->hd_there[i]) { out[i] = (HiresImage){0, 4, 2}; continue; }     /* its own turn comes next: until then it keeps its last picture */
         int more = o->hd.smooth2d || (o->hd.wide && w * 3 > hh * 4 + 12);
         if (more) atomic_fetch_and(&h->plain, ~(1 << i)); else atomic_fetch_or(&h->plain, 1 << i);
-        if (!mine) for (int e = 0; e < 2; e++) more &= S->line[e][H / 2].screen != i || !S->line[e][H / 2].unnoted;
+        if (!mine) for (int e = 0; e < 2; e++) more &= n.line[e][H / 2].screen != i || !n.line[e][H / 2].unnoted;
         if ((mine || more) && w > 0 && hh > 0) {
             ok = hdgl_screen(&n, &o->hd, i, w, hh);
             atomic_store(&h->across[i], (int)(hdgl_across(i) * 1000));
             h->hd_there[i] = ok;
             out[i] = (HiresImage){0, 4, 2};
-        } else { memcpy(h->out[i], S->fb[i], sizeof S->fb[i]); out[i] = (HiresImage){h->out[i], 1, 0}; h->hd_there[i] = 0; atomic_store(&h->across[i], 1000); }
+        } else { const u32 *fb = S->fb[i]; for (int e = 0; e < 2; e++) if (mid[e] && mid[e]->line[H / 2].screen == i && mid[e]->line[H / 2].unnoted) fb = mid[e]->fb; memcpy(h->out[i], fb, sizeof S->fb[i]); out[i] = (HiresImage){h->out[i], 1, 0}; h->hd_there[i] = 0; atomic_store(&h->across[i], 1000); }
     }
     if (S->side >= 0) h->hd_side = S->side;
     gl_current(h->gl);
@@ -1089,8 +1144,8 @@ static int remastered(Hires *h, const Shot *S, const Geo *a, const Geo *b, float
     return ok;
 }
 
-static void picture(Hires *h, const Shot *S, const Geo *a, const Geo *b, float t, const HiresOptions *o, HiresImage out[2]) {
-    if ((o->remaster || S->bare) && S->hd && hd_works(h) && remastered(h, S, a, b, t, o, out)) return;
+static void picture(Hires *h, const Shot *S, const Way *const mid[2], const Geo *a, const Geo *b, float t, const HiresOptions *o, HiresImage out[2]) {
+    if ((o->remaster || S->bare) && S->hd && hd_works(h) && remastered(h, S, mid, a, b, t, o, out)) return;
     int n = o->scale < 1 ? 1 : o->scale > HIRES_MAX ? HIRES_MAX : o->scale;
     Job J = {.h = h, .s = S, .n = n, .w = W * n, .hh = H * n, .soften = o->soften, .textures = o->textures};
     J.m = !o->soften || n >= 4 ? n : n == 3 ? 6 : 4;
@@ -1122,6 +1177,7 @@ static void picture(Hires *h, const Shot *S, const Geo *a, const Geo *b, float t
 #define FRAME_NS 16715114.0
 
 int hires_draw(Hires *h, s64 now, const HiresOptions *o, HiresImage out[2]) {
+    atomic_store(&h->moving, o->smooth && o->remaster);
     pthread_mutex_lock(&h->mu);
     u32 last = h->frame;
     const Shot *L = 0;
@@ -1159,6 +1215,21 @@ int hires_draw(Hires *h, s64 now, const HiresOptions *o, HiresImage out[2]) {
         for (int i = 0; i < NSHOT; i++) { const Shot *s = h->shot[i]; if (s->frame && s->frame <= want && (!B || s->frame > B->frame)) B = s; }
         if (B) S = B;
     }
+    const int late = !smooth && o->smooth && !L->has3d && h->late.by && L->frame <= h->late.to;       /* 2D alone, in steps */
+    if (late) {
+        v = h->clock - h->late.by - 0.25;
+        if (v < (double)h->late.from) v = (double)h->late.from;
+        if (v > (double)L->frame) v = (double)L->frame;
+        const Shot *B = 0;
+        for (int i = 0; i < NSHOT; i++) { const Shot *s = h->shot[i]; if (s->frame && s->frame <= (u32)v && (!B || s->frame > B->frame)) B = s; }
+        if (B) S = B;
+    }
+    const Way *mid[2] = {0, 0};
+    if ((smooth || late) && o->remaster && S->hd) {
+        int near = 0; const u32 want = (u32)v;
+        for (int e = 0; e < 2; e++) for (int i = 0; i < NMID; i++) { const Way *m = h->mid[e][i]; if (!m || !m->at) continue; if (m->at == want) mid[e] = m; near |= !e && m->at + 4 > want && m->at < want + 4; }
+        if (near && smooth && o->smooth <= 60) v = want;        /* what is written on a figure goes with it: the 3D takes the same moments */
+    }
     const Geo *a = S->has3d ? h->geo[S->geo % NGEO] : 0, *b = 0;
     float t = 0;
     if (a && (a->seq != S->geo || !a->first)) a = 0;
@@ -1170,13 +1241,14 @@ int hires_draw(Hires *h, s64 now, const HiresOptions *o, HiresImage out[2]) {
             if (t > 0) b = g;
         }
     }
-    int same = h->fresh && h->last_frame == S->frame && h->last_geo == S->geo && h->last_t == t && !memcmp(&h->last_o, o, sizeof *o);
+    int same = h->fresh && h->last_frame == S->frame && h->last_geo == S->geo && h->last_t == t && h->last_mid[0] == (mid[0] ? mid[0]->made : 0) && h->last_mid[1] == (mid[1] ? mid[1]->made : 0) && !memcmp(&h->last_o, o, sizeof *o);
     if (same) { pthread_mutex_unlock(&h->mu); memcpy(out, h->last_img, sizeof h->last_img); return 0; }
-    h->rd_frame = S->frame; h->rd_geo = a ? a->seq : 0;
+    h->rd_frame = S->frame; h->rd_geo = a ? a->seq : 0; h->rd_mid[0] = mid[0]; h->rd_mid[1] = mid[1];
+    for (int e = 0; e < 2; e++) h->last_mid[e] = mid[e] ? mid[e]->made : 0;
     pthread_mutex_unlock(&h->mu);
-    picture(h, S, a, b, t, o, out);
+    picture(h, S, mid, a, b, t, o, out);
     pthread_mutex_lock(&h->mu);
-    h->rd_frame = h->rd_geo = 0;
+    h->rd_frame = h->rd_geo = 0; h->rd_mid[0] = h->rd_mid[1] = 0;
     const Shot *N = 0;                  /* the newest scene, which is shown some pictures from now */
     if (smooth && o->remaster && atomic_load(&h->hd) > 0) {
         for (int i = 0; i < NSHOT; i++) { const Shot *s = h->shot[i]; if (s->frame > S->frame && s->hd && s->geo > S->geo && h->geo[s->geo % NGEO]->seq == s->geo && (!N || s->frame > N->frame)) N = s; }
@@ -1205,7 +1277,7 @@ int hires_ahead(Hires *h, const HiresOptions *o) {
     if (S->hd) {
         int drew = 0;
         if (o->remaster && hd_works(h)) {
-            HdSnap m = snap_of(h, S, a, 0, 0);
+            HdSnap m = snap_of(h, S, 0, a, 0, 0);
             m.has3d = 1;
             m.turns = h->shot[(h->rd_frame - 1) % NSHOT]->turns;
             drew = m.turns ? 0 : hd_layer(h, &m, o, h->hd_side, 1);

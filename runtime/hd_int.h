@@ -54,11 +54,12 @@ typedef struct {
     u16 disp3dcnt;
     const u8 *rear;             /* the rear plane bitmap: 65536 colours, then as many depths, 16 bits each */
     int has3d;
-    const HdRec (*rec)[SCREEN_H][SCREEN_W];
-    const HdLine (*line)[SCREEN_H];
-    const HdSide (*beside)[SCREEN_H];
+    const HdRec (*rec[2])[SCREEN_W];            /* by engine, then by line */
+    const HdLine *line[2];
+    const HdSide *beside[2];
     const HdHud *hud;           /* or NULL */
     int turns;                  /* the 3D is on one screen and the other in turn, frame by frame, and the other shows a small copy of its last one */
+    u32 mid;                    /* 0, or which 2D between two steps of the game this is, for the same frame */
 } HdSnap;
 
 /* hd_tex.c */
