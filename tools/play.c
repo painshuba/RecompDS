@@ -9,6 +9,7 @@
  *                      with what the sun does
  *   runs               what the last scene is made of
  *   time N             N frames: how long the machine, the notes, the scene and the drawing take
+ *   even N             N frames: this thread's own processor time for each, the worst ones and what they had to make
  * What it writes holds the game's art: not for passing on. */
 #include <math.h>
 #include <stdio.h>
@@ -25,6 +26,8 @@ extern const Geo *hires_last_geo(Hires *);
 static u16 keys_of(const char *t) { static const char k[] = "abesEWUDrlxy"; u16 v = 0; for (; *t; t++) { const char *p = strchr(k, *t); if (p) v |= (u16)(1 << (p - k)); } return v; }
 extern u32 mesh_flips; extern int hires_whole;
 static double ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec * 1e-6; }
+static double cpu_ms(void) { struct timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return t.tv_sec * 1e3 + t.tv_nsec * 1e-6; }
+static int less(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }
 #define FR 16715114LL
 static Nds *s; static Hires *h; static s64 due = 1000000000;
 static HiresOptions o = {.scale = 1, .gpu = 1, .remaster = 1, .view = {{960, 540}, {620, 540}}};
@@ -233,6 +236,18 @@ int main(int argc, char **argv) {
             for (int i = 0; i < x; i++) { double p = ms(); step(); double q = ms(); draw(due); double r = ms(); m += q - p; d += r - q; }
             int fps, pct; hires_info(h, &fps, &pct);
             printf("a frame of the machine %.2f ms, a picture %.2f ms; the game's 3D %d a second, %d%% followed\n", m / x, d / x, fps, pct);
+        }
+        else if (sscanf(l, "even %d", &x) == 1) {          /* N frames: the processor's time of this thread for the machine and for the picture, whose worst frames say how even it is, and what those had to make */
+            extern u32 hd_tex_made; static float m[20000], d[20000]; double ma = 0, da = 0; if (x > 20000) x = 20000;
+            struct { float v; u32 at, tex, runs, tri; } top[4] = {{0}};
+            for (int i = 0; i < x; i++) {
+                u32 was = hd_tex_made; double p = cpu_ms(); step(); double q = cpu_ms(); draw(due); double r = cpu_ms(); const Mesh *g = hdgl_mesh();
+                m[i] = (float)(q - p); d[i] = (float)(r - q); ma += q - p; da += r - q;
+                for (int k = 0; k < 4; k++) if (d[i] > top[k].v) { memmove(top + k + 1, top + k, (size_t)(3 - k) * sizeof *top); top[k].v = d[i]; top[k].at = s->frame; top[k].tex = hd_tex_made - was; top[k].runs = g->nrun; top[k].tri = g->ni / 3; break; }
+            }
+            qsort(m, (size_t)x, 4, less); qsort(d, (size_t)x, 4, less);
+            printf("machine %.2f ms, 9 of 10 below %.2f, 99 of 100 %.2f, worst %.2f; picture %.2f, %.2f, %.2f, %.2f:", ma / x, m[x * 9 / 10], m[x * 99 / 100], m[x - 1], da / x, d[x * 9 / 10], d[x * 99 / 100], d[x - 1]);
+            for (int k = 0; k < 4; k++) printf(" @%u %.1f (%u textures, %u runs, %u triangles)", top[k].at, top[k].v, top[k].tex, top[k].runs, top[k].tri); printf("\n");
         }
         else if (!strncmp(l, "quit", 4)) break;
         printf("%s @%u (%.0f ms)\n", strtok(l, "\n"), s->frame, ms() - t0); fflush(stdout);
