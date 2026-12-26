@@ -88,6 +88,16 @@ static float sheet(u32 tex, int s, int light, float *at) {
     scene_sheets(&g, 171);
     *at = (float)vtx[1].s / 16; return (float)vtx[1].x / 32;
 }
+/* a sky of 3 x 2 pieces in perspective that ends 10 DS pixels beside the screen; more: how far it goes on at the right, as a second thing of the same kind. Where its left border is then, and the texel there */
+static float hung(int repeat, int one, float *at) {
+    static Geo g; GeoVtx *v = g.vtx; memset(g.poly, 0, sizeof g.poly);
+    const float X[4] = {-1.08f, -.4f, .4f, one ? 1.6f : 1.08f}, Y[3] = {1.1f, 0, -1.1f};
+    for (int i = 0; i < 6; i++) { for (int k = 0; k < 4; k++) { int c = i % 3 + (k == 1 || k == 2), r = i / 3 + (k > 1), w = 90000 + r * 9000; v[i * 4 + k] = (GeoVtx){(s32)(X[c] * (float)w), (s32)(Y[r] * (float)w), w, w, c * 512, r * 1024, 255, 255, 255, 0}; }
+        g.poly[i] = (GeoPoly){.attr = 31u << 16, .tex = 3u << 26 | (repeat ? 3u << 16 : 0), .viewport = 0xBFFF0000u, .first = (u16)(i * 4), .n = 4}; }
+    g.proj[0][11] = -4096; g.npoly = 6; g.nvtx = 24; g.nproj = 1;
+    scene_sheets(&g, 171);
+    *at = (float)v[0].s / 16; return 128 + 128 * (float)v[0].x / (float)v[0].w;
+}
 static u16 black(int x, int y) { (void)x; (void)y; return 0x8000; }
 static float film(void) {
     show(0, black, 0, 0, 0, 0); now++;
@@ -166,6 +176,7 @@ int main(void) {
     for (; wide_ < 215; wide_ += 6) { int m = wipe(ring, 4); CHECK(m < 60, "a circle of %.0f that opens: %d columns are wrong", (double)wide_, m); }
     now += 100; show(dots, 0, 0, 0, 0, 0);
     for (mid = 238; mid > -90; mid -= 13) { int m = wipe(teeth, 4); CHECK(m < 200, "teeth at %.0f that come in: %d columns are wrong", (double)mid, m); }
+    { float t, a = hung(1, 0, &t); CHECK(a < -42 && t < -10, "a sky hung up just beyond the screen's edges ends at %.0f, texel %.0f", (double)a, (double)t); a = hung(0, 0, &t); CHECK(a > -12, "one whose picture does not repeat is drawn out to %.0f", (double)a); a = hung(1, 1, &t); CHECK(a > -12, "one that ends on one side alone is drawn out to %.0f", (double)a); }
     float tx; float x = sheet(0, 0, 40, &tx); CHECK(x > 171, "a sheet that gets lighter downwards ends at %.0f", (double)x);
     x = sheet(1u << 30 | 3u << 16, 256, 40, &tx); CHECK(x > 171 && fabsf(tx - (128 + x)) < 1, "a pattern goes on to %.0f, with the texel %.0f", (double)x, (double)tx);
     x = sheet(1u << 30, 256, 40, &tx); CHECK(x < 129, "a picture that does not come round was made wider: %.0f", (double)x);
