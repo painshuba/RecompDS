@@ -57,6 +57,7 @@ typedef struct {
     const HdRec (*rec)[SCREEN_H][SCREEN_W];
     const HdLine (*line)[SCREEN_H];
     const HdSide (*beside)[SCREEN_H];
+    const HdHud *hud;           /* or NULL */
     int turns;                  /* the 3D is on one screen and the other in turn, frame by frame, and the other shows a small copy of its last one */
 } HdSnap;
 

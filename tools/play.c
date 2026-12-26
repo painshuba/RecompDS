@@ -3,13 +3,15 @@
  *   run N | keys abxylrseUDWE or - | press KEYS [frames] | touch X Y | up | tap X Y | mash N | store FILE | load FILE
  *   ds FILE            both screens as the DS has them, PNG
  *   hd FILE [screen]   the remastered one of the screen with the 3D
- *   set NAME VALUE     w h scale tex shading shadows round wide soft smooth remaster size
+ *   set NAME VALUE     w h scale tex shading shadows round wide hud soft smooth remaster size
  *   seq N PREFIX K     N frames, every K-th picture kept as PREFIX000.png...; K 0: none
  *   flick N PREFIX     N frames: where a picture's pixels change and change back at once though the DS's do not; the worst three kept as PREFIX_k_0..2.png,
  *                      with what the sun does
  *   audit N PREFIX     N frames with the keys as they are: what looks wrong in either screen, by six measures; the worst of each kept as PREFIX_NAMEk.png (the
  *                      picture before it, this one, the DS's own) with PREFIX_NAMEk.state, from up to 80 frames before it
  *   look FILE          both screens in one picture
+ *   hud                the pieces of the upper screen that may be a HUD, and where each goes
+ *   hudlog N           N frames: when one of them changes its place
  *   runs               what the last scene is made of
  *   time N             N frames: how long the machine, the notes, the scene and the drawing take
  *   even N             N frames: this thread's own processor time for each, the worst ones and what they had to make
@@ -23,6 +25,7 @@
 #include "../runtime/hires_gl.h"
 #include "../runtime/hd_png.h"
 #include "../runtime/hd_int.h"
+#include "../runtime/hd_hud.h"
 #include "../runtime/state.h"
 #include "../aot/aot.h"
 static u8 *slurp(const char *p, u32 *n) { FILE *f = fopen(p, "rb"); if (!f) return 0; fseek(f, 0, SEEK_END); *n = (u32)ftell(f); rewind(f); u8 *b = calloc(1, *n + 4096); if (fread(b, 1, *n, f) != *n) exit(1); fclose(f); return b; }
@@ -280,7 +283,7 @@ int main(int argc, char **argv) {
     nds_direct_boot(s, pack.arm9, pack.arm9_len);
     h = hires_create(2); hires_attach(s, h);
     char code[5] = ""; memcpy(code, rom + 12, 4);
-    o.hd = (HdSettings){.scale = 2, .textures = HD_TEX_PAINTED, .shading = 1, .shadows = 1, .round = 1, .wide = 1}; hd_profile(code, &o.hd);
+    o.hd = (HdSettings){.scale = 2, .textures = HD_TEX_PAINTED, .shading = 1, .shadows = 1, .round = 1, .wide = 1, .hud = 1}; hd_profile(code, &o.hd);
     while (fgets(l, sizeof l, stdin)) {
         double t0 = ms();
         if (l[0] == '#' || l[0] == '\n') continue;
@@ -296,7 +299,24 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "ds %499s", a) == 1) ds(a);
         else if (sscanf(l, "oam %d", &x) == 1) {            /* the sprites of an engine: place, size, tile */
             static const u8 ow[3][4] = {{8, 16, 32, 64}, {16, 32, 32, 64}, {8, 8, 16, 32}};
-            for (int i = 0; i < 128; i++) { u16 q[3]; memcpy(q, s->oam + x * 0x400 + i * 8, 6); if ((q[0] & 0x300) == 0x200 || q[0] >> 14 == 3) continue; int X = q[1] & 511; printf("  %d: %d %d, %d, tile %x\n", i, X >= 304 ? X - 512 : X, q[0] & 255, ow[q[0] >> 14][q[1] >> 14], q[2] & 1023); }
+            for (int i = 0; i < 128; i++) { u16 q[3]; memcpy(q, s->oam + x * 0x400 + i * 8, 6); if ((q[0] & 0x300) == 0x200 || q[0] >> 14 == 3) continue; int X = q[1] & 511; printf("  %d: %d %d, %d, tile %x mode %d prio %d\n", i, X >= 304 ? X - 512 : X, q[0] & 255, ow[q[0] >> 14][q[1] >> 14], q[2] & 1023, q[0] >> 10 & 3, q[2] >> 10 & 3); }
+        }
+        else if (sscanf(l, "hudlog %d", &x) == 1) {         /* N frames: each time a piece that can be seen changes its place, and how many go */
+            static HudPiece old[HUD_PIECES]; int n0 = 0, most = 0, jumps = 0, go = -1;
+            for (int f = 0; f < x; f++) {
+                step(); draw(due);
+                int now = 0, twice = 0;
+                for (int i = 0; i < hud_count; i++) { const HudPiece *p = &hud_last[i]; now += p->to != 0;
+                    for (int k = 0; k < n0; k++) if (old[k].kind == p->kind && abs(old[k].x - p->x) < 9 && abs(old[k].y - p->y) < 9) { if (old[k].to == p->to) { twice = 0; break; } twice = 1 + i; }
+                    if (twice) { printf("  @%u JUMP %d %d, %d x %d, %08x: %d, dark %d closed %d\n", s->frame, p->x, p->y, p->w, p->h, p->kind, p->to, hud_scene.dark, hud_scene.closed); jumps++; twice = 0; } }
+                if (now != go) { printf("  @%u %d of %d go, dark %d world %d closed %d\n", s->frame, now, hud_count, hud_scene.dark, hud_scene.world, hud_scene.closed); go = now; }
+                memcpy(old, hud_last, (size_t)(n0 = hud_count) * sizeof *old); if (now > most) most = now;
+            }
+            printf("  hudlog: %d jumps, at most %d go\n", jumps, most);
+        }
+        else if (!strncmp(l, "hud", 3)) {                   /* the upper screen's pieces and where each goes */
+            printf("  hud: @%u dark %d world %d moves %d closed %d\n", hud_scene.frame, hud_scene.dark, hud_scene.world, hud_scene.moves, hud_scene.closed);
+            for (int i = 0; i < hud_count; i++) printf("  %d %d, %d x %d, %08x: %s\n", hud_last[i].x, hud_last[i].y, hud_last[i].w, hud_last[i].h, hud_last[i].kind, hud_last[i].to < 0 ? "left" : hud_last[i].to ? "right" : "stays");
         }
         else if (sscanf(l, "polys %d", &x) == 1) {          /* 3D shapes that lie to the right or left of the DS's screen, or just inside, by where they are in its pixels */
             const Geo *g = hires_last_geo(h);
@@ -326,7 +346,7 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "hd %499s", a) == 1) { x = -1; sscanf(l, "hd %*s %d", &x); for (y = 0; y < 3; y++) { step(); draw(due); } hd(a, x); }
         else if (sscanf(l, "set %499s %d", a, &x) == 2) {
 #define S(name, where) if (!strcmp(a, name)) where = x;
-            S("w", o.view[0][0]) S("h", o.view[0][1]) S("w1", o.view[1][0]) S("h1", o.view[1][1]) S("scale", o.hd.scale) S("tex", o.hd.textures) S("shading", o.hd.shading) S("shadows", o.hd.shadows) S("round", o.hd.round) S("wide", o.hd.wide) S("soft", o.hd.smooth2d) S("smooth", o.smooth) S("remaster", o.remaster) S("size", o.scale) S("whole", hires_whole)
+            S("w", o.view[0][0]) S("h", o.view[0][1]) S("w1", o.view[1][0]) S("h1", o.view[1][1]) S("scale", o.hd.scale) S("tex", o.hd.textures) S("shading", o.hd.shading) S("shadows", o.hd.shadows) S("round", o.hd.round) S("wide", o.hd.wide) S("hud", o.hd.hud) S("soft", o.hd.smooth2d) S("smooth", o.smooth) S("remaster", o.remaster) S("size", o.scale) S("whole", hires_whole)
             { extern float gl_noise; if (!strcmp(a, "noise")) gl_noise = (float)x / 1000; }
         }
         else if (sscanf(l, "seq %d %499s %d", &x, b, &y) == 3) for (int i = 0; i < x; i++) { step(); draw(due); if (y && i % y == 0) { snprintf(a, sizeof a, "%s%03d.png", b, i); hd(a, -1); } }
