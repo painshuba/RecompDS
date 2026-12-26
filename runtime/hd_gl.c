@@ -22,13 +22,13 @@ static const char vs_full[] = HEAD "out vec2 q;void main(){vec2 p=vec2(float(gl_
 /* f: for the sun a world wrapped round a cylinder is laid out flat, or its shadows would swing as things roll towards the viewer */
 static const char vs_scene[] = PREC
 "layout(location=0)in vec3 p;layout(location=1)in vec3 n;layout(location=2)in vec2 uv;layout(location=3)in vec4 c;layout(location=4)in vec3 f0;layout(location=5)in vec4 lm;\n"
-"uniform mat4 P;uniform vec4 vp;uniform mat4 L;uniform float bias;uniform vec3 pull;uniform vec3 roll;uniform float ground,own;uniform vec3 sunv;uniform vec4 tsize;\n"
+"uniform mat4 P;uniform vec4 vp;uniform mat4 L;uniform float bias;uniform vec3 pull;uniform vec2 room;uniform vec3 roll;uniform float ground,own;uniform vec3 sunv;uniform vec4 tsize;\n"
 "out vec3 vn;out vec3 fn;out vec2 t;out vec4 col;out float w;out float wd;out vec3 sp;flat out vec4 lim;\n"
 /* half a texel of the game's is kept from what must not be mixed in */
 "void main(){vec4 k=P*vec4(p,1.),z=tsize;lim=vec4(lm.x>254.?-1e6:(lm.x*8.+.5)*z.x,lm.z>254.?-1e6:(lm.z*8.+.5)*z.y,lm.y>254.?1e6:(lm.y*8.-.5)*z.x,lm.w>254.?1e6:(lm.w*8.-.5)*z.y);\n"
 /* what lies just on the last plane, as the pictures of a film do, is there on a DS (.999999) */
 /* a layer lying on another: as if that much nearer, by the distance the DS allows; the ground: a little further off than what lies on it */
-"if(pull.x!=0.)k.z=(pull.z/max(k.w-pull.x,k.w*.5)-pull.y)*k.w;gl_Position=vec4(k.xy*vp.xy+vp.zw*k.w,k.z*.999999,k.w);vn=n;t=uv;col=c;w=k.w;wd=k.w-pull.x;vec3 f=f0,fm=n;if(roll.z>0.){vec2 u=normalize(p.yz-roll.xy);fm=vec3(n.x,dot(n.yz,u),dot(n.yz,vec2(-u.y,u.x)));}if(ground>0.){fm=vec3(0.,1.,0.);if(abs(f.y)<.3)f.y=0.;}fn=fm;sp=(L*vec4(f+fm*bias+sunv*own,1.)).xyz*.5+.5;}";
+"if(pull.x!=0.)k.z=(pull.z/max(k.w-pull.x,k.w*.5)-pull.y)*k.w;k.z+=room.x*k.w;gl_Position=vec4(k.xy*vp.xy+vp.zw*k.w,k.z*.999999,k.w);vn=n;t=uv;col=c;w=k.w;wd=k.w-pull.x+room.y;vec3 f=f0,fm=n;if(roll.z>0.){vec2 u=normalize(p.yz-roll.xy);fm=vec3(n.x,dot(n.yz,u),dot(n.yz,vec2(-u.y,u.x)));}if(ground>0.){fm=vec3(0.,1.,0.);if(abs(f.y)<.3)f.y=0.;}fn=fm;sp=(L*vec4(f+fm*bias+sunv*own,1.)).xyz*.5+.5;}";
 static const char fs_scene[] = PREC
 "in vec3 vn;in vec3 fn;in vec2 t;in vec4 col;in float w;in float wd;in vec3 sp;flat in vec4 lim;\n"
 "layout(location=0)out vec4 o;layout(location=1)out vec4 a1;\n"
@@ -190,8 +190,8 @@ static const char fs_screen[] = HEAD
 typedef struct { GLuint p; GLint u[40]; float is[40][16]; u8 n[40]; } Prog;      /* is: what the chip has for them, n numbers each */
 static int depth_w, es32;             /* es32: OpenGL ES 3.2, which can smooth edges the way this needs */
 float gl_noise;                         /* tests: depths off by up to this much, in distance, to find surfaces that share a place */
-enum { U_P, U_VP, U_L, U_BIAS, U_TOON, U_MODE, U_HASTEX, U_HIGH, U_CUTOUT, U_PART, U_WBUF, U_LIT, U_ALPHA, U_REF, U_ID, U_SHADE, U_SMAP, U_SUN, U_PULL, U_TSIZE, U_NOISE, U_ROLL, U_GROUND, U_OWN, U_SUNV };
-static const char *const scene_names[] = {"P", "vp", "L", "bias", "toon", "mode", "hastex", "high", "cutout", "part", "wbuf", "lit", "alpha", "ref", "id", "shade", "smap", "sun", "pull", "tsize", "noise", "roll", "ground", "own", "sunv", 0};
+enum { U_P, U_VP, U_L, U_BIAS, U_TOON, U_MODE, U_HASTEX, U_HIGH, U_CUTOUT, U_PART, U_WBUF, U_LIT, U_ALPHA, U_REF, U_ID, U_SHADE, U_SMAP, U_SUN, U_PULL, U_TSIZE, U_NOISE, U_ROLL, U_GROUND, U_OWN, U_SUNV, U_ROOM };
+static const char *const scene_names[] = {"P", "vp", "L", "bias", "toon", "mode", "hastex", "high", "cutout", "part", "wbuf", "lit", "alpha", "ref", "id", "shade", "smap", "sun", "pull", "tsize", "noise", "roll", "ground", "own", "sunv", "room", 0};
 static GLuint p_solid; static GLint u_solid;
 static Prog scenes[3], sunp;            /* scenes[1] writes the DS's own kind of depth, which is slower; [2] is for what has no holes: a chip can then
                                          * leave out what lies hidden before it is drawn */
@@ -233,6 +233,7 @@ static int is_new(Prog *p, int u, int n, const void *v) {
 }
 static void put_i(Prog *p, int u, GLint v) { if (is_new(p, u, 1, &v)) glUniform1i(p->u[u], v); }
 static void put_f(Prog *p, int u, float v) { if (is_new(p, u, 1, &v)) glUniform1f(p->u[u], v); }
+static void put_2(Prog *p, int u, float x, float y) { const float v[2] = {x, y}; if (is_new(p, u, 2, v)) glUniform2f(p->u[u], x, y); }
 static void put_3(Prog *p, int u, float x, float y, float z) { const float v[3] = {x, y, z}; if (is_new(p, u, 3, v)) glUniform3fv(p->u[u], 1, v); }
 static void put_4(Prog *p, int u, float x, float y, float z, float w) { const float v[4] = {x, y, z, w}; if (is_new(p, u, 4, v)) glUniform4f(p->u[u], x, y, z, w); }
 static void put_m(Prog *p, int u, const float *m) { if (is_new(p, u, 16, m)) glUniformMatrix4fv(p->u[u], 1, 0, m); }
@@ -782,11 +783,26 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
         GLenum prim = line ? GL_LINES : GL_TRIANGLES;
         /* "equal" depth: a layer on a surface, shown where it is no further off than the DS lets pass; the surface keeps its depth */
         int on = (q->attr >> 14 & 1) || q->seam == 1;
-        const float *PP = m.proj[q->proj];
+        const float *PP = m.proj[q->proj]; int both = 0;
         if (on && PP[11] < 0) { glDepthFunc(GL_LEQUAL); glDepthMask(0); put_3(scene, U_PULL, .125f, ten(PP), PP[14]); }
-        else { on = 0; put_3(scene, U_PULL, q->floor == 1 && PP[11] < 0 ? -.05f : 0, ten(PP), PP[14]); }
+        else { both = on; on = 0; put_3(scene, U_PULL, q->floor == 1 && PP[11] < 0 ? -.05f : 0, ten(PP), PP[14]); }
 #define DRAW() glDrawElements(prim, (GLsizei)q->count, GL_UNSIGNED_INT, (const void *)(size_t)(q->first * 4))
-        if (mode == 3) {                /* the DS's own shadows: a mask in the stencil's top bit, then the shadow outside it, once */
+        /* Without an eye, sheets lie one on another at depths told apart exactly: a wipe draws its colour only where the sheet before it was let through.
+         * So it is "equal" to both sides here: the stencil's top bit notes where it is not in front of what is there by more than that. */
+        both &= mode != 3;
+        if (both) {
+            NO_MARKS(); glEnable(GL_STENCIL_TEST); glStencilMask(0x80); glDepthMask(0); glColorMask(0, 0, 0, 0); put_i(scene, U_PART, 0);
+            put_2(scene, U_ROOM, 1.0f / 16384, .125f); glDepthFunc(GL_GEQUAL);
+            glStencilFunc(GL_ALWAYS, 0x80, 0x80); glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE); DRAW();
+            if (late) { glDepthFunc(GL_ALWAYS); glStencilFunc(GL_EQUAL, (GLint)(0x40 | id), 0x7F); glStencilOp(GL_KEEP, GL_KEEP, GL_ZERO); DRAW(); }
+            glColorMask(1, 1, 1, 1); put_2(scene, U_ROOM, -1.0f / 16384, -.125f); glDepthFunc(GL_LEQUAL);
+            glStencilMask(0x7F); glStencilFunc(GL_EQUAL, (GLint)(0x80 | (late ? 0x40 | id : 0)), 0x80); glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+            if (late) { glEnable(GL_BLEND); if (disp & 8) glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); else glBlendFunc(GL_ONE, GL_ZERO); }
+            DRAW();
+            glDisable(GL_BLEND); put_2(scene, U_ROOM, 0, 0); glDisable(GL_SCISSOR_TEST);
+            glStencilMask(0x80); glClearBufferiv(GL_STENCIL, 0, zero); if (part_view) glEnable(GL_SCISSOR_TEST);
+            glDisable(GL_STENCIL_TEST); glDepthFunc(GL_LESS); glDepthMask(1);
+        } else if (mode == 3) {                /* the DS's own shadows: a mask in the stencil's top bit, then the shadow outside it, once */
             NO_MARKS(); glEnable(GL_STENCIL_TEST); glDepthMask(0);
             put_i(scene, U_PART, 0);
             glStencilMask(0x80);
@@ -911,7 +927,7 @@ static int sides(const HdSnap *n, int e, int screen, int is3d) {
         const GeoPoly *p = &n->geo->poly[i];
         const s32 *P = n->geo->proj[p->proj];
         const HdTex *t = n->geo->tex[i];
-        if (p->hidden || p->wide || abs(P[3]) + abs(P[7]) + abs(P[11]) > 2 || !(p->attr >> 16 & 31)) continue;
+        if (p->hidden || p->wide || abs(P[3]) + abs(P[7]) + abs(P[11]) > 2 || (p->attr >> 16 & 31) < 3) continue;       /* a mask that nobody sees is no picture */
         for (int k = 0; k < 2; k++) {
             const GeoVtx *far = 0, *next = 0;           /* its two corners nearest that edge */
             float a = -9, b = -9, x[4], y[4];
@@ -949,7 +965,7 @@ static int sides(const HdSnap *n, int e, int screen, int is3d) {
     int place = 0; float left = 9, right = -9;
     for (u32 i = 0; n->has3d && i < n->geo->npoly; i++) {
         const GeoPoly *p = &n->geo->poly[i];
-        if (p->hidden || p->n < 3 || !(p->attr >> 16 & 31)) continue;
+        if (p->hidden || p->n < 3 || (p->attr >> 16 & 31) < 3) continue;
         const s32 *P = n->geo->proj[p->proj];
         if (abs(P[3]) + abs(P[7]) + abs(P[11]) > 2) {
             place++;

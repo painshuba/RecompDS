@@ -115,6 +115,20 @@ static int wings(Geo *g, u32 i, float ext) {
     memcpy(&g->vtx[g->nvtx], o, sizeof o); g->nvtx += 8; g->npoly += 2;
     return 1;
 }
+/* The strips of a disc: polygons one after the other that are drawn alike, one of which has a slanting end near an edge of the screen. How many from i on, or 0. A wipe's
+ * circle that is just as wide as the screen is no sheet: it is as round on a wider display. */
+static u32 disc(const Geo *g, u32 i) {
+    u32 n = 0; int slant = 0;
+    for (; i + n < g->npoly && alike(&g->poly[i + n], &g->poly[i]) && g->tex[i + n] == g->tex[i]; n++) {
+        const GeoPoly *p = &g->poly[i + n]; const GeoVtx *v = &g->vtx[p->first];
+        for (int k = 0; k < p->n; k++) {
+            const GeoVtx *a = &v[k], *b = &v[(k + 1) % p->n]; const s32 w = a->w;
+            if (w <= 0 || b->w != w || (a->x > 0) != (b->x > 0) || abs(abs(a->x) - w) > w / 50 + 1 || abs(abs(b->x) - w) > w / 50 + 1) continue;
+            slant |= abs(a->x - b->x) > w / 512 + 1 && abs(a->y - b->y) > w / 128;
+        }
+    }
+    return slant && n > 5 ? n : 0;
+}
 /* What a game lays flat over its whole screen to darken it, to blend from one scene to the next or as black bars above and below ends at the DS's edges.
  * Where it looks the same all along each line it goes on to the display's. A picture in one piece before a view that goes on (mist, a frame to look through)
  * keeps its shape, and the colours at its edges go on beside it. Any other picture is left alone: see sides() in hd_gl.c. */
@@ -128,9 +142,15 @@ void scene_sheets(Geo *g, float ext) {
         for (int k = 0; k < p->n; k++) { const GeoVtx *v = &g->vtx[p->first + k]; if (v->w > 0 && abs(v->x) > v->w + v->w / 32) beyond[v->x > 0]++; }
     }
     const int view = beyond[0] > 12 && beyond[1] > 12;
-    for (u32 i = 0; i < g->npoly; i++) {
+    for (u32 i = 0, seen = 0; i < g->npoly; i++) {
         GeoPoly *p = &g->poly[i];
         GeoVtx *v = &g->vtx[p->first];
+        const s32 *P = g->proj[p->proj];
+        if (i >= seen && abs(P[3]) + abs(P[7]) + abs(P[11]) <= 2) {
+            const u32 many = disc(g, i);
+            if (many) { i += many - 1; continue; }
+            for (seen = i + 1; seen < g->npoly && alike(&g->poly[seen], p) && g->tex[seen] == g->tex[i]; seen++) {}
+        }
         if (p->n < 3 || p->hidden || (p->viewport & 0xFF) || (p->viewport >> 16 & 0xFF) != 255) continue;
         s32 top[2] = {INT32_MAX, INT32_MAX}, low[2] = {INT32_MIN, INT32_MIN}; int bad = 0, plain = 1;
         const s32 w = v->w;
