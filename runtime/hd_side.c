@@ -221,7 +221,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     int cut = 0, fresh = !mem[screen].known || mem[screen].engine != e || n->frame - mem[screen].frame > 30;
     for (int y = 0; y < 24; y++) for (int x = 0; x < 32; x++) {
         const HdRec *r = &rec[y * 8 + 4][x * 8 + 4];
-        u16 v = r->pos3d ? r->c1 : 0x8000;
+        u16 v = r->pos3d || !three ? r->c1 : 0x8000;             /* a 3D layer with nothing in it counts for nothing */
         cut += mem[screen].small[y][x] != v; mem[screen].small[y][x] = v;
     }
     fresh |= cut > 460 && mem[screen].busy < 230;               /* more than half of it is new, and it was not so all the time: a pattern that scrolls is no cut */
