@@ -30,7 +30,7 @@ final class Remaster {
         String more = s.raw("sun").isEmpty() ? "" : "sun=" + s.raw("sun") + "\n";
         if (s.number("hdDark") >= 0) more += "shadow=0." + s.number("hdDark") / 10 + "\n";
         return "picture=" + (s.on("remaster") ? "remastered" : "original") + "\nsize=" + s.number("hdSize") + "\ntextures=" + TEXTURE[s.number("hdTextures")] + "\nrounded2d=" + yes(s.on("hdSoften"))
-            + "\nshading=" + yes(s.on("hdShading")) + "\nshadows=" + yes(s.on("hdShadows")) + "\nround=" + yes(s.on("hdRound")) + "\nwide=" + yes(s.on("hdWide")) + "\nswap=" + yes(s.on("swapped")) + "\n" + more;
+            + "\nshading=" + yes(s.on("hdShading")) + "\nshadows=" + yes(s.on("hdShadows")) + "\nround=" + yes(s.on("hdRound")) + "\nwide=" + yes(s.on("hdWide")) + "\nhud=" + yes(s.on("hdHud")) + "\nswap=" + yes(s.on("swapped")) + "\n" + more;
     }
 
     /** What a remaster.txt says becomes the game's own settings. Anything unknown is passed over. */
@@ -48,6 +48,7 @@ final class Remaster {
                 case "shadows": s.set("hdShadows", on); break;
                 case "round": s.set("hdRound", on); break;
                 case "wide": s.set("hdWide", on); break;
+                case "hud": s.set("hdHud", on); break;
                 case "swap": s.set("swapped", on); break;
                 case "sun": if (v.matches("[-0-9., ]{5,40}")) s.set("sun", v); break;
                 case "shadow":
