@@ -339,6 +339,11 @@ static void logic_flags(T *t, int r, int sc, int x64) {
 
 /* op: the ARM data-processing opcode; rd: a guest register, or -1 to leave the result in w0 (a write to the PC) */
 static void alu(T *t, u32 op, int rd, int a, Op2 o, int s, int sc) {
+    if (op == 4 && s && !(t->now & 1)) for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].side != 2) {         /* a sum that is asked whether it is below nothing: only the answer counts them in */
+        alu(t, 11, rd, a, o, 1, sc);
+        alu(t, 4, rd, a, o, 0, sc);
+        return;
+    }
     if (op == 10 || op == 11) {         /* is it one that is to count in the sides of a wide picture? */
         u32 w = 0;
         if (t->r->nsite && t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + ((t->now & ~1u) - t->s->addr), t->now & 1 ? 2 : 4);

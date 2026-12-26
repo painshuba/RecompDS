@@ -210,6 +210,7 @@ int main(int argc, char **argv) {
             extern const HdRec *hires_last(Hires *, int, int, HdLine *); HdLine H; const HdRec *r = hires_last(h, 0, y, &H);
             if (r) printf("  %d,%d: c1 %04x id %u, c2 %04x id %u, pos3d %u fl %x; line 3d %u effect %u bldcnt %04x mb %u %u blind %u\n", x, y, r[x].c1, r[x].id1, r[x].c2, r[x].id2, r[x].pos3d, r[x].fl, H.is3d, H.effect, H.bldcnt, H.mb, H.mf, H.blind);
         }
+        else if (sscanf(l, "ram %499s", a) == 1) { FILE *f = fopen(a, "wb"); fwrite(s->ram, 1, 0x400000, f); fclose(f); }       /* the main memory, for a disassembler */
         else if (sscanf(l, "layers %d", &x) == 1) {         /* what engine X's lines hold: which layers, how they are scrolled, windows, how they are mixed; one line for all that are alike */
             extern const HdRec *hires_last(Hires *, int, int, HdLine *); extern const HdSide *hires_last_side(Hires *, int, int); char was[400] = "", is[400];
             for (y = 0; y < 192; y++) { HdLine H; const HdRec *r = hires_last(h, x, y, &H); const HdSide *d = hires_last_side(h, x, y); int c = 0; if (!r || !d) break;
