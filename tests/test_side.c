@@ -71,6 +71,17 @@ static int wipe(float (*edge)(int, int), int let) {
     return miss;
 }
 static int count(u8 id) { int c = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) c += out[y][x].id1 == id; return c; }
+/* a sheet of 3D from edge to edge, blue above and light below; tex: its texture's word, s: how many texels of it lie across the screen. How far it reaches to the right, in DS pixels, and the texel there */
+static float sheet(u32 tex, int s, int light, float *at) {
+    static Geo g; static HdTex t; GeoVtx *vtx = g.vtx; static u32 raw[64 * 64];
+    for (int i = 0; i < 64 * 64; i++) raw[i] = (u32)i * 77;
+    t = (HdTex){.raw = raw, .w = 64, .h = 64}; g.tex[0] = tex ? &t : 0;
+    for (int k = 0; k < 4; k++) { int r = k == 1 || k == 2, d = k > 1; vtx[k] = (GeoVtx){r ? 4096 : -4096, d ? -4096 : 4096, 0, 4096, r ? s * 16 : 0, d ? s * 12 : 0, (u8)(d ? 200 : 20), (u8)(r ? light : 40), 200, 0}; }
+    g.poly[0] = (GeoPoly){.attr = 31u << 16, .tex = tex, .viewport = 0xBFFF0000u, .n = 4};
+    g.npoly = 1; g.nvtx = 4; g.nproj = 1;
+    scene_sheets(&g, 171);
+    *at = (float)vtx[1].s / 16; return (float)vtx[1].x / 32;
+}
 int main(void) {
     const int all = SCREEN_H * 2 * SIDE;
     scene(); CHECK(show(panel, dots, 0, 0, 0, 0) == 0 && count(2) == all, "a menu on a pattern: the pattern goes on, %d of %d", count(2), all);
@@ -110,6 +121,11 @@ int main(void) {
     for (; wide_ < 215; wide_ += 6) { int m = wipe(ring, 4); CHECK(m < 60, "a circle of %.0f that opens: %d columns are wrong", (double)wide_, m); }
     now += 100; show(dots, 0, 0, 0, 0, 0);
     for (mid = 238; mid > -90; mid -= 13) { int m = wipe(teeth, 4); CHECK(m < 200, "teeth at %.0f that come in: %d columns are wrong", (double)mid, m); }
+    float tx; float x = sheet(0, 0, 40, &tx); CHECK(x > 171, "a sheet that gets lighter downwards ends at %.0f", (double)x);
+    x = sheet(1u << 30 | 3u << 16, 256, 40, &tx); CHECK(x > 171 && fabsf(tx - (128 + x)) < 1, "a pattern goes on to %.0f, with the texel %.0f", (double)x, (double)tx);
+    x = sheet(1u << 30, 256, 40, &tx); CHECK(x < 129, "a picture that does not come round was made wider: %.0f", (double)x);
+    x = sheet(1u << 30 | 3u << 16, 60, 40, &tx); CHECK(x < 129, "a picture that is there once was made wider: %.0f", (double)x);
+    x = sheet(0, 0, 90, &tx); CHECK(x < 129, "a sheet with other colours at its right was made wider: %.0f", (double)x);
     if (!bad) printf("ok: what goes on beside the screen does, and what does not is not made up\n");
     return bad;
 }

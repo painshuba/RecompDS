@@ -15,6 +15,22 @@ static int even(HdTex *t) {
     }
     return t->rows == 1;
 }
+/* A sheet from edge to edge with the same colours at both, that is a pattern (its texture comes round, and more than once on the screen) or has none: the
+ * same goes on beside the screen. v: its four corners */
+static int goes_round(const GeoPoly *p, GeoVtx *v, HdTex *t, float ext) {
+    s32 ds[4], dt[4];
+    for (int k = 0; k < 4; k++) {
+        if (abs(abs(v[k].x) - v[k].w) > v[k].w / 50 + 1) return 0;
+        const int a = k ^ 1, b = 3 - k;         /* the corners next to it */
+        const int c = (v[a].x > 0) != (v[k].x > 0) ? a : b;
+        if ((v[c].x > 0) == (v[k].x > 0) || abs(v[c].y - v[k].y) > v[k].w / 100 || v[c].r != v[k].r || v[c].g != v[k].g || v[c].b != v[k].b) return 0;
+        ds[k] = v[k].s - v[c].s; dt[k] = v[k].t - v[c].t;
+        if (t && ((ds[k] && !(p->tex >> 16 & 1)) || (dt[k] && !(p->tex >> 17 & 1)) || (abs(ds[k]) < (s32)t->w * 24 && abs(dt[k]) < (s32)t->h * 24))) return 0;
+    }
+    const float by = (ext + 2) / 128, more = (by - 1) / 2;
+    for (int k = 0; k < 4; k++) { v[k].x = (s32)((float)v[k].x * by); v[k].s += (s32)((float)ds[k] * more); v[k].t += (s32)((float)dt[k] * more); }
+    return 1;
+}
 /* What a game lays flat over its whole screen to darken it, to blend from one scene to the next or as black bars above and below ends at the DS's edges.
  * Where it looks the same all along each line it goes on to the display's. A picture in one piece before a view that goes on (mist, a frame to look through)
  * is stretched, and the view is not. Any other picture is left alone: see sides() in hd_gl.c. */
@@ -42,6 +58,7 @@ void scene_sheets(Geo *g, float ext) {
             if (v[k].y > low[e]) low[e] = v[k].y;
         }
         const int l = low[0] > top[0], o = low[1] > top[1];
+        if (!bad && l && o && p->n == 4 && goes_round(p, v, g->tex[i], ext)) { p->wide = 1; continue; }
         if (bad || !(l || o) || !((view && l && o && p->n == 4) || (plain && even(g->tex[i])))) continue;
         for (int k = 0; k < p->n; k++) if (abs(abs(v[k].x) - w) <= w / 50 + 1) v[k].x = (s32)((float)v[k].x * (ext + 2) / 128);
         p->wide = 1;
