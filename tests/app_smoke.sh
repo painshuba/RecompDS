@@ -36,9 +36,13 @@ n=$(adb shell stat -c %s /data/local/tmp/out.wav | tr -d '\r'); if [ "${n:-0}" -
 adb logcat -c
 # kept beside the pictures, to see what went on if the emulator goes away
 command adb logcat > screens/log.txt & trap "kill $! 2> /dev/null" EXIT
-adb shell am start -W -n $P/.LibraryActivity; look opening LibraryActivity 2; look empty LibraryActivity 8
-adb shell am force-stop $P
 U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')
+# the opening: without sounds, with them, and with a picture of it
+opening() { adb shell am force-stop $P; adb shell "mkdir -p /data/data/$P/files; echo sound=$1 > /data/data/$P/files/settings.txt; chown -R $U:$U /data/data/$P/files; restorecon -R /data/data/$P"; adb shell am start -W -n $P/.LibraryActivity > /dev/null; }
+opening 0; sleep 12; alive || gone "opening without sounds" ""; echo "ok   opening without sounds"
+opening 1; sleep 12; alive || gone "opening with sounds" ""; echo "ok   opening with sounds"
+opening 1; look opening LibraryActivity 2; look empty LibraryActivity 8
+adb shell am force-stop $P
 for i in 0 1 2 3 4 5 6; do
     D=/data/data/$P/files/games/TST$i-000$i
     adb shell mkdir -p $D; adb push "$2" $D/game.nds > /dev/null
