@@ -40,8 +40,10 @@ Missed addresses are remembered and compiled at the next start.
 
 ## The library
 
+The app opens with a short animation, which a touch or any button skips; **Settings > General > Opening animation** turns it off.
+
 Cards show box art, the last thing that was on a game's screen, or a picture you choose. Box art comes from [GameTDB](https://www.gametdb.com), asked for once a game by
-the four-letter code in its header; nothing else is sent, and with another choice under **Settings > General > Game cards show** the app never goes online. The last game played is on top; the rest can be searched, sorted
+the four-letter code in its header; nothing else is sent, and with another choice under **Settings > General > Game cards show** the app never goes online. The games played last are in a row on top; all of them below it can be searched, sorted
 (A–Z, recent, most played), marked as favourites and renamed. **Settings > Data** adds a whole folder of games and makes a backup of all saves,
 states, cheats and settings. X (or a long press) on a game opens its options: its own settings, cheats, cover, and save files
 (`.sav`, as other DS emulators use). A copy of the save is kept at each start when it changed (the last 15), under Earlier saves.

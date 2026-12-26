@@ -11,6 +11,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.widget.HorizontalScrollView;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
@@ -36,10 +37,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** The games: what was played last, all of them as cards or a list, and what can be done with one. */
 public final class LibraryActivity extends Activity {
@@ -57,14 +60,27 @@ public final class LibraryActivity extends Activity {
     private boolean favourites, busy, due, front, moving = true;        // moving: the next page that is built comes in with a motion
     private Ambient ambient;
     private ScrollView scroll;
-    private final Map<View, Game> cards = new HashMap<>();
+    private HorizontalScrollView upper;      // the row of games played lately, or null
+    private final Map<View, Game> cards = new LinkedHashMap<>();
+    private final Set<View> recent = new HashSet<>();        // those of the cards that are in the upper row
+    private boolean above;                                  // the buttons were on one of them
+    private static boolean opened;                          // since the app was started
+    private Intro intro;
+    private final View[] mark = new View[1];
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         if (b != null && b.getString("picked") != null) picked = new Game(new File(b.getString("picked")));
         settings = Settings.app(this);
         ui = getSharedPreferences("library", MODE_PRIVATE);
+        boolean given = getIntent() != null && Intent.ACTION_VIEW.equals(getIntent().getAction());
         if (b == null) openGiven(getIntent());
+        if (b == null && !given && !opened && settings.on("intro") && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            look = new Look(this, settings.get("theme"));
+            intro = new Intro(look, mark, this::arrive, this::arrived);
+            ((ViewGroup) getWindow().getDecorView()).addView(intro, new FrameLayout.LayoutParams(-1, -1));
+        }
+        opened = true;
     }
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); openGiven(i); }
@@ -72,6 +88,18 @@ public final class LibraryActivity extends Activity {
     @Override protected void onPause() { front = false; super.onPause(); }
     @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); if (picked != null) b.putString("picked", picked.dir.getPath()); }
     @Override public void onConfigurationChanged(android.content.res.Configuration c) { super.onConfigurationChanged(c); build(); }
+
+    /** The library comes in under the animation. */
+    private void arrive() {
+        boolean list = ui.getBoolean("list", false);
+        int i = 0;
+        for (View v : cards.keySet()) { if (i < 24) look.enter(list && !recent.contains(v) ? v : (View) v.getParent(), i); i++; }
+    }
+    private void arrived() {
+        ((ViewGroup) intro.getParent()).removeView(intro);
+        intro = null;
+        if (mark[0] != null) mark[0].setVisibility(View.VISIBLE);
+    }
 
     private void say(String s) { (look != null ? look : new Look(this, settings.get("theme"))).say(s); }
     private void reload() { games = Place.reachable(this) ? Game.all(this) : new ArrayList<>(); build(); boxArt(); }
@@ -92,10 +120,11 @@ public final class LibraryActivity extends Activity {
     private void refresh() {
         Game at = cards.get(getCurrentFocus());
         if (at != null) remember(at);
+        int across = upper == null ? 0 : upper.getScrollX();
         int y = scroll == null ? 0 : scroll.getScrollY();
         moving = false;
         build();
-        scroll.post(() -> scroll.scrollTo(0, y));
+        scroll.post(() -> { scroll.scrollTo(0, y); if (upper != null) upper.scrollTo(across, 0); });
     }
 
     /** The status and navigation bars in the page's colour. */
@@ -117,15 +146,16 @@ public final class LibraryActivity extends Activity {
     private void build() {
         boolean dark = look != null && look.dark;
         look = new Look(this, settings.get("theme"));
-        cards.clear();
+        cards.clear(); recent.clear(); upper = null;
         LinearLayout page = look.column();
         page.setFitsSystemWindows(true);
         getWindow().getDecorView().setBackgroundColor(look.back);
         bars(getWindow(), look);
 
         LinearLayout body = look.column();
-        body.setClipChildren(false);
-        body.setPadding(look.dp(24), look.dp(4), look.dp(24), look.dp(20));
+        body.setClipChildren(false); body.setClipToPadding(false);
+        body.setPadding(look.dp(24), look.dp(12), look.dp(24), look.dp(20));
+        if (!games.isEmpty() && Place.reachable(this)) { HorizontalScrollView f = side(filters()); body.addView(f); }
         View focus = null;
         Game behind = null;
         boolean none = false;
@@ -135,13 +165,27 @@ public final class LibraryActivity extends Activity {
             Game last = null;
             for (Game g : games) if (g.last > 0 && (last == null || g.last > last.last)) last = g;
             behind = last != null ? last : games.get(0);
-            if (last != null && search.isEmpty() && !favourites) { View c = continueCard(last); body.addView(c, look.below(6)); focus = c; if (moving) look.enter(c, 0); }
+            LinearLayout row = null;
+            if (last != null && search.isEmpty() && !favourites) {
+                body.addView(look.title("Continue playing", 18), look.below(16));
+                body.addView(upper = side(row = new LinearLayout(this)), look.below(4));
+                row.setPadding(0, look.dp(8), 0, look.dp(4));       // room for the one that stands out
+                List<Game> played = new ArrayList<>();
+                for (Game g : games) if (g.last > 0) played.add(g);
+                played.sort((a, b) -> Long.compare(b.last, a.last));
+                for (int i = 0; i < Math.min(10, played.size()); i++) {
+                    View v = card(played.get(i), true, cardWide());
+                    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(look.dp(cardWide()), -2);
+                    if (i > 0) p.leftMargin = look.dp(GAP);
+                    row.addView(v, p);
+                    if (moving) look.enter(v, i);
+                }
+            }
             List<Game> now = chosen();
             if (now.isEmpty()) body.addView(empty(), look.below(48));
             else {
-                TextView n = look.text((now.size() == 1 ? "1 game" : now.size() + " games") + (search.isEmpty() ? "" : " with “" + search + "”"), 13, look.quiet, true);
-                body.addView(n, look.below(focus == null ? 6 : 20));
-                if (ui.getBoolean("list", false)) for (int i = 0; i < now.size(); i++) { View r = listRow(now.get(i)); body.addView(r, look.below(i == 0 ? 10 : 8)); if (moving) look.enter(r, i + 2); }
+                body.addView(heading(now.size()), look.below(row == null ? 16 : 18));
+                if (ui.getBoolean("list", false)) for (int i = 0; i < now.size(); i++) { View r = listRow(now.get(i)); body.addView(r, look.below(i == 0 ? 12 : 8)); if (moving) look.enter(r, i + 4); }
                 else grid(body, now);
             }
         }
@@ -152,6 +196,9 @@ public final class LibraryActivity extends Activity {
         if (none) { FrameLayout middle = new FrameLayout(this); middle.addView(body, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)); scroll.addView(middle, new FrameLayout.LayoutParams(-1, -2)); }
         else scroll.addView(body, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         page.addView(header());
+        View line = new View(this);
+        line.setBackgroundColor(look.line);
+        page.addView(line, new LinearLayout.LayoutParams(-1, Math.max(1, look.dp(1))));
         page.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         if (!games.isEmpty()) page.addView(look.hints("A", "Play", "X", "Options", "Y", "Favourite", "Start", "Settings"));
 
@@ -163,59 +210,68 @@ public final class LibraryActivity extends Activity {
         setContentView(root);
         if (behind != null) lit(behind);
         moving = false;
-        for (Map.Entry<View, Game> e : cards.entrySet()) if (e.getValue().dir.getName().equals(focused)) focus = e.getKey();
+        for (Map.Entry<View, Game> e : cards.entrySet()) if (e.getValue().dir.getName().equals(focused) && (focus == null || recent.contains(e.getKey()) == above)) focus = e.getKey();
+        if (focus == null && !cards.isEmpty()) focus = cards.keySet().iterator().next();
         if (!Look.focus(focus)) Look.first(scroll);
     }
     /** The game the buttons are on is what the page is lit by. */
     private void lit(Game g) { ambient.to(cover(g), tint(g)); }
 
     private View header() {
-        boolean broad = getResources().getConfiguration().screenWidthDp >= 560;
         LinearLayout r = look.row();
-        ImageView mark = new ImageView(this);           // the two screens
-        mark.setImageResource(R.drawable.mark);
-        r.addView(mark, look.square(26, 0));
-        r.addView(look.title("Recomp", 21), look.after(11));
-        TextView ds = look.title("DS", 21);
+        ImageView m = new ImageView(this);           // the two screens
+        m.setImageResource(R.drawable.mark);
+        if (intro != null) m.setVisibility(View.INVISIBLE);     // on its way here
+        mark[0] = m;
+        r.addView(m, look.square(32, 0));
+        r.addView(look.title("Recomp", 23), look.after(12));
+        TextView ds = look.title("DS", 23);
         ds.setTextColor(look.accent);
         r.addView(ds);
-        LinearLayout signs = look.row();
+        r.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        boolean broad = getResources().getConfiguration().screenWidthDp >= 560;
+        int apart = broad ? 8 : 0;
         if (!games.isEmpty()) {
             boolean list = ui.getBoolean("list", false);
-            signs.addView(look.button(R.drawable.ic_search, "Search", this::search), look.square(40, 0));
-            signs.addView(look.button(R.drawable.ic_arrow_up_down, "Sort", this::sort), look.square(40, 8));
-            signs.addView(look.button(list ? R.drawable.ic_layout_grid : R.drawable.ic_list, list ? "Show cards" : "Show a list", () -> { ui.edit().putBoolean("list", !list).apply(); change(); }), look.square(40, 8));
+            r.addView(look.sign(R.drawable.ic_search, "Search", this::search), look.square(42, 0));
+            r.addView(look.sign(list ? R.drawable.ic_layout_grid : R.drawable.ic_list, list ? "Show cards" : "Show a list", () -> { ui.edit().putBoolean("list", !list).apply(); change(); }), look.square(42, apart));
+            r.addView(look.sign(R.drawable.ic_plus, "Add games", this::add), look.square(42, apart));
         }
-        LinearLayout ends = broad ? signs : look.row();         // on a narrow display beside the name, the others below
-        if (!games.isEmpty()) ends.addView(look.button(R.drawable.ic_plus, "Add games", this::add), look.square(40, 8));
-        ends.addView(look.button(R.drawable.ic_settings, "Settings", this::settings), look.square(40, 8));
-        LinearLayout out;
-        if (broad) {
-            if (!games.isEmpty()) r.addView(filters(), look.after(22));
-            r.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-            r.addView(signs);
-            out = r;
-        } else {
-            out = look.column();
-            r.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-            r.addView(ends);
-            out.addView(r);
-            if (!games.isEmpty()) {
-                LinearLayout two = look.row();
-                two.addView(filters());
-                two.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-                two.addView(signs);
-                android.widget.HorizontalScrollView h = Look.still(new android.widget.HorizontalScrollView(this));
-                h.setHorizontalScrollBarEnabled(false); h.setFillViewport(true);
-                h.addView(two);
-                out.addView(h, look.below(14));
-            }
-        }
-        out.setPadding(look.dp(24), look.dp(14), look.dp(24), look.dp(10));
-        return out;
+        r.addView(look.sign(R.drawable.ic_sliders_horizontal, "Settings", this::settings), look.square(42, apart));
+        r.setPadding(look.dp(24), look.dp(8), look.dp(16), look.dp(8));
+        return r;
     }
 
-    private void sort() { new Sheet(look, "Sort games", null, null).choice(SORTS, ui.getInt("sort", 0), i -> { ui.edit().putInt("sort", i).apply(); change(); }).show(); }
+    /** A row that goes on past the edge of the page. */
+    private HorizontalScrollView side(LinearLayout row) {
+        HorizontalScrollView h = Look.still(new HorizontalScrollView(this));
+        h.setHorizontalScrollBarEnabled(false);
+        h.setClipChildren(false); h.setClipToPadding(false);
+        row.setClipChildren(false); row.setClipToPadding(false);
+        h.addView(row);
+        return h;
+    }
+
+    /** "All games", how they are sorted, and how many there are. */
+    private View heading(int n) {
+        LinearLayout r = look.row(), sorts = look.row();
+        String name = !search.isEmpty() ? "Results" : favourites ? "Favourites" : "All games";
+        for (int i = 0; i < SORTS.length; i++) {
+            int k = i;
+            TextView p = look.pill(SORTS[i], ui.getInt("sort", 0) == i, () -> { ui.edit().putInt("sort", k).apply(); change(); });
+            p.setTextSize(12.5f); p.setMinimumHeight(look.dp(32)); p.setPadding(look.dp(13), 0, look.dp(13), 0);
+            sorts.addView(p, look.after(i == 0 ? 0 : 6));
+        }
+        TextView count = look.text(n == 1 ? "1 game" : n + " games", 13, look.quiet, false);
+        r.addView(look.title(name, 18));
+        if (getResources().getConfiguration().screenWidthDp >= 560) { r.addView(sorts, look.after(24)); r.addView(count, look.after(16)); return r; }
+        r.addView(count, look.after(12));
+        LinearLayout l = look.column();
+        l.setClipChildren(false);
+        l.addView(r);
+        l.addView(side(sorts), look.below(10));
+        return l;
+    }
 
     private View empty() {
         LinearLayout l = look.column();
@@ -263,7 +319,7 @@ public final class LibraryActivity extends Activity {
             look.pill(R.drawable.ic_folder_plus, "Add a folder", false, () -> { try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), SETTINGS); } catch (android.content.ActivityNotFoundException e) { say("This device has no file picker."); } }));
     }
 
-    private View filters() {
+    private LinearLayout filters() {
         LinearLayout r = look.row();
         r.addView(look.pill("All", !favourites && search.isEmpty(), () -> { favourites = false; search = ""; change(); }));
         r.addView(look.pill("Favourites", favourites, () -> { favourites = true; change(); }), look.after(6));
@@ -335,77 +391,62 @@ public final class LibraryActivity extends Activity {
 
     private String played(Game g) { return "Played " + Look.time(g.seconds) + ", last " + Look.ago(g.last); }
 
-    /** The game played last, large, on its own picture. */
-    private View continueCard(Game g) {
-        FrameLayout f = new FrameLayout(this);
-        f.setBackground(look.shape(look.card, 22));
-        f.setClipToOutline(true);
-        Ambient a = new Ambient(look);
-        int c = look.card & 0xFFFFFF;
-        a.setForeground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{(look.dark ? 0x59000000 : 0x8C000000) | c, (look.dark ? 0x99000000 : 0xBF000000) | c, (look.dark ? 0xCC000000 : 0xE6000000) | c}));
-        a.to(cover(g), tint(g));
-        f.addView(a, new FrameLayout.LayoutParams(-1, -1));
-        LinearLayout r = look.row();
-        r.setPadding(look.dp(14), look.dp(14), look.dp(22), look.dp(14));
-        View pic = picture(g, 12, 48);
-        pic.setElevation(look.dp(6));
-        r.addView(pic, new LinearLayout.LayoutParams(Math.round(look.dp(108) / tall()), look.dp(108)));
-        LinearLayout t = look.column();
-        t.setPadding(look.dp(20), 0, look.dp(16), 0);
-        TextView name = look.title(g.shown(), 24);
-        name.setMaxLines(2); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        t.addView(name);
-        t.addView(look.text(played(g), 14, look.dark ? 0xFFC6CDD9 : look.quiet, false), look.below(8));
-        r.addView(t, Look.share());
-        if (getResources().getConfiguration().screenWidthDp >= 560) {
-            TextView go = look.pill(R.drawable.ic_play, "Continue", true, () -> { });       // only shows what the whole card does
-            go.setFocusable(false); go.setClickable(false); go.setForeground(null); go.setStateListAnimator(null);
-            go.setMinimumHeight(look.dp(44));
-            go.setBackground(look.shape(look.accent, 22));
-            r.addView(go);
-        }
-        f.addView(r, new FrameLayout.LayoutParams(-1, -1));
-        look.ring(f, 22, 1.012f, on -> { if (on) lit(g); });
-        onGame(f, g, false);
-        f.setTag(g);
-        return f;
-    }
+    private static final int GAP = 14;
+    private int columns() { return Math.max(2, (getResources().getConfiguration().screenWidthDp - 48 + GAP) / 134); }
+    private float cardWide() { int n = columns(); return (getResources().getConfiguration().screenWidthDp - 48 - (float) GAP * (n - 1)) / n; }
 
     private void grid(LinearLayout body, List<Game> now) {
-        final int gap = 16;
-        int width = getResources().getConfiguration().screenWidthDp - 48, columns = Math.max(2, (width + gap) / 146);
+        int columns = columns();
         for (int i = 0; i < now.size(); i += columns) {
             LinearLayout r = new LinearLayout(this);
             r.setClipChildren(false);
             for (int k = i; k < i + columns; k++) {
                 LinearLayout.LayoutParams p = Look.share();
-                if (k > i) p.leftMargin = look.dp(gap);
-                View v = k < now.size() ? card(now.get(k), (width - (float) gap * (columns - 1)) / columns * tall()) : new View(this);
+                if (k > i) p.leftMargin = look.dp(GAP);
+                View v = k < now.size() ? card(now.get(k), false, cardWide()) : new View(this);
                 r.addView(v, p);
-                if (moving && k < now.size()) look.enter(v, k + 2);
+                if (moving && k < now.size()) look.enter(v, k + 4);
             }
-            body.addView(r, look.below(i == 0 ? 12 : 18));
+            body.addView(r, look.below(i == 0 ? 12 : 16));
         }
     }
 
-    private View card(Game g, float high) {
+    /** The art with the game's name on it. upper: in the row of those played lately, with the day below. */
+    private View card(Game g, boolean upper, float wide) {
         LinearLayout l = look.column();
         l.setClipChildren(false);
-        FrameLayout f = picture(g, 14, 64);
-        TextView t = look.oneLine(look.text(g.shown(), 13.5f, look.quiet, true));
-        t.setPadding(look.dp(2), look.dp(9), look.dp(2), 0);
+        FrameLayout f = picture(g, 12, 56);
+        View shade = new View(this);            // so that the name can be read on any picture
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x00000000, 0x66000000, 0xC4000000}));
+        f.addView(shade, new FrameLayout.LayoutParams(-1, look.dp(wide * tall() * .46f), Gravity.BOTTOM));
+        LinearLayout foot = look.row();
+        foot.setPadding(look.dp(10), 0, look.dp(8), look.dp(8));
+        TextView name = look.oneLine(look.text(g.shown(), 13, 0xFFFFFFFF, true));
+        foot.addView(name, Look.share());
+        ImageView go = look.icon(R.drawable.ic_play, 0xFFFFFFFF);
+        go.setPadding(look.dp(7), look.dp(6), look.dp(5), look.dp(6));
+        go.setBackground(look.shape(0x59FFFFFF, 12));
+        foot.addView(go, look.square(24, 6));
+        f.addView(foot, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        TextView kind = look.text(g.dsi ? "DSi" : "DS", 10.5f, 0xFFFFFFFF, true);
+        kind.setPadding(look.dp(6), look.dp(3), look.dp(6), look.dp(3));
+        kind.setBackground(look.shape(0xA6303640, 6));
+        FrameLayout.LayoutParams k = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        k.topMargin = k.leftMargin = look.dp(7);
+        f.addView(kind, k);
         if (g.favourite) {
             ImageView s = look.icon(R.drawable.ic_star_full, Look.AMBER);
             s.setPadding(look.dp(5), look.dp(5), look.dp(5), look.dp(5));
-            s.setBackground(look.shape(0xB30E1116, 13));
-            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(look.dp(26), look.dp(26), Gravity.TOP | Gravity.END);
-            p.topMargin = p.rightMargin = look.dp(8);
+            s.setBackground(look.shape(0xB30E1116, 12));
+            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(look.dp(24), look.dp(24), Gravity.TOP | Gravity.END);
+            p.topMargin = p.rightMargin = look.dp(6);
             f.addView(s, p);
         }
-        look.ring(f, 14, 1.06f, on -> { t.setTextColor(on ? look.text : look.quiet); if (on) lit(g); });
+        look.ring(f, 12, 1.06f, on -> { if (on) lit(g); });
         onGame(f, g, true);
-        l.addView(f, new LinearLayout.LayoutParams(-1, look.dp(high)));
-        l.addView(t);
+        if (upper) recent.add(f);
+        l.addView(f, new LinearLayout.LayoutParams(-1, look.dp(wide * tall())));
+        if (upper) { TextView t = look.oneLine(look.text("Last played " + Look.ago(g.last), 12, look.quiet, false)); t.setPadding(look.dp(2), look.dp(8), 0, 0); l.addView(t); }
         return l;
     }
 
@@ -429,12 +470,12 @@ public final class LibraryActivity extends Activity {
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         int code = e.getKeyCode();
+        if (intro != null && code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) { if (e.getAction() == KeyEvent.ACTION_UP) intro.skip(); return true; }
         if (code == KeyEvent.KEYCODE_BUTTON_X || code == KeyEvent.KEYCODE_BUTTON_Y || code == KeyEvent.KEYCODE_BUTTON_START || code == KeyEvent.KEYCODE_MENU) {
             if (e.getAction() == KeyEvent.ACTION_DOWN || e.isCanceled()) return true;
             if (code == KeyEvent.KEYCODE_BUTTON_START) { settings(); return true; }
             View at = getCurrentFocus();
             Game g = cards.get(at);
-            if (g == null && at != null && at.getTag() instanceof Game) g = (Game) at.getTag();
             if (g == null) return true;
             if (code == KeyEvent.KEYCODE_BUTTON_Y) favourite(g); else options(g);
             return true;
@@ -442,7 +483,7 @@ public final class LibraryActivity extends Activity {
         return super.dispatchKeyEvent(code == KeyEvent.KEYCODE_BUTTON_A ? Look.as(KeyEvent.KEYCODE_DPAD_CENTER, e) : e);
     }
 
-    private void remember(Game g) { focused = g.dir.getName(); }
+    private void remember(Game g) { focused = g.dir.getName(); above = recent.contains(getCurrentFocus()); }
 
     private void play(Game g) { remember(g); startActivity(new Intent(this, GameActivity.class).putExtra("dir", g.dir.getPath()).putExtra("title", g.shown())); }
     private void settings() { startActivityForResult(new Intent(this, SettingsActivity.class), SETTINGS); }

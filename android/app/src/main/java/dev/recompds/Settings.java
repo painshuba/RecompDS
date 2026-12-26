@@ -56,6 +56,7 @@ final class Settings {
         group("Look");
         list("theme", "system", false, "Theme", "", "system", "As the device", "dark", "Dark", "light", "Light");
         list("cover", "box", false, "Game cards show", "Box art is downloaded from GameTDB, by the game's code.", "box", "Box art", "screen", "The last thing on screen", "icon", "The game's icon");
+        onOff("intro", true, false, "Opening animation", "Plays when the app starts. Touch the screen or press a button to skip it.");
         list("stats", "0", false, "Show speed", "", "0", "Off", "1", "Frames a second", "2", "Everything");
         group("Speed");
         list("fast", "400", true, "Fast-forward speed", "The most it goes. Stays at the speed the device can hold evenly.", "200", "2x", "300", "3x", "400", "4x", "600", "6x", "0", "No limit");

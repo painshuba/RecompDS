@@ -149,6 +149,8 @@ final class Look {
         v.setOnClickListener(x -> tapped.run());
         return v;
     }
+    /** The same without a plate, for a row of them. */
+    ImageView sign(int icon, String what, Runnable tapped) { ImageView v = button(icon, what, tapped); v.setBackground(null); v.setImageDrawable(drawable(icon, dark ? 0xFFC6CDD9 : quiet)); return v; }
     LinearLayout.LayoutParams square(float side, float left) { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(side), dp(side)); p.leftMargin = dp(left); return p; }
 
     /** One line of a menu: a sign, what it does, and maybe more about it and something at its end. */

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- from Android 12 on the system shows a picture while the app starts: the closed handheld that Intro.java then opens -->
+    <style name="App" parent="AppBase">
+        <item name="android:windowSplashScreenBackground">@color/back</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/closed</item>
+    </style>
+</resources>

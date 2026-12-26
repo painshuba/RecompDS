@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="App" parent="android:Theme.Material.NoActionBar">
+    <style name="App" parent="AppBase" />
+    <style name="AppBase" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/back</item>
         <item name="android:colorAccent">#5FDDBE</item>
         <item name="android:windowAnimationStyle">@style/Motion</item>

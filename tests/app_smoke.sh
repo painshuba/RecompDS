@@ -21,6 +21,7 @@ adb shell wm size 1920x1080; adb shell wm density 400
 adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 0
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell cmd uimode night yes
+adb shell settings put global animator_duration_scale 1        # else the opening animation is left out
 adb install -r "$1" || exit 1
 adb logcat -c
 adb shell am start -W -n $P/.LibraryActivity; look empty LibraryActivity 5
@@ -33,14 +34,14 @@ for i in 0 1 2 3 4 5 6; do
 done
 adb shell "chown -R $U:$U /data/data/$P/files; restorecon -R /data/data/$P"
 adb shell am start -W -n $P/.LibraryActivity; look library LibraryActivity 5
-key 20 22; look card LibraryActivity
+key 22; look card LibraryActivity
 key 99; look options LibraryActivity
 key 4 100; look favourite LibraryActivity 1
 key 108; look settings SettingsActivity 3
 key 20 23; look graphics SettingsActivity
 key 22 23; look choice SettingsActivity
 key 4 4; look back LibraryActivity
-key 19 19 19 20 96; look loading GameActivity 1
+key 19 19 19 19 20 20 96; look loading GameActivity 1
 look game GameActivity 15
 key 4; look menu GameActivity
 key 20 23; look states GameActivity

@@ -25,7 +25,7 @@ final class Game {
     String title = "", code = "";
     Bitmap icon;
     String name = "";           // the player's own, or empty
-    boolean favourite;
+    boolean favourite, dsi;    // dsi: made for the DSi alone
     long last, seconds;         // when it was last played, and for how long in all
 
     Game(File dir) { this.dir = dir; }
@@ -289,6 +289,7 @@ final class Game {
             byte[] h = new byte[0x200];
             f.readFully(h);
             code = new String(h, 12, 4, StandardCharsets.US_ASCII);
+            dsi = h[0x12] == 3;
             title = new String(h, 0, 12, StandardCharsets.US_ASCII).replace('\0', ' ').trim();
             long at = (h[0x68] & 0xFFL) | (h[0x69] & 0xFFL) << 8 | (h[0x6A] & 0xFFL) << 16 | (h[0x6B] & 0xFFL) << 24;
             if (at == 0 || at + 0x440 > f.length()) return true;
