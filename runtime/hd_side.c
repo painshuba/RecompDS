@@ -10,10 +10,11 @@
 #include "hd_int.h"
 
 typedef struct {
-    u16 cnt; s16 at, down; u8 seen, moved, still, slid, brim, ok[2], turn[2];     /* ok: it goes on at that side; turn: for how many pictures it has looked otherwise */
+    u16 cnt; s16 at, down, way; u8 seen, moved, still, slid, brim, slant, goes, ok[2], turn[2];     /* goes: 1 a layer of that kind went on and on, 3 this one does; ok: it goes on at that side; turn: for how many pictures it has looked otherwise */
 } Lay;
 static struct { u32 frame; int known, stretched, turn, engine, young, busy; float to; u16 small[24][32]; } mem[2];
 static u32 drifts[16]; static int ndrifts;      /* layers that were seen drifting: engine, number and BGxCNT; they are known when they come again */
+#define GOES (1u << 30)         /* on and on, so that it must fit itself where its map begins again */
 float hd_side_to[2];                             /* how far each screen's picture is stretched, for tools */
 static Lay lays[2][4];          /* by engine: a game that swaps its screens takes its layers along */
 
@@ -76,6 +77,15 @@ static int brim(const HdSide *S, int bg, int k, int was) {
     for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg]) there += S[y].in[bg][k][k ? SIDE_IN - 1 : 0] >> 15;
     return there >= 24 && (!e || rows * 3 >= there * 2) ? e : -1;
 }
+/* a map as wide as the screen whose other half is nothing but upright stripes there: that side by side with itself brings no thing back */
+static int stripes(const HdSide *S, int bg, int k) {
+    const u16 *a = S[0].bg[bg][k]; int unlike = 0;
+    for (int x = 0; x < SIDE; x++) if (!(a[x] & 0x8000)) return 0;
+    for (int y = 0; y < SCREEN_H; y++) if (S[y].on != 1 || !S[y].kind[bg] || (memcmp(S[y].bg[bg][k], a, sizeof S[y].bg[bg][k]) && ++unlike > 2)) return 0;
+    return 1;
+}
+/* how far a layer went, when a pattern is put back by a tile of 64 now and then */
+static int short_way(int d) { return abs(d) > 60 && abs(d) < 68 ? d - (d < 0 ? -64 : 64) : d; }
 static int anything(const HdSide *S, int bg, int k) {
     int c = 0;
     for (int y = 0; y < SCREEN_H; y += 2) if (S[y].on == 1 && S[y].kind[bg]) for (int x = 0; x < SIDE; x += 3) c += S[y].bg[bg][k][x] >> 15;
@@ -198,9 +208,20 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         const HdSide *D = &S[96];
         if (D->on != 1 || !D->kind[bg]) { L->seen = 0; continue; }
         const u32 name = 1u << 31 | (u32)e << 20 | (u32)bg << 16 | D->cnt[bg];
-        if (L->cnt != D->cnt[bg]) { *L = (Lay){.cnt = D->cnt[bg], .at = D->at[bg], .down = D->down[bg]}; for (int i = 0; i < 16; i++) if (drifts[i] == name) L->moved = 100; }
-        int by = abs((s16)((D->at[bg] - L->at) << 7) >> 7), dy = abs((s16)((D->down[bg] - L->down) << 7) >> 7);
+        if (L->cnt != D->cnt[bg]) { *L = (Lay){.cnt = D->cnt[bg], .at = D->at[bg], .down = D->down[bg]}; for (int i = 0; i < 16; i++) if ((drifts[i] & ~GOES) == name) { if (drifts[i] == name) L->moved = 100; else L->goes = 1; } }
+        if (!L->seen) L->goes &= 1;                 /* another one may have that place now: it is to move first */
+        const int ax = (s16)((D->at[bg] - L->at) << 7) >> 7, ay = (s16)((D->down[bg] - L->down) << 7) >> 7, dy = abs(ay); int by = abs(ax);
         if (dy > by) by = dy;
+        /* slowly and on and on, aslant for a while or once all the way round: no box comes in like that */
+        const int sx = short_way(ax), sy = short_way(ay), way = sx * L->way >= 0 ? abs(L->way) + abs(sx) : 0;
+        if (by && abs(sx) < 3 && abs(sy) < 3) {
+            L->slant = sx && sy && sx * L->way >= 0 ? (u8)(L->slant + (L->slant < 99)) : sx || sy ? 0 : L->slant;
+            L->way = (s16)(sx < 0 || (!sx && L->way < 0) ? -way : way);
+            if (L->goes && L->seen) L->goes = 3;
+        } else if (by || L->still > 8) L->way = L->slant = 0;
+        if (by && (abs(sx) > 8 || abs(sy) > 8)) L->goes &= 1;
+        if (L->still > 120) L->goes = 0;
+        if (!L->goes && L->seen && (L->slant > 6 || way > 256)) { L->goes = 3; drifts[ndrifts++ & 15] = name | GOES; }
         if (by) {
             if (by < 3 && L->still > 1) { if (L->moved < 100 && ++L->moved == 3) drifts[ndrifts++ & 15] = name; }      /* slowly: a sky, not a box that comes in */
             else if (L->moved < 100) L->moved = 0;
@@ -215,7 +236,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         if (before >> bg & 1 && !D->round[bg]) for (int k = 0; k < 2; k++) { rim[bg][k] = brim(S, bg, k, L->brim >> k & 1); if (rim[bg][k] > 0) L->brim |= (u8)(1 << k); }
         for (int k = 0; k < 2; k++) {
             int clash, go = goes_on(S, bg, k, &clash), ok;
-            if (D->round[bg]) ok = pattern || (moved && go);
+            if (D->round[bg]) ok = pattern || L->goes > 1 || (moved && go) || (go > 0 && stripes(S, bg, k));
             /* a larger map: what has been scrolled is a place, and goes on. What has not may be another page, or not filled in there. That an object begins or
              * ends just at the edge says nothing. */
             else if (slid) ok = 1;

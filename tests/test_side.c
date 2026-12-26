@@ -8,7 +8,7 @@ static int bad;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAILED: " __VA_ARGS__); printf("\n"); bad = 1; } } while (0)
 static HdRec rec[2][SCREEN_H][SCREEN_W]; static HdLine line[2][SCREEN_H]; static HdSide side[2][SCREEN_H];
 static HdRec out[SCREEN_H][2 * SIDE];
-static u32 now = 100;
+static u32 now = 100; static int fell;        /* how far the maps are scrolled down */
 typedef u16 (*Draw)(int x, int y);          /* a map: its colour | 0x8000 at a place, or 0 */
 /* one picture of two layers, front and back, scrolled by at; wide: the maps are 512 and not 256 pixels across */
 static float show(Draw front, Draw back, int fwide, int bwide, int at, int three) {
@@ -21,8 +21,8 @@ static float show(Draw front, Draw back, int fwide, int bwide, int at, int three
         for (int b = 1; b >= 0; b--) {
             if (!d[b]) continue;
             const int m = wide[b] ? 511 : 255; int bg = b + 1;
-#define AT(x) d[b]((x) + at & m, y)
-            D->kind[bg] = 1; D->cnt[bg] = (u16)(b | (wide[b] ? 0x4000 : 0)); D->round[bg] = !wide[b]; D->at[bg] = (s16)(at & 511);
+#define AT(x) d[b]((x) + at & m, y + fell & 255)
+            D->kind[bg] = 1; D->cnt[bg] = (u16)(b | (wide[b] ? 0x4000 : 0)); D->round[bg] = !wide[b]; D->at[bg] = (s16)(at & 511); D->down[bg] = (s16)(fell & 511);
             for (int x = 0; x < SIDE; x++) { D->bg[bg][0][x] = AT(x - SIDE); D->bg[bg][1][x] = AT(256 + x); }
             for (int x = 0; x < SIDE_IN; x++) { D->in[bg][0][x] = AT(x); D->in[bg][1][x] = AT(256 - SIDE_IN + x); }
             int same = 1; for (int x = 1; x < 256; x++) same &= AT(x) == AT(0);
@@ -47,6 +47,8 @@ static u16 half(int x, int y) { return x < 264 ? (y > 130 ? 0x8210 + (x * 5 + y 
 static u16 box(int x, int y) { return y > 140 && y < 180 ? ((x > 60 && x < 90) ? 0xFFFF : 0x8421) : 0; }
 static u16 clouds(int x, int y) { int u = (x + y / 40 * 90) % 256; return u < 60 && y % 40 < 14 ? 0xFFFF : 0; }
 static u16 helmet(int x, int y) { return y > 140 && ((x >= 117 && x < 160) || (x >= 350 && x < 395)) ? (u16)(0x8000 | (y / 9 * 0x421)) : 0; }      /* seen from 128 on: 11 columns more on each side than the screen */
+static u16 upright(int x, int y) { (void)y; return (u16)(0x9000 | (abs(x - 128) / 6 & 15)); }
+static u16 stars(int x, int y) { int u = (x + y / 64 * 37) % 85 - 20, v = y % 64 - 20; return u * u + v * v < 200 ? (u16)(0xFFFF - (x / 85 + y / 64) * 3) : 0; }
 static u16 buttons(int x, int y) { return x % 128 > 3 && x % 128 < 125 && y > 20 && y < 90 ? (u16)(0x8000 | (x % 128 / 9 * 3 + y) % 31) : 0; }
 /* a window that shows the front layer from x1(y) to x2(y), and nothing of it elsewhere. miss: columns beside the screen that show other than what a wider DS would, let being how far off its edge may lie */
 static float mid, wide_;
@@ -97,6 +99,11 @@ int main(void) {
     scene(); CHECK(show(buttons, dots, 0, 0, 0, 0) == 0 && !count(1), "two buttons side by side come again: %d", count(1));
     scene(); show(clouds, sky, 0, 1, 0, 0); for (int i = 0; i < 90; i++) show(clouds, sky, 0, 1, i / 4, 0);
     CHECK(count(1) > 500, "clouds that drift come round: %d", count(1));
+    scene(); CHECK(show(panel, upright, 0, 0, 0, 0) == 0 && count(2) == all, "upright stripes behind a menu go on: %d of %d", count(2), all);
+    scene(); show(stars, upright, 0, 0, 0, 0); CHECK(!count(1), "stars that may be anything come again: %d", count(1));
+    for (int i = 0; i < 40; i++) { fell = -i / 3; show(stars, upright, 0, 0, -i / 3, 0); } CHECK(count(1) > 1500, "stars that drift aslant go on: %d", count(1));
+    fell = -20 + 64; show(stars, upright, 0, 0, -20, 0); CHECK(count(1) > 1500, "and when they are put back by a tile: %d", count(1)); fell = 0;
+    scene(); show(box, upright, 0, 0, 0, 0); for (int i = 0; i < 40; i++) { fell = i < 20 ? 20 - i : 0; show(box, upright, 0, 0, 0, 0); } text = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) text += out[y][x].c1 == 0x7FFF; CHECK(!text, "a box that comes in slowly is no pattern: %d", text); fell = 0;
     scene(); CHECK(show(panel, 0, 0, 0, 0, 1) == 0 && !count(1), "a panel over 3D that goes on: the 3D beside it");
     scene(); CHECK(show(screenful, 0, 0, 0, 0, 1) == 1, "a full picture over 3D is to fill the display");
     scene(); CHECK(show(helmet, 0, 1, 0, 128, 1) == 0, "a helmet's corners before 3D change the picture's shape");
