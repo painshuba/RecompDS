@@ -20,7 +20,7 @@ final class Sheet {
         this.look = look;
         dialog = new Dialog(look.c, R.style.Sheet);
         panel = look.column();
-        panel.setBackground(look.shape(look.dark ? 0xFF171C24 : 0xFFFFFFFF, 24));
+        panel.setBackground(look.shape(look.dark ? 0xFF17161C : 0xFFFFFFFF, 24));
         panel.setClipToOutline(true);
         LinearLayout head = look.row();
         head.setPadding(look.dp(20), look.dp(18), look.dp(20), look.dp(12));

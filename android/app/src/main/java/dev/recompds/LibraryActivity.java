@@ -66,7 +66,7 @@ public final class LibraryActivity extends Activity {
     private boolean above;                                  // the buttons were on one of them
     private static boolean opened;                          // since the app was started
     private Intro intro;
-    private final View[] mark = new View[1];
+    private final View[] mark = new View[3];          // the mark and the name on top of the page
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -77,7 +77,7 @@ public final class LibraryActivity extends Activity {
         if (b == null) openGiven(getIntent());
         if (b == null && !given && !opened && settings.on("intro") && android.animation.ValueAnimator.areAnimatorsEnabled()) {
             look = new Look(this, settings.get("theme"));
-            intro = new Intro(look, mark, this::arrive, this::arrived);
+            intro = new Intro(look, settings.on("sound") ? Integer.parseInt(settings.get("volume")) / 100f : 0, mark, this::arrive, this::arrived);
             ((ViewGroup) getWindow().getDecorView()).addView(intro, new FrameLayout.LayoutParams(-1, -1));
         }
         opened = true;
@@ -98,7 +98,7 @@ public final class LibraryActivity extends Activity {
     private void arrived() {
         ((ViewGroup) intro.getParent()).removeView(intro);
         intro = null;
-        if (mark[0] != null) mark[0].setVisibility(View.VISIBLE);
+        for (View v : mark) if (v != null) v.setVisibility(View.VISIBLE);
     }
 
     private void say(String s) { (look != null ? look : new Look(this, settings.get("theme"))).say(s); }
@@ -219,15 +219,16 @@ public final class LibraryActivity extends Activity {
 
     private View header() {
         LinearLayout r = look.row();
-        ImageView m = new ImageView(this);           // the two screens
+        ImageView m = new ImageView(this);           // the handheld
         m.setImageResource(R.drawable.mark);
-        if (intro != null) m.setVisibility(View.INVISIBLE);     // on its way here
-        mark[0] = m;
-        r.addView(m, look.square(32, 0));
-        r.addView(look.title("Recomp", 23), look.after(12));
+        r.addView(m, look.square(46, 0));
+        TextView name = look.title("Recomp", 23);
+        r.addView(name, look.after(12));
         TextView ds = look.title("DS", 23);
-        ds.setTextColor(look.accent);
+        ds.setTextColor(look.violet);
         r.addView(ds);
+        mark[0] = m; mark[1] = name; mark[2] = ds;
+        if (intro != null) for (View v : mark) v.setVisibility(View.INVISIBLE);      // on their way here
         r.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         boolean broad = getResources().getConfiguration().screenWidthDp >= 560;
         int apart = broad ? 8 : 0;
@@ -288,8 +289,8 @@ public final class LibraryActivity extends Activity {
         LinearLayout l = look.column();
         l.setGravity(Gravity.CENTER_HORIZONTAL);
         ImageView v = icon == 0 ? new ImageView(this) : look.icon(icon, look.quiet);
-        if (icon == 0) v.setImageResource(R.drawable.mark);
-        l.addView(v, new LinearLayout.LayoutParams(look.dp(52), look.dp(52)));
+        if (icon == 0) v.setImageResource(R.drawable.logo);
+        l.addView(v, new LinearLayout.LayoutParams(look.dp(icon == 0 ? 84 : 52), look.dp(icon == 0 ? 84 : 52)));
         TextView t = look.title(title, 24), m = look.text(more, 15, look.quiet, false);
         t.setGravity(Gravity.CENTER); m.setGravity(Gravity.CENTER);
         m.setLineSpacing(look.dp(4), 1);
@@ -321,8 +322,8 @@ public final class LibraryActivity extends Activity {
 
     private LinearLayout filters() {
         LinearLayout r = look.row();
-        r.addView(look.pill("All", !favourites && search.isEmpty(), () -> { favourites = false; search = ""; change(); }));
-        r.addView(look.pill("Favourites", favourites, () -> { favourites = true; change(); }), look.after(6));
+        r.addView(look.filter("All", !favourites && search.isEmpty(), () -> { favourites = false; search = ""; change(); }));
+        r.addView(look.filter("Favourites", favourites, () -> { favourites = true; change(); }), look.after(6));
         if (!search.isEmpty()) { TextView t = look.pill(R.drawable.ic_x, search, true, () -> { search = ""; change(); }); look.oneLine(t); t.setMaxWidth(look.dp(180)); r.addView(t, look.after(6)); }
         return r;
     }
@@ -430,14 +431,14 @@ public final class LibraryActivity extends Activity {
         f.addView(foot, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         TextView kind = look.text(g.dsi ? "DSi" : "DS", 10.5f, 0xFFFFFFFF, true);
         kind.setPadding(look.dp(6), look.dp(3), look.dp(6), look.dp(3));
-        kind.setBackground(look.shape(0xA6303640, 6));
+        kind.setBackground(look.shape(0xB3302E38, 6));
         FrameLayout.LayoutParams k = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
         k.topMargin = k.leftMargin = look.dp(7);
         f.addView(kind, k);
         if (g.favourite) {
             ImageView s = look.icon(R.drawable.ic_star_full, Look.AMBER);
             s.setPadding(look.dp(5), look.dp(5), look.dp(5), look.dp(5));
-            s.setBackground(look.shape(0xB30E1116, 12));
+            s.setBackground(look.shape(0xB30F0E13, 12));
             FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(look.dp(24), look.dp(24), Gravity.TOP | Gravity.END);
             p.topMargin = p.rightMargin = look.dp(6);
             f.addView(s, p);
@@ -453,7 +454,7 @@ public final class LibraryActivity extends Activity {
     private View listRow(Game g) {
         LinearLayout r = look.row();
         r.setPadding(look.dp(10), look.dp(8), look.dp(18), look.dp(8));
-        r.setBackground(look.shape(look.dark ? 0xCC191E27 : 0xE6FFFFFF, 16));
+        r.setBackground(look.shape(look.dark ? 0xE619181F : 0xE6FFFFFF, 16));
         look.ring(r, 16, 1.008f, on -> { if (on) lit(g); });
         r.addView(picture(g, 9, 32), new LinearLayout.LayoutParams(Math.round(look.dp(46) / tall()), look.dp(46)));
         LinearLayout t = look.column();

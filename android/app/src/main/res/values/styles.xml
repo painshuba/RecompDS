@@ -3,7 +3,7 @@
     <style name="App" parent="AppBase" />
     <style name="AppBase" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/back</item>
-        <item name="android:colorAccent">#5FDDBE</item>
+        <item name="android:colorAccent">#70BA4B</item>
         <item name="android:windowAnimationStyle">@style/Motion</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
@@ -15,14 +15,14 @@
         <item name="android:activityCloseExitAnimation">@anim/page_out</item>
     </style>
     <style name="DialogDark" parent="android:Theme.Material.Dialog.Alert">
-        <item name="android:colorAccent">#5FDDBE</item>
-        <item name="android:colorBackgroundFloating">#1B2029</item>
+        <item name="android:colorAccent">#70BA4B</item>
+        <item name="android:colorBackgroundFloating">#1B1A21</item>
         <item name="android:dialogCornerRadius">22dp</item>
         <item name="android:backgroundDimAmount">0.6</item>
         <item name="android:windowAnimationStyle">@style/DialogMotion</item>
     </style>
     <style name="DialogLight" parent="android:Theme.Material.Light.Dialog.Alert">
-        <item name="android:colorAccent">#0B7A63</item>
+        <item name="android:colorAccent">#3A7A1F</item>
         <item name="android:colorBackgroundFloating">#FFFFFF</item>
         <item name="android:dialogCornerRadius">22dp</item>
         <item name="android:windowAnimationStyle">@style/DialogMotion</item>

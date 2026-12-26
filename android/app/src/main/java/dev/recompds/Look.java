@@ -19,17 +19,18 @@ import android.widget.TextView;
 final class Look {
     final Context c;
     final boolean dark;
-    final int back, card, raised, line, text, quiet, accent, onAccent, ring;
+    final int back, card, raised, line, text, quiet, accent, onAccent, ring, violet;      // violet: the DS in the name
     private final float density;
 
     Look(Context c, String theme) {
         this.c = c;
         density = c.getResources().getDisplayMetrics().density;
         dark = theme.equals("dark") || (!theme.equals("light") && (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_NO);
-        back = dark ? 0xFF0E1116 : 0xFFF2F4F8; card = dark ? 0xFF191E27 : 0xFFFFFFFF; raised = dark ? 0xFF272E3A : 0xFFE3E7EE; line = dark ? 0x14FFFFFF : 0x14000000;
-        text = dark ? 0xFFEEF1F6 : 0xFF141820; quiet = dark ? 0xFF9CA5B5 : 0xFF566072; accent = dark ? 0xFF5FDDBE : 0xFF0B7A63; onAccent = dark ? 0xFF06231C : 0xFFFFFFFF; ring = dark ? 0xFFF4F7FC : 0xFF1B2330;
+        back = dark ? 0xFF0F0E13 : 0xFFF4F3F7; card = dark ? 0xFF19181F : 0xFFFFFFFF; raised = dark ? 0xFF292731 : 0xFFE6E4EC; line = dark ? 0x14FFFFFF : 0x14000000;
+        violet = dark ? 0xFFA581F2 : 0xFF6B3FC4;
+        text = dark ? 0xFFF1F0F5 : 0xFF17161B; quiet = dark ? 0xFF9694A2 : 0xFF5E5B6A; accent = dark ? 0xFF70BA4B : 0xFF3A7A1F; onAccent = dark ? 0xFF0C1A05 : 0xFFFFFFFF; ring = dark ? 0xFFF6F5FA : 0xFF1E1C24;
     }
-    static final int AMBER = 0xFFF2B84B, RED = 0xFFF0716B;
+    static final int AMBER = 0xFFF2B84B, RED = 0xFFF0716B, FILTER = 0xFFE23B30;       // FILTER: which of the games are shown
 
     private static Typeface plain, medium, strong;
     /** 0 for running text, 1 for names and values, 2 for titles. */
@@ -126,6 +127,8 @@ final class Look {
         t.setOnClickListener(v -> tapped.run());
         return t;
     }
+    /** One of those that say which games are shown. */
+    TextView filter(String s, boolean chosen, Runnable tapped) { TextView t = pill(s, chosen, tapped); if (chosen) { t.setBackground(shape(FILTER, 19)); t.setTextColor(0xFFFFFFFF); } return t; }
     TextView pill(int icon, String s, boolean chosen, Runnable tapped) {
         TextView t = pill(s, chosen, tapped);
         android.graphics.drawable.Drawable d = drawable(icon, t.getCurrentTextColor());
@@ -150,7 +153,7 @@ final class Look {
         return v;
     }
     /** The same without a plate, for a row of them. */
-    ImageView sign(int icon, String what, Runnable tapped) { ImageView v = button(icon, what, tapped); v.setBackground(null); v.setImageDrawable(drawable(icon, dark ? 0xFFC6CDD9 : quiet)); return v; }
+    ImageView sign(int icon, String what, Runnable tapped) { ImageView v = button(icon, what, tapped); v.setBackground(null); v.setImageDrawable(drawable(icon, dark ? 0xFFC4C2CC : quiet)); return v; }
     LinearLayout.LayoutParams square(float side, float left) { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(side), dp(side)); p.leftMargin = dp(left); return p; }
 
     /** One line of a menu: a sign, what it does, and maybe more about it and something at its end. */
@@ -225,9 +228,9 @@ final class Look {
         ViewGroup all = (ViewGroup) ((android.app.Activity) c).getWindow().getDecorView();
         View old = all.findViewWithTag("say");
         if (old != null) all.removeView(old);
-        TextView t = text(s, 14, dark ? 0xFF141820 : 0xFFFFFFFF, true);
+        TextView t = text(s, 14, dark ? 0xFF17161B : 0xFFFFFFFF, true);
         t.setTag("say");
-        t.setBackground(shape(dark ? 0xFFEEF1F6 : 0xFF1F2733, 18));
+        t.setBackground(shape(dark ? 0xFFF1F0F5 : 0xFF24222B, 18));
         t.setPadding(dp(18), dp(11), dp(18), dp(11));
         t.setMaxWidth(dp(460));
         t.setElevation(dp(12));

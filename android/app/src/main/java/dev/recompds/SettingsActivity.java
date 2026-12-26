@@ -13,7 +13,7 @@ import java.io.OutputStream;
 
 /** The settings of the app, or with "dir" of one game; with "cheats" the game's codes. */
 public final class SettingsActivity extends Activity {
-    private static final int FOLDER = 1, BACKUP = 2, RESTORE = 3, ACCESS = 4, PLACE = 5, SHADER = 6;
+    private static final int FOLDER = 1, BACKUP = 2, RESTORE = 3, ACCESS = 4, PLACE = 5, SHADER = 6, HELLO = 7, TAP = 8;
     static final int RESULT_FOLDER = RESULT_FIRST_USER;
 
     private Settings all;
@@ -45,6 +45,14 @@ public final class SettingsActivity extends Activity {
         switch (what) {
             case "place": place(); break;
             case "shader": pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), SHADER); break;
+            case "hello": case "tap": {
+                boolean tap = what.equals("tap");
+                File own = Tune.file(this, tap ? Tune.TAP : Tune.HELLO);
+                new Sheet(new Look(this, theme), tap ? "Tap sound" : "Opening sound", null, null).choice(new String[]{tap ? "The app's pop" : "The app's chime", "Choose a file of yours"}, own.isFile() ? 1 : 0, i -> {
+                    if (i == 0) { own.delete(); show("General"); }
+                    else pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"), tap ? TAP : HELLO);
+                }).show();
+                break; }
             case "folder": pick(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), FOLDER); break;
             case "backup": pick(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE, "RecompDS-backup.zip"), BACKUP); break;
             case "restore": pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), RESTORE); break;
@@ -155,11 +163,14 @@ public final class SettingsActivity extends Activity {
                     if (!text.contains("mainImage") && !text.matches("(?s).*\\bvec3\\s+effect\\s*\\(.*")) throw new IOException("it has neither mainImage nor vec3 effect(vec2 uv)");
                     java.nio.file.Files.write(Settings.ownEffectFile(this).toPath(), b.toByteArray());
                     m = "Kept. Choose it under Graphics, Screen shader.";
+                } else if (request == HELLO || request == TAP) {
+                    try (android.os.ParcelFileDescriptor in = getContentResolver().openFileDescriptor(u, "r")) { if (in == null) throw new IOException("the file cannot be opened"); Tune.keep(in.getFileDescriptor(), Tune.file(this, request == TAP ? Tune.TAP : Tune.HELLO)); }
+                    m = "Kept. It plays when the app opens.";
                 } else if (request == BACKUP) { try (OutputStream out = getContentResolver().openOutputStream(u, "wt")) { Game.backup(this, out); } m = "Backed up."; }
                 else { int n; try (InputStream in = getContentResolver().openInputStream(u)) { n = Game.restore(this, in); } m = "Restored " + n + (n == 1 ? " game's" : " games'") + " saves and settings."; }
             } catch (IOException | RuntimeException e) { m = "That did not work: " + e.getMessage(); }
             String s = m;
-            runOnUiThread(() -> { say(s); if (!isDestroyed()) { all.load(); show("Data"); } });
+            runOnUiThread(() -> { say(s); if (!isDestroyed()) { all.load(); show(request == HELLO || request == TAP ? "General" : "Data"); } });
         }).start();
     }
 }

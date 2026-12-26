@@ -16,7 +16,7 @@ final class LoadingBar extends View {
         paint.setColor(0x26FFFFFF);
         c.drawRoundRect(0, 0, w, h, r, r, paint);
         float a = Math.max(0, w * (e * 1.4f - .4f)), b = Math.min(w, w * e * 1.4f);
-        paint.setColor(0xFF5FDDBE);
+        paint.setColor(0xFF70BA4B);
         if (b > a) c.drawRoundRect(a, 0, Math.max(b, a + h), h, r, r, paint);
         postInvalidateOnAnimation();
     }

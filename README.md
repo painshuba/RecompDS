@@ -40,7 +40,7 @@ Missed addresses are remembered and compiled at the next start.
 
 ## The library
 
-The app opens with a short animation, which a touch or any button skips; **Settings > General > Opening animation** turns it off.
+The app opens with a short animation, which a touch or any button skips; **Settings > General > Opening animation** turns it off. **Opening sound** and **Tap sound** next to it take a sound file of your own.
 
 Cards show box art, the last thing that was on a game's screen, or a picture you choose. Box art comes from [GameTDB](https://www.gametdb.com), asked for once a game by
 the four-letter code in its header; nothing else is sent, and with another choice under **Settings > General > Game cards show** the app never goes online. The games played last are in a row on top; all of them below it can be searched, sorted
@@ -184,6 +184,8 @@ against LLVM's assembler, overlays, save chips, save states and rewind, cheat co
 runs in a simulator (`tests/a64sim.c`); on an ARM64 machine it runs directly.
 
 ## Credits
+
+The tap in the opening animation is "Bubble Pop 06" by Universfield.
 
 `runtime/` and `tests/rom/` come from [dsnative](https://github.com/owenqyzhang/dsnative) (MIT, see LICENSE.dsnative) with changes:
 the entry points for compiled code, longer overlay checks, and save chip detection. `rom.c` and `discover.c` follow its Python tools.

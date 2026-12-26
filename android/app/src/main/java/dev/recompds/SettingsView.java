@@ -162,7 +162,7 @@ final class SettingsView extends LinearLayout {
         void show() {
             Settings s = values(i);
             boolean own = s == game && s.has(i.key);
-            String n = own ? "Changed for this game. Hold to go back to your usual setting." : i.key.equals("place") ? s.get("place").isEmpty() ? "Inside the app. Compiled code, saves, states and the games' copies." : s.get("place") : i.note;
+            String n = own ? "Changed for this game. Hold to go back to your usual setting." : i.key.equals("place") ? s.get("place").isEmpty() ? "Inside the app. Compiled code, saves, states and the games' copies." : s.get("place") : i.key.equals("hello") || i.key.equals("tap") ? Tune.file(look.c, i.key.equals("tap") ? Tune.TAP : Tune.HELLO).isFile() ? "Your own. It stays on this device." : i.key.equals("tap") ? "When the stylus taps: the app's pop, or a file of yours." : "With the name: the app's chime, or a file of yours." : i.note;
             note.setText(n);
             note.setTextColor(own ? look.accent : look.quiet);
             note.setVisibility(n.isEmpty() ? GONE : VISIBLE);

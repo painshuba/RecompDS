@@ -90,7 +90,7 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
         screens.setGravity(Gravity.CENTER);
         root.addView(screens, new FrameLayout.LayoutParams(-1, -1));
         status = look.text("", 13, Color.WHITE, true);
-        status.setBackground(look.shape(0xA60E1116, 14));
+        status.setBackground(look.shape(0xA60F0E13, 14));
         status.setPadding(look.dp(12), look.dp(7), look.dp(12), look.dp(7));
         status.setVisibility(View.GONE);         // nothing over the picture that needn't be
         FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
@@ -501,17 +501,17 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
         open(menuPage());
     }
 
-    private LinearLayout sheet() { LinearLayout l = look.column(); l.setBackgroundColor(look.dark ? 0xF50E1116 : 0xF7F2F4F8); return l; }
+    private LinearLayout sheet() { LinearLayout l = look.column(); l.setBackgroundColor(look.dark ? 0xF50F0E13 : 0xF7F4F3F7); return l; }
 
     /** At the side, so that the game stays in sight. */
     private View menuPage() {
         boolean broad = getResources().getConfiguration().screenWidthDp >= 560;
         FrameLayout page = new FrameLayout(this);
-        page.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xE6080A0E, 0x8C080A0E, 0x59080A0E}));
+        page.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xE6080709, 0x8C080709, 0x59080709}));
         page.setOnClickListener(v -> back());
         LinearLayout panel = look.column();
         panel.setTag("panel");
-        panel.setBackground(look.shape(look.dark ? 0xF7171C24 : 0xFAFFFFFF, 24));
+        panel.setBackground(look.shape(look.dark ? 0xF717161C : 0xFAFFFFFF, 24));
         panel.setClickable(true); panel.setFocusable(false);
 
         LinearLayout head = look.row();
@@ -567,7 +567,7 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
         if (broad) {
             LinearLayout h = new Look(this, "dark").hints("A", "Choose", "B", "Back to the game");
             h.setPadding(look.dp(12), look.dp(8), look.dp(16), look.dp(8));
-            h.setBackground(look.shape(0xCC0E1116, 18));
+            h.setBackground(look.shape(0xCC0F0E13, 18));
             FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
             hp.rightMargin = hp.bottomMargin = look.dp(14);
             page.addView(h, hp);

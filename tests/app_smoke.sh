@@ -23,6 +23,10 @@ adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell cmd uimode night yes
 adb shell settings put global animator_duration_scale 1        # else the opening animation is left out
 adb install -r "$1" || exit 1
+# a sound of the player's own, as Settings keeps it
+adb push android/app/src/main/res/raw/hello.ogg /data/local/tmp/in.ogg > /dev/null
+adb shell "CLASSPATH=\$(pm path $P | head -1 | cut -d: -f2) app_process / $P.Tune /data/local/tmp/in.ogg /data/local/tmp/out.wav" 2>&1 | tail -3
+n=$(adb shell stat -c %s /data/local/tmp/out.wav | tr -d '\r'); if [ "${n:-0}" -gt 300000 ]; then echo "ok   own sound, $n bytes"; else echo "FAILED own sound: $n"; bad=1; fi
 adb logcat -c
 adb shell am start -W -n $P/.LibraryActivity; look empty LibraryActivity 5
 adb shell am force-stop $P
@@ -33,7 +37,7 @@ for i in 0 1 2 3 4 5 6; do
     adb shell "echo name=Test $i > $D/mine.txt; echo last=17000000000$i > $D/played.txt; echo seconds=${i}000 >> $D/played.txt"
 done
 adb shell "chown -R $U:$U /data/data/$P/files; restorecon -R /data/data/$P"
-adb shell am start -W -n $P/.LibraryActivity; look library LibraryActivity 5
+adb shell am start -W -n $P/.LibraryActivity; look library LibraryActivity 10
 key 22; look card LibraryActivity
 key 99; look options LibraryActivity
 key 4 100; look favourite LibraryActivity 1

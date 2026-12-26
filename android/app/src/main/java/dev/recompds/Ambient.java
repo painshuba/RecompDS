@@ -18,7 +18,7 @@ final class Ambient extends FrameLayout {
         int b = look.back & 0xFFFFFF;
         setBackgroundColor(look.back);
         // the page's colour over it, more of it further down, so that words are easy to read on any picture
-        setForeground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, look.dark ? new int[]{0x90000000 | b, 0xC8000000 | b, 0xF4000000 | b} : new int[]{0xA8000000 | b, 0xD8000000 | b, 0xF8000000 | b}));
+        setForeground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, look.dark ? new int[]{0xE8000000 | b, 0xF6000000 | b, 0xFF000000 | b} : new int[]{0xA8000000 | b, 0xD8000000 | b, 0xF8000000 | b}));
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
     }
 
