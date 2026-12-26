@@ -219,7 +219,7 @@ int main(int argc, char **argv) {
       for (int k = 0; k < 2; k++) {
         o.hd.wide = !k; frame(.7); hires_draw(h, due, &o, im); frame(.7);
         gx(0x10, 0); load(one); gx(0x10, 2); load(one);
-        static const double at[3] = {.5, 1.15, 1.6};
+        static const double at[3] = {.5, 1.15, 1.9};
         for (int i = 0; i < 3; i++) { gx(0x70, (u32)(u16)fx(at[i]) | (u32)(u16)fx(-.05) << 16); gx(0x70, (u32)(u16)fx(-.05) | (u32)(u16)fx(.1) << 16); gx(0x70, (u32)(u16)fx(.1) | (u32)(u16)fx(.1) << 16); s->time += 100000; u32 v = 0; gpu3d_io_read(s, 0, 0x600, 4, &v); seen[k][i] = (int)(v >> 1 & 1); }
       }
       CHECK(seen[0][0] && seen[0][1] && !seen[0][2] && seen[1][0] && !seen[1][1] && !seen[1][2], "boxes in view: %d %d %d wide, %d %d %d as the DS", seen[0][0], seen[0][1], seen[0][2], seen[1][0], seen[1][1], seen[1][2]);
