@@ -181,7 +181,7 @@ static const char fs_screen[] = HEAD
 "  bool far=k.x<0||k.x>=352*int(q);k=clamp(k,ivec2(0),ivec2(352,192)*int(q)-1);\n"
 "  if(q>1.){uint j=texelFetch(idx,k,0).r;k=ivec2(int(j&511u),int(j>>9));}uvec2 R=texelFetch(rec,k,0).xy;\n"
 /* further out than the 2D is known the 3D goes on alone */
-"  if(far&&has3==1)R.y&=0xFF00FFFFu;\n"
+"  if(far&&has3==1&&((R.y>>16)&255u)<3u)R.y&=0xFF00FFFFu;\n"
 /* some games hide the outermost column of the 3D, which is seen on no DS but would be a black line in the middle of this picture */
 "  else if(ext.x>128.&&k.x>47&&k.x<304&&(k.x<51||k.x>300)&&has3==1&&(R.y&0xFF00FFu)==0x30005u){uvec2 J=texelFetch(rec,ivec2(k.x<176?k.x+5:k.x-5,k.y),0).xy;if((J.y>>16&255u)==0u)R=J;}\n"
 "  s+=show(R,H,t)*m;}\n"
@@ -1060,10 +1060,8 @@ int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) 
     if (ex <= 128) { if (pic[screen].ex > 128) memset(pic[screen].beside, 0, sizeof pic[screen].beside); pic[screen].stretch = 0; }
     else if (!pic[screen].there || pic[screen].at != n->frame || pic[screen].ex != ex) {
         int three = sides(n, e, screen, is3d && t3);
-        float x = side_read(n, e, screen, three | was[screen].now << 1, pic[screen].beside);
-        if (ex > 128 + SIDE + 2 && !three) x = 1;           /* a display that is wider still */
-        if (x != pic[screen].stretch) pic[screen].there = 0;
-        pic[screen].stretch = x; pic[screen].at = n->frame;
+        side_read(n, e, screen, three | was[screen].now << 1, pic[screen].beside);
+        pic[screen].stretch = 0; pic[screen].at = n->frame;         /* the picture keeps its shape, always */
     }
     int news = notes(n, e, S, pic[screen].beside);
     /* a screen where nothing has changed keeps its picture */

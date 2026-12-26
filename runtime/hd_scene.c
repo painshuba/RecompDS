@@ -31,11 +31,96 @@ static int goes_round(const GeoPoly *p, GeoVtx *v, HdTex *t, float ext) {
     for (int k = 0; k < 4; k++) { v[k].x = (s32)((float)v[k].x * by); v[k].s += (s32)((float)ds[k] * more); v[k].t += (s32)((float)dt[k] * more); }
     return 1;
 }
+/* A sky or a wall made of a few pieces side by side, hung up so that it just fills the DS's screen: its own borders lie outside at the left and at the right, all the
+ * way down, and inside the display. Its outermost pieces reach further, in their plane and with their picture going on, if that repeats. A border on one side
+ * alone is where a thing ends, and stays. */
+typedef struct { u16 poly; u8 a, b, side; } Border;     /* the corners at the border; the ones they are measured from are their other neighbours */
+static int alike(const GeoPoly *a, const GeoPoly *b) { return a->mtx == b->mtx && a->attr == b->attr && a->proj == b->proj; }
+static void hung_sheets(Geo *g, float ext) {
+    enum { MANY = 64 }; static Border e[MANY]; int n = 0;
+    const float far = (ext + 2) / 128;
+    for (u32 i = 0; i < g->npoly; i++) {
+        const GeoPoly *p = &g->poly[i]; const s32 *P = g->proj[p->proj]; const GeoVtx *v = &g->vtx[p->first];
+        if (p->n != 4 || p->hidden || p->wide || (p->viewport & 0xFF) || (p->viewport >> 16 & 0xFF) != 255 || abs(P[3]) + abs(P[7]) + abs(P[11]) <= 2) continue;
+        int out[2] = {0, 0}, in = 0;
+        for (int k = 0; k < 4; k++) { if (v[k].w <= 64) { in = -9; break; } if (v[k].x < -v[k].w) out[0] |= 1 << k; else if (v[k].x > v[k].w) out[1] |= 1 << k; else in++; }
+        if (in < 0) continue;
+        for (int c = 0; c < 2; c++) for (int k = 0; k < 4; k++) {
+            const int a = k, b = (k + 1) & 3, a1 = (k + 3) & 3, b1 = (k + 2) & 3;
+            if (out[c] != (1 << a | 1 << b) || (c ? v[a1].x > v[a].x : v[a1].x < v[a].x)) continue;
+            const float xa = fabsf((float)v[a].x / (float)v[a].w), xb = fabsf((float)v[b].x / (float)v[b].w);
+            if (xa > far && xb > far) continue;
+            /* there is more of the picture where it repeats, or where it is one colour that way */
+            const s32 ds = v[a].s - v[a1].s, dt = v[a].t - v[a1].t;
+            if ((p->tex >> 26 & 7) && ((ds && !(p->tex >> 16 & 1)) || (dt && !(p->tex >> 17 & 1)))) continue;
+            if (n == MANY) return;          /* no sheet: a landscape */
+            e[n++] = (Border){(u16)i, (u8)a, (u8)b, (u8)c};
+        }
+    }
+    static u8 done[MANY]; memset(done, 0, sizeof done);
+    for (int i = 0; i < n; i++) if (!done[i]) {
+        const GeoPoly *of = &g->poly[e[i].poly]; float high[2] = {0, 0}, most = 0; int ends = 1;
+        for (int j = i; j < n; j++) if (alike(&g->poly[e[j].poly], of)) {
+            done[j] = 1;
+            const GeoPoly *p = &g->poly[e[j].poly]; const GeoVtx *v = &g->vtx[p->first], *q[2] = {&v[e[j].a], &v[e[j].b]}, *r[2] = {&v[(e[j].a + 3) & 3], &v[(e[j].b + 1) & 3]};
+            float y[2];
+            for (int k = 0; k < 2; k++) {
+                const float to = e[j].side ? far : -far, dx = (float)(q[k]->x - r[k]->x), dw = (float)(q[k]->w - r[k]->w), under = dx - to * dw;
+                const float m = (to * (float)q[k]->w - (float)q[k]->x) / under;
+                if (!(under * to > 0) || m > 3 || (float)q[k]->w + m * dw < 64) ends = 0;
+                most = fmaxf(most, m);
+                y[k] = 96 - 96.f * (float)q[k]->y / (float)q[k]->w; y[k] = fminf(192, fmaxf(0, y[k]));
+            }
+            high[e[j].side] += fabsf(y[1] - y[0]);
+        }
+        if (!ends || most <= 0 || high[0] < 180 || high[1] < 180 || high[0] > 200 || high[1] > 200) continue;
+        /* does anything else of it go on there? */
+        for (int j = i; j < n && ends; j++) if (alike(&g->poly[e[j].poly], of)) {
+            const GeoVtx *v = &g->vtx[g->poly[e[j].poly].first], *a = &v[e[j].a], *b = &v[e[j].b];
+            for (u32 k = 0; k < g->npoly && ends; k++) {
+                const GeoPoly *p = &g->poly[k]; int hit = 0;
+                if (k == e[j].poly || !alike(p, of) || p->hidden) continue;
+                for (int c = 0; c < p->n; c++) { const GeoVtx *u = &g->vtx[p->first + c]; hit += (u->x == a->x && u->y == a->y && u->w == a->w) || (u->x == b->x && u->y == b->y && u->w == b->w); }
+                ends = hit < 2;
+            }
+        }
+        for (int j = i; j < n && ends; j++) if (alike(&g->poly[e[j].poly], of)) {
+            GeoVtx *v = &g->vtx[g->poly[e[j].poly].first];
+            for (int k = 0; k < 2; k++) {
+                GeoVtx *q = &v[k ? e[j].b : e[j].a]; const GeoVtx *r = &v[k ? (e[j].b + 1) & 3 : (e[j].a + 3) & 3];
+#define ON(c) q->c += (s32)((float)(q->c - r->c) * most)
+                ON(x); ON(y); ON(z); ON(w); ON(s); ON(t);
+#undef ON
+            }
+        }
+    }
+}
+/* two pieces beside polygon i, right after it, that show nothing but the colours along its left and its right edge */
+static int wings(Geo *g, u32 i, float ext) {
+    if (g->npoly + 2 > GEO_POLYS || g->nvtx + 8 > GEO_VERTS) return 0;
+    const GeoVtx *v = &g->vtx[g->poly[i].first]; GeoVtx o[8]; int n = 0;
+    for (int k = 0; k < 4 && n < 8; k++) {
+        const int a = k, b = (k + 1) & 3; if ((v[a].x > 0) != (v[b].x > 0)) continue;
+        const int of[4] = {b, a, a, b}, from[4] = {(b + 1) & 3, (a + 3) & 3, (a + 3) & 3, (b + 1) & 3};      /* round the other way than along its edge, so that it faces the same side */
+        for (int c = 0; c < 4; c++) {
+            GeoVtx q = v[of[c]]; const GeoVtx *f = &v[from[c]];
+            q.s += (f->s > q.s) * 8 - (f->s < q.s) * 8; q.t += (f->t > q.t) * 8 - (f->t < q.t) * 8;           /* the middle of the outermost texel */
+            if (c > 1) q.x = (s32)((float)q.x * (ext + 2) / 128);
+            o[n++] = q;
+        }
+    }
+    if (n != 8) return 0;
+    memmove(&g->poly[i + 3], &g->poly[i + 1], (g->npoly - i - 1) * sizeof *g->poly); memmove(&g->tex[i + 3], &g->tex[i + 1], (g->npoly - i - 1) * sizeof *g->tex);
+    for (u32 k = 1; k < 3; k++) { g->poly[i + k] = g->poly[i]; g->poly[i + k].first = (u16)(g->nvtx + (k - 1) * 4); g->poly[i + k].wide = 1; g->tex[i + k] = g->tex[i]; }
+    memcpy(&g->vtx[g->nvtx], o, sizeof o); g->nvtx += 8; g->npoly += 2;
+    return 1;
+}
 /* What a game lays flat over its whole screen to darken it, to blend from one scene to the next or as black bars above and below ends at the DS's edges.
  * Where it looks the same all along each line it goes on to the display's. A picture in one piece before a view that goes on (mist, a frame to look through)
- * is stretched, and the view is not. Any other picture is left alone: see sides() in hd_gl.c. */
+ * keeps its shape, and the colours at its edges go on beside it. Any other picture is left alone: see sides() in hd_gl.c. */
 void scene_sheets(Geo *g, float ext) {
     if (ext < 131) return;
+    hung_sheets(g, ext);
     int beyond[2] = {0, 0};
     for (u32 i = 0; i < g->npoly; i++) {
         const GeoPoly *p = &g->poly[i]; const s32 *P = g->proj[p->proj];
@@ -60,6 +145,7 @@ void scene_sheets(Geo *g, float ext) {
         const int l = low[0] > top[0], o = low[1] > top[1];
         if (!bad && l && o && p->n == 4 && goes_round(p, v, g->tex[i], ext)) { p->wide = 1; continue; }
         if (bad || !(l || o) || !((view && l && o && p->n == 4) || (plain && even(g->tex[i])))) continue;
+        if (!(plain && even(g->tex[i]))) { if (wings(g, i, ext)) { p->wide = 1; i += 2; } continue; }
         for (int k = 0; k < p->n; k++) if (abs(abs(v[k].x) - w) <= w / 50 + 1) v[k].x = (s32)((float)v[k].x * (ext + 2) / 128);
         p->wide = 1;
     }

@@ -205,6 +205,32 @@ static int irq_wake(Cpu *c) { Nds *s = SYS(c); int k = CPU_OF(c); return (s->ie[
 /* ---- DMA ---------------------------------------------------------------------- */
 static int dma_timing(int cpu, u32 cnt) { return cpu == 0 ? (cnt >> 27) & 7 : (cnt >> 28) & 3; }
 
+/* The tightly coupled memories belong to the ARM9 alone and DMA goes by the bus: it meets what lies under them, which is main memory below the usual
+ * place of the DTCM and nothing at address 0, where games do copy to when a pointer was never set (it must not wipe the code in the ITCM). */
+static int dma_meets_tcm(const Cpu *c, u32 a, s32 step, u32 n) {
+    const u32 b = a + (u32)step * (n - 1), lo = step < 0 ? b : a, hi = (step < 0 ? a : b) + 3;
+    if ((c->cp15_ctrl & (1u << 18)) && lo < 0x02000000u) return 1;
+    const u32 base = c->cp15_dtcm & 0xFFFFF000u;
+    u32 size = 512u << ((c->cp15_dtcm >> 1) & 0x1F); if (size < 0x4000) size = 0x4000;
+    return (c->cp15_ctrl & (1u << 16)) && hi >= base && lo - base < size + (hi - lo);
+}
+static u8 *dma_under_tcm(Nds *s, Cpu *c, u32 a, int *tcm) {
+    const u8 *p = a < 0x10000000u ? c->rp[a >> PAGE_SHIFT] : 0;
+    *tcm = p && ((p >= s->itcm && p < s->itcm + sizeof s->itcm) || (p >= s->dtcm && p < s->dtcm + sizeof s->dtcm));
+    if (!*tcm) return 0;
+    if (a >> 24 == 2) return s->ram + (a & 0x3FFFFF);
+    if (a >> 24 == 3 && (s->wramcnt & 3) != 3) return s->swram + ((s->wramcnt & 3) == 0 ? a & 0x7FFF : (s->wramcnt & 3) == 1 ? 0x4000 | (a & 0x3FFF) : a & 0x3FFF);
+    return 0;
+}
+static void dma_unit_past_tcm(Nds *s, Cpu *c, u32 src, u32 dst, u32 unit) {
+    int tcm; u32 v = 0;
+    src &= ~(unit - 1); dst &= ~(unit - 1);
+    u8 *p = dma_under_tcm(s, c, src, &tcm);
+    if (p) memcpy(&v, p, unit); else if (!tcm) v = unit == 4 ? rd32(c, src) : rd16(c, src);
+    p = dma_under_tcm(s, c, dst, &tcm);
+    if (p) memcpy(p, &v, unit); else if (!tcm) { if (unit == 4) wr32(c, dst, v); else wr16(c, dst, v); }
+}
+
 static void dma_run(Nds *s, int cpu, int ch) {
     Dma *d = &s->dma[cpu][ch];
     Cpu *c = cpu ? &s->arm7 : &s->arm9;
@@ -218,8 +244,10 @@ static void dma_run(Nds *s, int cpu, int ch) {
     u32 n = d->icount;
     int gx = cpu == 0 && timing == 7;
     if (gx && n > GXFIFO_BURST) n = GXFIFO_BURST;      /* geometry FIFO mode moves 112 words a time */
+    const int past = cpu == 0 && (dma_meets_tcm(c, d->isrc, ss, n) || dma_meets_tcm(c, d->idst, ds, n));
     for (u32 i = 0; i < n; i++) {
-        if (word) wr32(c, d->idst, rd32(c, d->isrc));
+        if (past) dma_unit_past_tcm(s, c, d->isrc, d->idst, unit);
+        else if (word) wr32(c, d->idst, rd32(c, d->isrc));
         else wr16(c, d->idst, rd16(c, d->isrc));
         d->isrc += (u32)ss; d->idst += (u32)ds;
     }
