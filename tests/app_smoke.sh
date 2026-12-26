@@ -40,8 +40,8 @@ U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')
 # the opening: a few times without sounds, then with them, then with a picture of it
 opening() { adb shell am force-stop $P; adb shell "mkdir -p /data/data/$P/files; echo sound=$1 > /data/data/$P/files/settings.txt; echo intro=${2:-1} >> /data/data/$P/files/settings.txt; chown -R $U:$U /data/data/$P/files; restorecon -R /data/data/$P"; adb shell am start -W -n $P/.LibraryActivity > /dev/null; }
 adb root > /dev/null; sleep 2
-for h in "1500 7" "1500 6" "1500 5" "1500 3" "1500 0" "2200 0" "3500 0" "300 0" "500 0" "700 0" "820 0" "870 0" "4000 0" "4400 0" "4700 0" "5200 0" "-1 7" "-1 0" "-1 0" "-1 0"; do
-    adb shell "echo $h > /data/data/$P/files/hold.txt; chown $U:$U /data/data/$P/files/hold.txt"; opening 0; adb shell dumpsys gfxinfo $P reset > /dev/null; sleep 7
+for h in "1500 3" "1500 0" "920 0" "1830 0" "2200 0" "3500 0" "300 0" "700 0" "820 0" "4000 0" "4400 0" "4700 0" "5200 0" "-1 0" "-1 0" "-1 0" "1500 11" "1500 19"; do
+    adb shell "echo $h > /data/data/$P/files/hold.txt; chown $U:$U /data/data/$P/files/hold.txt"; opening 0; adb shell dumpsys gfxinfo $P reset > /dev/null; sleep 5
     alive || gone "held at $h" ""
     echo "ok   held at $h: $(adb shell dumpsys gfxinfo $P | tr -d '\r' | grep -E 'Total frames|50th|90th|gpu' | head -6 | tr '\n' ' ')"
 done

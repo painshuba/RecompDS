@@ -434,27 +434,37 @@ final class Intro extends View {
             if (k == 0) c.translate(x + s * (.02f + high * .75f), y + s * (.02f + high * .1f)); else c.translate(x + s * high * .55f, y - s * high * .75f);
             c.rotate(k == 0 ? 40 : 32);
             float l = LONG * s, r = WIDE * s / 2;
-            if (k == 0) { colour(0xFF000000, .28f * alpha * (1 - Math.min(1, high))); shaft(c, l, r); }
+            if (k == 0) { colour(0xFF000000, .28f * alpha * (1 - Math.min(1, high))); shaft(c, l, r, 0); }
             else {
-                colour(EDGE, alpha); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(s * .022f); shaft(c, l, r); paint.setStyle(Paint.Style.FILL);
+                if ((leave & 8) != 0) { colour(EDGE, alpha); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(s * .022f); shaft(c, l, r, 0); paint.setStyle(Paint.Style.FILL); } else if ((leave & 16) != 0) {
                 paint.setShader(new LinearGradient(-r, 0, r, 0, new int[]{0xFF2B2A32, 0xFF5B5966, STICK, 0xFF0C0B0E}, new float[]{0, .3f, .6f, 1}, Shader.TileMode.CLAMP));
-                paint.setAlpha(Math.round(255 * alpha)); shaft(c, l, r);
+                paint.setAlpha(Math.round(255 * alpha)); shaft(c, l, r, 0);
                 paint.setShader(null);
+                } else {
+                colour(EDGE, alpha); shaft(c, l, r, s * .011f);         // its bright edge: the same shape, a little larger
+                colour(STICK, alpha); shaft(c, l, r, 0);
+                for (int i = 0; i < SHEEN.length; i++) { colour(SHEEN[i], alpha); c.drawRect(r * (i * 2f / SHEEN.length - 1), -l * .984f, r, -l * .16f, paint); }     // the light along it
+                colour(SHEEN[3], alpha);                                 // and on the cone
+                path.rewind(); path.moveTo(-r * .55f, -l * .161f); path.lineTo(-r * .15f, -l * .161f); path.lineTo(-r * .08f, -l * .038f); path.lineTo(-r * .28f, -l * .038f); path.close(); c.drawPath(path, paint);
+                }
                 colour(EDGE, alpha); quad(c, -r * 1.15f, -l * .965f, -r * .75f, -l * .875f);        // the slit beside the clip
             }
             c.restoreToCount(id);
         }
     }
     /** Upright, its tip at 0, 0: a small nub, a cone, the shaft, and a head that is wider on one side, where the clip is. */
-    private void shaft(Canvas c, float l, float r) {
+    private void shaft(Canvas c, float l, float r, float e) {       // e: larger by this all around
+        float w = r + e;
         path.rewind();
-        path.moveTo(-r * .3f, -l * .008f); path.lineTo(-r * .12f, 0); path.lineTo(r * .12f, 0); path.lineTo(r * .3f, -l * .008f); path.lineTo(r * .3f, -l * .032f); path.lineTo(r * .52f, -l * .036f); path.lineTo(r, -l * .16f); path.lineTo(r, -l * .985f); path.lineTo(r * .75f, -l);
-        path.lineTo(-r * .9f, -l);
-        for (int i = 1; i <= 6; i++) { double a = Math.PI / 12 * i; path.lineTo(-r * (.9f + 1.7f * (float) Math.sin(a)), -l * (.945f + .055f * (float) Math.cos(a))); }
-        path.lineTo(-r * 2.6f, -l * .868f); path.lineTo(-r * 2.4f, -l * .86f); path.lineTo(-r, -l * .86f); path.lineTo(-r, -l * .16f); path.lineTo(-r * .52f, -l * .036f); path.lineTo(-r * .3f, -l * .032f);
+        path.moveTo(-r * .3f - e, -l * .008f + e * .5f); path.lineTo(-r * .12f - e * .6f, e); path.lineTo(r * .12f + e * .6f, e); path.lineTo(r * .3f + e, -l * .008f + e * .5f); path.lineTo(r * .3f + e, -l * .032f); path.lineTo(r * .52f + e, -l * .036f); path.lineTo(w, -l * .16f); path.lineTo(w, -l * .985f - e * .5f); path.lineTo(r * .75f + e * .5f, -l - e);
+        path.lineTo(-r * .9f, -l - e);
+        for (int i = 1; i <= 6; i++) { double a = Math.PI / 12 * i; path.lineTo(-r * .9f - (1.7f * r + e) * (float) Math.sin(a), -l * .945f - (.055f * l + e) * (float) Math.cos(a)); }
+        path.lineTo(-r * 2.6f - e, -l * .868f + e * .6f); path.lineTo(-r * 2.4f - e * .4f, -l * .86f + e); path.lineTo(-w, -l * .86f + e); path.lineTo(-w, -l * .16f); path.lineTo(-r * .52f - e, -l * .036f); path.lineTo(-r * .3f - e, -l * .032f);
         path.close();
         c.drawPath(path, paint);
     }
+    /** From the left edge of the shaft to the right one. */
+    private static final int[] SHEEN = {0xFF2F2E37, 0xFF3E3C47, 0xFF4E4C58, 0xFF595764, 0xFF464450, 0xFF312F39, 0xFF1F1E25, 0xFF17161B, 0xFF121116, 0xFF0D0C10};
     private void quad(Canvas c, float a, float b, float x, float y) { path.rewind(); path.moveTo(a, b); path.lineTo(x, b); path.lineTo(x, y); path.lineTo(a, y); path.close(); c.drawPath(path, paint); }
 
     /** The handheld becomes small, flies to its place, and on the way turns into the mark (res/drawable/mark.xml): the same shape, 32 wide, drawn for that size. */
