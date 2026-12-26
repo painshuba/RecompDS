@@ -6,7 +6,9 @@
  * here, shown, and then handed to it.
  * Reference: GBATEK, DS Video. */
 #include <stddef.h>
+#include <stdlib.h>
 #include "nds.h"
+#include "hd_hud.h"
 
 extern u8 *vram_extpal[4][4];
 
@@ -16,6 +18,7 @@ static inline u32 bgr555(u16 c) {
     return 0xFF000000u | (r << 16) | (g << 8) | b;
 }
 
+static inline u32 rd32v(const u8 *p) { u32 v; memcpy(&v, p, 4); return v; }
 static inline u16 rd16v(const u8 *p) { u16 v; memcpy(&v, p, 2); return v; }
 
 /* a layer line: colour | 0x8000 when opaque */
@@ -244,7 +247,7 @@ typedef struct {
 } ObjLine;
 
 /* Returns whether any sprite pixel is semi-transparent (blends with what is behind it). */
-static int objects(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, ObjLine *o, int from, int width) {      /* columns from `from` on */
+static int objects(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, ObjLine *o, int from, int width, const u32 *pick) {      /* columns from `from` on; pick: of these sprites only, a bit each, or NULL */
     const u8 *oam = s->oam + engine * 0x400;
     int map1d = (dispcnt >> 4) & 1;
     u32 bound = 32u << ((dispcnt >> 20) & 3);
@@ -261,7 +264,7 @@ static int objects(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, ObjL
         int mode = (a0 >> 10) & 3;
         if (mode == 2 && !(dispcnt & 0x8000)) continue;     /* OBJ window sprites need DISPCNT.15 */
         int shape = a0 >> 14, sz = a1 >> 14;
-        if (shape == 3) continue;
+        if (shape == 3 || (pick && !(pick[i >> 5] >> (i & 31) & 1))) continue;
         int w = obj_w[shape][sz], hh = obj_h[shape][sz];
         int bw = w, bh = hh;
         if (affine && (a0 & 0x200)) { bw *= 2; bh *= 2; }
@@ -413,6 +416,197 @@ static int hides_2d(const int *id_of, const int *pr_of, int n, const Layer *bgs,
     return any >> 15;
 }
 
+/* ---- a HUD's pieces, which go to the edges of a wider display ----
+ * Looked for as the first line is drawn, when the frame's sprites and maps are in place. */
+static struct {
+    int engine, any, sprites;       /* sprites: some of them go */
+    u32 lines[6], mixed[6], pick[4], rest[4];       /* the lines with something of it, and those with other sprites too; which sprites go, and the others */
+    int n; struct { s16 x0, x1, y0, y1; u8 bg; } land[HUD_PIECES];        /* what goes of the backgrounds */
+} hud;
+typedef struct { int en[4], type[4], prio[4]; } Shown;
+
+/* a tile without a pixel */
+static int blank(int engine, u32 off, int bpp8) {
+    const u8 *p = vptr(engine, 0, off); u64 v[8] = {0};
+    if (p) memcpy(v, p, bpp8 ? 64 : 32);
+    return !(v[0] | v[1] | v[2] | v[3] | v[4] | v[5] | v[6] | v[7]);
+}
+/* The islands of a text layer: tiles that touch, or have one empty one between them in a line. Returns how many pieces there are then. */
+static int islands(int engine, const u8 *io, u32 dispcnt, int bg, HudPiece *p, u8 *of, int n) {
+    const u16 cnt = rd16v(io + 8 + 2 * bg); const u32 h = rd16v(io + 0x10 + 4 * bg) & 0x1FF, v = rd16v(io + 0x12 + 4 * bg) & 0x1FF;
+    u32 charbase = ((cnt >> 2) & 15) * 0x4000u, scrbase = ((cnt >> 8) & 31) * 0x800u;
+    if (engine == 0) { charbase += ((dispcnt >> 24) & 7) * 0x10000u; scrbase += ((dispcnt >> 27) & 7) * 0x10000u; }
+    const int bpp8 = cnt >> 7 & 1, size = cnt >> 14, first = n;
+    u32 was = ~0u, wasnt = 0; u64 row[26];
+    for (int r = 0; r < 25; r++) {
+        const u32 my = (r + (v >> 3)) & (size & 2 ? 63 : 31); row[r] = 0;
+        for (int c = 0; c < 33; c++) {
+            const u32 mx = (c + (h >> 3)) & (size & 1 ? 63 : 31);
+            const u16 e = vhalf(0, engine, 0, scrbase + ((mx >> 5) + (my >> 5) * (size & 1 ? 2 : 1)) * 0x800 + (my & 31) * 64 + (mx & 31) * 2);
+            const u32 t = e & 0x3FF;
+            if (t != was) { was = t; wasnt = blank(engine, charbase + t * (bpp8 ? 64 : 32), bpp8); }
+            row[r] |= (u64)!wasnt << c;
+        }
+    }
+    row[25] = 0;
+    for (int r = 0; r < 25; r++) while (row[r]) {
+        u64 is[25] = {0}; int y0 = r, y1 = r;
+        is[r] = row[r] & -row[r];
+        for (int again = 1; again;) {
+            again = 0;
+            for (int y = y0; y <= y1; y++) {
+                u64 a = is[y] | (y ? is[y - 1] : 0) | (y < 24 ? is[y + 1] : 0);
+                a = (is[y] | a | a << 1 | a >> 1 | is[y] << 2 | is[y] >> 2) & row[y];
+                if (a != is[y]) { is[y] = a; again = 1; }
+            }
+            u64 a = is[y1] | is[y1] << 1 | is[y1] >> 1;
+            if (y1 < 24 && a & row[y1 + 1]) { y1++; is[y1] = a & row[y1]; again = 1; }
+            a = is[y0] | is[y0] << 1 | is[y0] >> 1;
+            if (y0 && a & row[y0 - 1]) { y0--; is[y0] = a & row[y0]; again = 1; }
+        }
+        u64 all = 0;
+        for (int y = y0; y <= y1; y++) { all |= is[y]; row[y] &= ~is[y]; }
+        const int c0 = __builtin_ctzll(all), c1 = 64 - __builtin_clzll(all);
+        if (n - first >= 32 || n >= HUD_PIECES) return first;          /* scattered all over: a pattern */
+        of[n] = (u8)bg;
+        p[n++] = (HudPiece){(s16)(c0 * 8 - (int)(h & 7)), (s16)(y0 * 8 - (int)(v & 7)), (s16)((c1 - c0) * 8), (s16)((y1 - y0 + 1) * 8), 1u << 31 | (u32)bg << 24 | ((c0 + (h >> 3)) & 63) << 8 | ((y0 + (v >> 3)) & 63), 0};
+    }
+    return n;
+}
+static void hud_find(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d, const Shown *L) {
+    static HudPiece p[HUD_PIECES]; static u8 of[HUD_PIECES], num[HUD_PIECES];
+    static struct { u16 h, v; } was[4];
+    HudScene c = {.frame = s->frame};
+    int world = 0;
+    hud.any = hud.n = hud.sprites = 0; hud.engine = engine;
+    if (!hires_hud(s->hi, engine, 0, &world)) return;
+    const u16 mb = rd16v(io + 0x6C), bld = rd16v(io + 0x50), ey = rd16v(io + 0x54) & 31;
+    c.dark = ((mb >> 14) == 1 || (mb >> 14) == 2) && (mb & 31) >= 13;
+    c.dark |= (bld >> 6 & 3) >= 2 && ey >= 13 && (bld & 0x10) && (bld & 0xF);
+    const int front = is3d ? L->prio[0] : 4;            /* behind the 3D nothing is a HUD's */
+    int n = 0, wide = 0, area = 0;
+    for (int i = 0; i < 4; i++) if (L->en[i] && !(is3d && i == 0) && !L->type[i]) {
+        const u16 h = rd16v(io + 0x10 + 4 * i) & 0x1FF, v = rd16v(io + 0x12 + 4 * i) & 0x1FF;
+        const int dx = abs((s16)((h - was[i].h) << 7) >> 7), dy = abs((s16)((v - was[i].v) << 7) >> 7);
+        c.moves |= dx + dy > 0 && dx < 24 && dy < 24; was[i].h = h; was[i].v = v;
+        if (rd16v(io + 8 + 2 * i) >> 14 && (h || v) && !(is3d && L->prio[i] < front)) wide = 1;        /* a map larger than the screen, seen from somewhere in it */
+    }
+    c.world = is3d && (world || wide);
+    if (dispcnt >> 12 & 1) for (int i = 0; i < 128 && n < HUD_PIECES; i++) {
+        const u16 a0 = rd16v(s->oam + engine * 0x400 + i * 8), a1 = rd16v(s->oam + engine * 0x400 + i * 8 + 2), a2 = rd16v(s->oam + engine * 0x400 + i * 8 + 4);
+        const int two = (a0 & 0x300) == 0x300;
+        if ((a0 & 0x300) == 0x200 || a0 >> 14 == 3 || ((a0 >> 10 & 3) == 2 ? !(dispcnt & 0x8000) : (a2 >> 10 & 3) > front)) continue;
+        const int w = obj_w[a0 >> 14][a1 >> 14] << two, h = obj_h[a0 >> 14][a1 >> 14] << two;
+        int x = a1 & 511, y = a0 & 255;
+        if (y >= SCREEN_H) { if (y + h <= 256) continue; y -= 256; }
+        if (x >= 256 + SIDE) x -= 512;
+        if (x + w <= -SIDE) continue;
+        of[n] = 4; num[n] = (u8)i; p[n++] = (HudPiece){(s16)x, (s16)y, (s16)w, (s16)h, 1u << 30 | (a2 & 0xF3FF) | (u32)(a0 >> 14) << 16 | (u32)(a1 >> 14) << 18 | (u32)(a0 >> 13 & 1) << 20 | (u32)((a0 >> 10 & 3) == 2) << 21, 0};
+        const int x0 = x < 0 ? 0 : x, x1 = x + w > 256 ? 256 : x + w;
+        if (x1 > x0 && (a0 >> 10 & 3) != 2) area += (x1 - x0) * h;
+    }
+    /* the layers before the 3D; where there is none, the first one, if it is mostly clear */
+    int best = 4;
+    for (int i = 0; i < 4; i++) if (L->en[i] && L->prio[i] < best) best = L->prio[i];
+    for (int i = 0; i < 4; i++) {
+        if (!L->en[i] || (is3d && i == 0)) continue;
+        if (is3d ? L->prio[i] >= front : L->prio[i] != best) continue;
+        /* a layer that is as it was needs no second look, but for one now and then: its tiles may be others */
+        static struct { u64 key; int in, left, right, n; HudPiece p[32]; } had[4];
+        const u16 cnt = rd16v(io + 8 + 2 * i); u64 key = 1469598103934665603ull ^ (s->frame >> 4) ^ (u64)engine << 40 ^ (u64)is3d << 41 ^ (u64)L->type[i] << 42 ^ (u64)cnt << 44;
+#define MIX(v) key = (key ^ (v)) * 0x9E3779B97F4A7C15ull, key ^= key >> 29
+        MIX(dispcnt); MIX(rd32v(io + 0x10 + 4 * i));
+        if (L->type[i]) for (int k = 0; k < 16; k += 4) MIX(rd32v(io + (i == 2 ? 0x20 : 0x30) + k));
+        else {
+            const u32 at = (cnt >> 8 & 31) * 0x800u + (engine ? 0 : (dispcnt >> 27 & 7) * 0x10000u), big = (cnt >> 14 & 1) + 1, v = rd16v(io + 0x12 + 4 * i) & 0x1FF;
+            for (u32 r = 0; r < 25; r++) { const u32 my = (r + (v >> 3)) & (cnt >> 15 ? 63 : 31);
+                for (u32 b = 0; b < big; b++) { const u8 *q = vptr(engine, 0, at + (b + (my >> 5) * big) * 0x800 + (my & 31) * 64); if (q) for (int k = 0; k < 64; k += 8) { u64 z; memcpy(&z, q + k, 8); MIX(z); } } }
+        }
+#undef MIX
+        int in = had[i].in, left = had[i].left, right = had[i].right; const int stale = had[i].key != key;
+        if (stale) {
+        Layer l; in = left = right = 0;
+        for (int y = 12; y < SCREEN_H; y += 24) { bg_line(s, engine, io, dispcnt, i, L->type[i], y, &l, 0, SCREEN_W); for (int x = 0; x < SCREEN_W; x += 4) in += l.px[x] >> 15; left += l.px[2] >> 15; right += l.px[SCREEN_W - 3] >> 15; }
+        had[i].in = in; had[i].left = left; had[i].right = right; had[i].n = 0;
+        if (!L->type[i] && in * 5 < 512 * 2) {
+            const int k = islands(engine, io, dispcnt, i, p, of, n);
+            had[i].n = k - n; memcpy(had[i].p, p + n, (size_t)(k - n) * sizeof *p);
+        }
+        had[i].key = key;
+        }
+        if (is3d && ((left > 2 && right > 2) || in * 5 > 512 * 2)) c.closed = 1;                /* a frame, a helmet, a page */
+        area += in * 96;
+        for (int k = 0; k < had[i].n && n < HUD_PIECES; k++) { of[n] = (u8)i; p[n++] = had[i].p[k]; if (is3d) c.closed |= had[i].p[k].w > 230; }     /* a bar from edge to edge, or the upper rim of a helmet */
+        if (!is3d) break;
+    }
+    c.closed |= area > SCREEN_W * SCREEN_H * 45 / 100;
+    hud_decide(p, n, &c);
+    memset(hud.lines, 0, sizeof hud.lines); memset(hud.pick, 0, sizeof hud.pick);
+    for (int i = 0; i < n; i++) if (p[i].to) {
+        hud.any = 1;
+        if (of[i] == 4) { hud.sprites = 1; hud.pick[num[i] >> 5] |= 1u << (num[i] & 31); }
+        else { hud.land[hud.n].x0 = p[i].x; hud.land[hud.n].x1 = (s16)(p[i].x + p[i].w); hud.land[hud.n].y0 = p[i].y; hud.land[hud.n].y1 = (s16)(p[i].y + p[i].h); hud.land[hud.n++].bg = of[i]; }
+        for (int y = p[i].y < 0 ? 0 : p[i].y; y < p[i].y + p[i].h && y < SCREEN_H; y++) hud.lines[y >> 5] |= 1u << (y & 31);
+    }
+    for (int i = 0; i < 4; i++) hud.rest[i] = ~hud.pick[i];
+    memset(hud.mixed, 0, sizeof hud.mixed);
+    if (hud.sprites) for (int i = 0; i < 128; i++) if (hud.rest[i >> 5] >> (i & 31) & 1) {
+        const u16 a0 = rd16v(s->oam + engine * 0x400 + i * 8), a1 = rd16v(s->oam + engine * 0x400 + i * 8 + 2);
+        if ((a0 & 0x300) == 0x200 || a0 >> 14 == 3) continue;
+        const int h = obj_h[a0 >> 14][a1 >> 14] << ((a0 & 0x300) == 0x300), y = a0 & 255;
+        if (y < SCREEN_H || y + h > 256) for (int k = 0; k < h; k++) { const int l = (y + k) & 255; if (l < SCREEN_H) hud.mixed[l >> 5] |= 1u << (l & 31); }
+    }
+}
+/* The notes of a line without what goes, and that by itself, as far as it can be seen where the DS has it. */
+static void hud_line(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, HdHud *U, HdRec *rec, const int *id_of, const int *pr_of, int n, const Layer *bgs, const ObjLine *obj, int objon, const u8 *wmask, u16 backdrop, int is3d, int blind, int any_semi) {
+    ObjLine rest, own; Layer left[4]; u8 land[4][SCREEN_W];
+    int cut = 0;
+    if (objon && hud.sprites && !(hud.mixed[line >> 5] >> (line & 31) & 1)) { own = *obj; memset(&rest, 0, sizeof rest); memset(rest.prio, 4, sizeof rest.prio); }
+    else if (objon && hud.sprites) { objects(s, engine, io, dispcnt, line, &rest, 0, SCREEN_W, hud.rest); objects(s, engine, io, dispcnt, line, &own, 0, SCREEN_W, hud.pick); }
+    for (int i = 0; i < hud.n; i++) if (line >= hud.land[i].y0 && line < hud.land[i].y1) {
+        const int b = hud.land[i].bg;
+        if (!(cut >> b & 1)) { left[b] = bgs[b]; memset(land[b], 0, SCREEN_W); cut |= 1 << b; }
+        for (int x = hud.land[i].x0 < 0 ? 0 : hud.land[i].x0; x < hud.land[i].x1 && x < SCREEN_W; x++) { left[b].px[x] = 0; land[b][x] = 1; }
+    }
+    if (cut) for (int b = 0; b < 4; b++) if (!(cut >> b & 1)) left[b] = bgs[b];
+    /* a window in the shape of sprites goes with them: a box that hides the 3D behind it */
+    u8 open[SCREEN_W], shut[SCREEN_W]; const u16 winout = rd16v(io + 0x4A); int holes = 0;
+    const u8 in = winout >> 8 & 0x3F, out = winout & 0x3F;
+    if (objon && hud.sprites && (dispcnt & 0x8000) && in != out) {
+        memcpy(open, wmask, sizeof open);
+        for (int x = 0; x < SCREEN_W; x++) { shut[x] = own.win[x] && !rest.win[x] && wmask[x] == in; holes |= shut[x]; if (shut[x]) open[x] = out; }
+        holes &= is3d && (out & 1) && !(in & 1);
+    }
+    notes(rec, id_of, pr_of, n, cut ? left : bgs, objon && hud.sprites ? &rest : obj, objon && hud.sprites && (dispcnt & 0x8000) && in != out ? open : wmask, backdrop, is3d, blind, any_semi);
+    U->on[line] = (u8)(1 + engine);
+    memset(U->px[line], 0, sizeof U->px[line]);
+    for (int k = 0; k < 2; k++) for (int i = 0; i < HUD_WIDE; i++) {
+        const int x = k ? SCREEN_W - HUD_WIDE + i : i;
+        if (!(objon && hud.sprites && own.col[x]) && !cut && !(holes && shut[x])) continue;
+        HdRec *o = &U->px[line][k][i];
+        for (int j = 0; j < n && o->pos3d < 2; j++) {
+            const int id = id_of[j];
+            if (id == 0 && is3d) break;
+            if (!(wmask[x] >> id & 1)) continue;
+            u16 v;
+            if (id == 4) {
+                if (obj->prio[x] != pr_of[j] || !((v = obj->col[x]) & 0x8000)) continue;
+                if (!hud.sprites || own.prio[x] != obj->prio[x] || own.col[x] != v) break;
+                if (!o->pos3d && obj->semi[x]) o->fl |= (u8)(obj->semi[x] == 2 ? HD_OBJALPHA | (obj->eva[x] - 1) << 4 : HD_SEMI);
+            } else {
+                if (!((v = bgs[id].px[x]) & 0x8000)) continue;
+                if (!(cut >> id & 1) || !land[id][x]) break;
+            }
+            if (!o->pos3d) { o->c1 = v & 0x7FFF; o->id1 = (u8)id; o->fl |= wmask[x] >> 5 & 1; } else { o->c2 = v & 0x7FFF; o->id2 = (u8)id; }
+            o->pos3d++;
+        }
+        if (holes && shut[x] && o->pos3d < 2) {
+            if (!o->pos3d) { o->c1 = backdrop; o->id1 = 5; }
+            o->c2 = backdrop; o->id2 = 5; o->pos3d = 2;
+        }
+    }
+}
+
 static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
     const u8 *io = s->io[0] + (engine ? 0x1000 : 0);
     u32 dispcnt; memcpy(&dispcnt, io, 4);
@@ -437,7 +631,7 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
     }
     ObjLine obj;
     int objon = (dispcnt >> 12) & 1, any_semi = 0;
-    if (objon) any_semi = objects(s, engine, io, dispcnt, line, &obj, 0, SCREEN_W);
+    if (objon) any_semi = objects(s, engine, io, dispcnt, line, &obj, 0, SCREEN_W, 0);
     /* windows: per pixel, which layers (bits 0-3 BG, 4 OBJ) and whether effects (5) are on there */
     u8 wmask[SCREEN_W], hdmask[SCREEN_W];
     HdSide *D = H ? hires_side(s->hi, engine, line) : 0;
@@ -478,6 +672,7 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
     if (eva > 16) eva = 16; if (evb > 16) evb = 16; if (ey > 16) ey = 16;
     int effect = (bldcnt >> 6) & 3;
     u16 backdrop = pal16(s, engine, 0);
+    if (D && line == 0 && !H->screen) { Shown L; for (int i = 0; i < 4; i++) { L.en[i] = en[i]; L.type[i] = types[i]; L.prio[i] = bgprio[i]; } hud_find(s, engine, io, dispcnt, is3d, &L); }
     /* the layers front to back: for each priority the sprites, then the backgrounds by number */
     int seq_id[8], seq_pr[8], nseq = 0;        /* up to four BGs, and a sprite entry for each priority */
     for (int pr = 0; pr < 4; pr++) {
@@ -511,7 +706,7 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
         for (int k = 0; k < 2; k++) {
             if (!objon || !obj.beyond) { memset(D->obj[k], 0, sizeof D->obj[k]); continue; }
             ObjLine o;
-            objects(s, engine, io, dispcnt, line, &o, k ? SCREEN_W : -SIDE, SIDE);
+            objects(s, engine, io, dispcnt, line, &o, k ? SCREEN_W : -SIDE, SIDE, hud.sprites ? hud.rest : 0);
             prios |= o.prios;
             memcpy(D->obj[k], o.col, SIDE * 2); memcpy(D->oprio[k], o.prio, SIDE); memcpy(D->osemi[k], o.semi, SIDE); memcpy(D->oeva[k], o.eva, SIDE);
         }
@@ -526,7 +721,13 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
         H->hofs = rd16v(io + 0x10) & 0x1FF; H->blind = (u8)blind;
         if (blind && !backed && hides_2d(seq_id, seq_pr, nseq, bgs, &obj, wmask)) { bg0_3d(s, io, line, &bgs[0], a3d); blind = 0; H->blind = 2; }
         if (!is3d && hires_hd_plain(s->hi, H->screen)) H->unnoted = 1;
-        else notes(rec, seq_id, seq_pr, nseq, bgs, &obj, D && winen ? hdmask : wmask, backdrop & 0x7FFF, is3d, blind, any_semi);
+        else {
+            const u8 *mask = D && winen ? hdmask : wmask;
+            int on = D && hud.any && hud.engine == engine && (hud.lines[line >> 5] >> (line & 31) & 1);
+            HdHud *U = on ? hires_hud(s->hi, engine, line, 0) : 0;
+            if (U) hud_line(s, engine, io, dispcnt, line, U, rec, seq_id, seq_pr, nseq, bgs, &obj, objon, mask, backdrop & 0x7FFF, is3d, blind, any_semi);
+            else notes(rec, seq_id, seq_pr, nseq, bgs, &obj, mask, backdrop & 0x7FFF, is3d, blind, any_semi);
+        }
         if (blind) { memset(line_px, 0, SCREEN_W * 2); return; }       /* nobody shows a line without its 3D */
     }
     HiLine hl;

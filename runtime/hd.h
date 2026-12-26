@@ -42,6 +42,13 @@ typedef struct {
     u16 obj[2][SIDE]; u8 oprio[2][SIDE], osemi[2][SIDE], oeva[2][SIDE];
 } HdSide;
 
+/* The pieces of the upper screen's picture that belong at the edges of a wider display (hd_hud.c): left out of its HdRecs, and kept here by where the DS has them. */
+#define HUD_WIDE 112            /* no piece that goes has more columns, and none lies further inside */
+typedef struct {
+    u8 on[192];                 /* 0: none on this line; else 1 + the engine */
+    HdRec px[192][2][HUD_WIDE]; /* the outermost columns at the left and at the right, from left to right. pos3d: how many layers of it are there: 0, 1 or 2; fl without HD_SOLID3D */
+} HdHud;
+
 enum { HD_TEX_ORIGINAL, HD_TEX_SMOOTH, HD_TEX_PAINTED };
 typedef struct {
     int scale;                  /* 1 to 4: 0.7, 1, 1.5 or 2 times the screen's own resolution */
@@ -52,6 +59,7 @@ typedef struct {
     int shadows;                /* cast by a sun */
     int round;                  /* curved models */
     int wide;                   /* the picture fills a screen wider than the DS's: with 3D, or where there is none a soft copy of itself */
+    int hud;                    /* there, counters and the like go from the DS's edges to the display's (the upper screen) */
     /* what a game's profile sets (hd_profile) */
     float sun[3];               /* towards the sun, as the camera sees it: right, up, towards the viewer */
     float crease;               /* the cosine of the sharpest bend that is still smoothed */

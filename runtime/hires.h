@@ -91,6 +91,7 @@ typedef struct {
 } HiLine;
 HdLine *hires_hd_line(Hires *h, int engine, int line, HdRec **rec);      /* for the remastered picture; NULL: not wanted */
 HdSide *hires_side(Hires *h, int engine, int line);        /* where what is beside the screen goes; NULL: not wanted */
+HdHud *hires_hud(Hires *h, int engine, int line, int *world);      /* where the HUD's pieces of that line go; NULL: they stay. world (or NULL): the 3D of this frame is a place, seen with a view */
 int hires_reach(Hires *h);                /* half the width of the view that is shown, in DS pixels: 128, or more in widescreen */
 int hires_hd_plain(Hires *h, int screen);       /* only what has 3D is remastered there */
 int hires_line(Hires *h, int line, HiLine *l);  /* 0: not wanted */

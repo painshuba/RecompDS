@@ -99,6 +99,8 @@ game's menu (or on a button of your choice), where it changes over at once for t
 - **Round off text and sprites.**
 - **Sun shadows**, **contact shading**, **rounder models**, and **widescreen**, a switch each. For wide screen on the large display in a game with its 3D on the
   bottom screen, such as Animal Crossing, swap the screens.
+- **HUD at the screen's edges**, for widescreen: counters, timers and the like near the corners of the DS's upper screen go out to the display's own. What is in the middle, wide or
+  part of the scene stays, and so does the lower screen, which is touched.
 
 Hold a game in the library, then *Create remastered file*, for one `.twinhd` with the game, the textures made so far, the picture settings and the save. It holds the
 game itself: keep it to yourself.

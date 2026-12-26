@@ -101,6 +101,7 @@ final class Settings {
         onOff("hdRound", true, true, "Rounder models", "");
         onOff("hdSoften", false, true, "Round off text and sprites", "");
         onOff("hdWide", true, true, "Widescreen", "Shows more of the game at the sides: its 3D, and levels, skies and patterns drawn in 2D. A video or a menu with nothing beside it keeps its shape, with plain sides. Not with “Whole pixels only”.");
+        onOff("hdHud", true, true, "HUD at the screen's edges", "In widescreen, counters, timers and the like near the old corners of the upper screen go out to the display's own.");
 
         section("Sound");
         onOff("sound", true, true, "Sound", "");
