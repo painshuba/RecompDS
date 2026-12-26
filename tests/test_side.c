@@ -45,6 +45,7 @@ static u16 level(int x, int y) { int h = 120 + (x / 40 * 29) % 50; return y > h 
 static u16 sky(int x, int y) { (void)x; return (u16)(0x8000 | (y / 12) << 10 | 0x100); }
 static u16 half(int x, int y) { return x < 264 ? (y > 130 ? 0x8210 + (x * 5 + y * 3) % 7 : 0) : 0; }
 static u16 box(int x, int y) { return y > 140 && y < 180 ? ((x > 60 && x < 90) ? 0xFFFF : 0x8421) : 0; }
+static u16 oneway(int x, int y) { return x < 256 || x > 440 ? screenful(x < 256 ? x : x - 512, y) : 0; }
 static u16 clouds(int x, int y) { int u = (x + y / 40 * 90) % 256; return u < 60 && y % 40 < 14 ? 0xFFFF : 0; }
 static u16 helmet(int x, int y) { return y > 140 && ((x >= 117 && x < 160) || (x >= 350 && x < 395)) ? (u16)(0x8000 | (y / 9 * 0x421)) : 0; }      /* seen from 128 on: 11 columns more on each side than the screen */
 static int filled; static u16 tape[512];
@@ -109,6 +110,7 @@ int main(void) {
     scene(); CHECK(show(screenful, 0, 0, 0, 0, 0) == 0 && count(5) == 0 && plain_sides(), "a full picture keeps its shape, with plain sides");
     scene(); CHECK(show(level, sky, 1, 1, 40, 0) == 0 && count(2) > 0 && count(1) > all / 8, "a level goes on at the sides");
     scene(); CHECK(show(half, sky, 1, 1, 0, 0) == 0, "a level whose next tiles are missing keeps its shape");
+    scene(); show(oneway, 0, 1, 0, 0, 0); CHECK(plain_sides(), "a picture that goes on at one side only has one side plain and the other not");
     scene(); for (int i = 0; i < 300; i++) { float f = show(level, sky, 1, 1, i, 0); CHECK(f == 0, "a level that scrolls changes its shape at %d", i); if (f) break; }
     scene(); show(box, sky, 0, 1, 0, 0);
     int text = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) text += out[y][x].c1 == 0x7FFF;

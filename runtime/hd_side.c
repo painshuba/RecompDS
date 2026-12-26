@@ -434,8 +434,11 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         float to = (float)mem[screen].stretched, step = .1f;
         mem[screen].to = mem[screen].to < to ? (mem[screen].to + step > to ? to : mem[screen].to + step) : (mem[screen].to - step < to ? to : mem[screen].to - step);
     }
-    /* a picture as large as the screen before the 3D: that is not to look out at its sides */
-    const int cover = three && !written_now && (mem[screen].covered && !fresh ? framed * 3 > all : framed * 5 > all * 3);
+    /* a picture as large as the screen before the 3D: that is not to look out at its sides. And where one side has nothing to show, the other does not either */
+    int none[2] = {0, 0};
+    for (int y = 0; y < SCREEN_H; y++) for (int k = 0; k < 2; k++) none[k] += open_[y][k * SIDE + SIDE / 4] && open_[y][k * SIDE + SIDE * 3 / 4];
+    const int least = mem[screen].covered && !fresh ? 3 : 2, bare_ = (none[0] > none[1] ? none[0] : none[1]) * least > SCREEN_H;
+    const int cover = !written_now && (bare_ || (three && (mem[screen].covered && !fresh ? framed * 3 > all : framed * 5 > all * 3)));
     if (fresh || cover == mem[screen].covered) { mem[screen].covered = cover; mem[screen].cturn = 0; }
     else if (++mem[screen].cturn > 4) { mem[screen].covered = cover; mem[screen].cturn = 0; }
     if (!now && !mem[screen].stretched) for (int k = 0; k < 2; k++) {
