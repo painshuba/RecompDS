@@ -287,6 +287,13 @@ static void branch(T *t, u32 a, int th) {
     jump_to(t, 0x14000000, t->epilogue);
 }
 
+/* A call. Through the dispatcher that is some fifty instructions and two jumps no processor foresees, so within a segment that is always in its place
+ * it goes straight there, as a jump does. The return goes through the dispatcher, which looks for interrupts then. */
+static void call_to(T *t, u32 a, int th) {
+    if (t->s->shared) { leave_to(t, a); return; }
+    write_back(t); branch(t, a, th);
+}
+
 /* ---- the interpreter runs one instruction ---- */
 /* goes_on: the block continues when control simply moves to the next instruction */
 static void step(T *t, u32 pc, u32 w, int goes_on) {
@@ -448,7 +455,7 @@ static void shift_reg(T *t, u32 kind, int v, int by) {
 
 /* ---- blocks of registers: LDM, STM, PUSH, POP ---- */
 static int block_ok(int arch, u32 rn, u32 list, int s, int wb, int l) {
-    if (!list || s || rn == 15 || __builtin_popcount(list) > 9) return 0;
+    if (!list || s || rn == 15 || __builtin_popcount((list | 1u << rn) & 0x7FFF) > 12) return 0;     /* each needs a place in the pool at once: push {r3-r11, lr} has 11 */
     if ((list >> rn & 1) && wb && (l || (arch < 5 && (int)rn != __builtin_ctz(list)))) return 0;
     return 1;
 }
@@ -691,7 +698,7 @@ static int arm_insn(T *t, u32 pc, const Ins *in) {
         if (!((op >= 2 && op <= 7) || op == 10 || op == 11)) k = K_STEP;
     }
     u32 regs = arm_regs(k, w);
-    if (cc < 14 && __builtin_popcount(regs) > 11) k = K_STEP;
+    if (cc < 14 && __builtin_popcount(regs) > 12) k = K_STEP;
     if (k == K_STEP) {
         int more = in->flow == FLOW_SEQ || in->flow == FLOW_SPLIT || (in->cond && in->flow != FLOW_STOP);
         step(t, pc, w, more);
@@ -706,7 +713,7 @@ static int arm_insn(T *t, u32 pc, const Ins *in) {
     int leaves = in->flow != FLOW_SEQ;
     if (cc == 14) {
         if (k == K_B) {
-            if (in->flow == FLOW_CALL) { konst(t, def(t, 14), pc + 4); leave_to(t, in->target); }
+            if (in->flow == FLOW_CALL) { konst(t, def(t, 14), pc + 4); call_to(t, in->target, 0); }
             else { write_back(t); branch(t, in->target, 0); }
             return 0;
         }
@@ -723,7 +730,7 @@ static int arm_insn(T *t, u32 pc, const Ins *in) {
     u32 hf = t->hf;
     t->in_cond = 1;
     if (k == K_B) {
-        if (in->flow == FLOW_CALL) { konst(t, def(t, 14), pc + 4); leave_to(t, in->target); }
+        if (in->flow == FLOW_CALL) { konst(t, def(t, 14), pc + 4); call_to(t, in->target, 0); }
         else branch(t, in->target, 0);
     } else {
         arm_body(t, k, pc, w);
@@ -889,8 +896,7 @@ static int thumb_insn(T *t, u32 pc, const Ins *in) {
         if (in->flow == FLOW_JUMP) { write_back(t); branch(t, in->target, 1); return 0; }
         if (in->pair) {
             konst(t, def(t, 14), (pc + 4) | 1);
-            if (!in->target_t) set_t(t, 0);
-            leave_to(t, in->target);
+            if (in->target_t) call_to(t, in->target, 1); else { set_t(t, 0); leave_to(t, in->target); }
             return 0;
         }
         t->out->n_native--;
