@@ -12,7 +12,9 @@
 extern u8 *vram_texslot[4], *vram_texpal[8];
 
 #define BUCKETS 4096u
+#ifndef KEEP_BYTES                       /* tests make it small */
 #define KEEP_BYTES (768u << 20)         /* textures in memory: more than this and the longest unused go */
+#endif
 #define DISK_FILES 8000                 /* new files a folder may grow to: a game that animates its palettes makes ever new ones */
 
 static HdTex *bucket[BUCKETS];
