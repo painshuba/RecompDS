@@ -58,24 +58,42 @@ static u32 h32(u32 a, u32 b, u32 c, u32 d) { u32 h = a * 0x9E3779B1u; h = (h ^ h
 static u8 ground[GEO_POLYS];            /* polygons with a joint: 1 */
 
 static inline void pack_n(MeshVtx *o, V3 n) { o->n[0] = (s16)(n.x * 32767); o->n[1] = (s16)(n.y * 32767); o->n[2] = (s16)(n.z * 32767); o->n[3] = 0; }
-static void corner(const Geo *g, V3 p, V3 n, const u32 v[3], const float b[3], float iw, float ih) {
-    MeshVtx *o = &out[nout++];
-    float s = 0, t = 0, c[3] = {0, 0, 0};
-    for (int i = 0; i < 3; i++) {
-        const GeoVtx *q = &g->vtx[v[i]];
-        s += (float)q->s * b[i]; t += (float)q->t * b[i];
-        c[0] += q->r * b[i]; c[1] += q->g * b[i]; c[2] += q->b * b[i];
-    }
+static u8 colour_[64];                   /* 6 bits as 8 */
+static void emit(const Geo *g, V3 p, V3 n, u32 v, float iw, float ih) {
+    if (nout >= MAX_OUT || nidx >= MAX_OUT) return;
+    MeshVtx *o = &out[nout];
+    const GeoVtx *q = &g->vtx[v];
+    idx[nidx++] = nout++;
     o->p[0] = p.x; o->p[1] = p.y; o->p[2] = p.z; pack_n(o, n);
-    o->uv[0] = s * iw / 16; o->uv[1] = t * ih / 16;
-    for (int i = 0; i < 3; i++) o->c[i] = (u8)(c[i] * (255.0f / 63) + .5f);
-    o->c[3] = 255;
+    o->uv[0] = (float)q->s * iw / 16; o->uv[1] = (float)q->t * ih / 16;
+    o->c[0] = colour_[q->r & 63]; o->c[1] = colour_[q->g & 63]; o->c[2] = colour_[q->b & 63]; o->c[3] = 255;
     memcpy(o->lim, lim_now, 4);
 }
-static void emit(const Geo *g, V3 p, V3 n, const u32 v[3], const float b[3], float iw, float ih) {
-    if (nout >= MAX_OUT || nidx >= MAX_OUT) return;
-    idx[nidx++] = nout;
-    corner(g, p, n, v, b, iw, ih);
+
+/* A curved patch's points lie at the same shares of its corners in every patch: what those give, worked out once. The loops over the points have a
+ * fixed length, so that the compiler can do four at once. */
+#define PTS 12                          /* 10 at most, and up to a multiple of four */
+typedef struct { int n, ni; u8 idx[27]; float w[3][PTS], by[10][PTS]; } Grid;        /* w: of corners 0, 1, 2; by: of the corners, the edges' points in order, and the middle */
+static Grid grids[2];                   /* level 2 and 3 */
+static void make_grids(void) {
+    for (int c = 0; c < 64; c++) colour_[c] = (u8)((float)c * (255.0f / 63) + .5f);
+    for (int level = 2; level <= 3; level++) {
+        Grid *G = &grids[level - 2];
+        int at[5][5], k = 0, m = 0;
+        for (int i = 0; i <= level; i++) for (int j = 0; i + j <= level; j++, k++) {
+            float u = (float)i / (float)level, v = (float)j / (float)level, w = 1 - u - v;
+            if (i + j == level) w = 0;
+            const float by[10] = {w * w * w, u * u * u, v * v * v, 3 * w * w * u, 3 * w * u * u, 3 * u * u * v, 3 * u * v * v, 3 * v * v * w, 3 * v * w * w, 6 * u * v * w};
+            for (int c = 0; c < 10; c++) G->by[c][k] = by[c];
+            G->w[0][k] = w; G->w[1][k] = u; G->w[2][k] = v;
+            at[i][j] = k;
+        }
+        for (int i = 0; i < level; i++) for (int j = 0; i + j < level; j++) {
+            G->idx[m++] = (u8)at[i][j]; G->idx[m++] = (u8)at[i + 1][j]; G->idx[m++] = (u8)at[i][j + 1];
+            if (i + j + 1 < level) { G->idx[m++] = (u8)at[i + 1][j]; G->idx[m++] = (u8)at[i + 1][j + 1]; G->idx[m++] = (u8)at[i][j + 1]; }
+        }
+        G->n = k; G->ni = m;
+    }
 }
 
 static V3 edge_point(V3 a, V3 b, V3 na) {       /* a third of the way from a to b, pulled into the plane at a */
@@ -86,43 +104,50 @@ static V3 edge_point(V3 a, V3 b, V3 na) {       /* a third of the way from a to 
 }
 
 static void patch(const Geo *g, const Tri *T, u32 ti, int level, float iw, float ih) {
-    static const float unit[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     V3 P[3], N[3];
     for (int i = 0; i < 3; i++) { P[i] = pos[T->v[i]]; N[i] = corner_n[find_root(ti * 3 + (u32)i)]; }
-    if (!T->soft || level < 2) { for (int i = 0; i < 3; i++) emit(g, P[i], N[i], T->v, unit[i], iw, ih); return; }
-    V3 e[3][2];                                 /* on the edge from i to i + 1: near i, near i + 1 */
+    if (!T->soft || level < 2) { for (int i = 0; i < 3; i++) emit(g, P[i], N[i], T->v[i], iw, ih); return; }
+    const Grid *G = &grids[level - 2];
+    if (nout + PTS > MAX_OUT || nidx + (u32)G->ni > MAX_OUT) return;
+    V3 K[10];                                   /* what the points are mixed from: the corners; on the edge from i to i + 1 near i, near i + 1; the middle */
     for (int i = 0; i < 3; i++) {
         int j = (i + 1) % 3;
-        if (T->soft >> i & 1) { e[i][0] = edge_point(P[i], P[j], N[i]); e[i][1] = edge_point(P[j], P[i], N[j]); }
-        else { e[i][0] = mul3(add3(mul3(P[i], 2), P[j]), 1 / 3.0f); e[i][1] = mul3(add3(mul3(P[j], 2), P[i]), 1 / 3.0f); }
+        V3 *e = &K[3 + 2 * i];
+        K[i] = P[i];
+        if (T->soft >> i & 1) { e[0] = edge_point(P[i], P[j], N[i]); e[1] = edge_point(P[j], P[i], N[j]); }
+        else { e[0] = mul3(add3(mul3(P[i], 2), P[j]), 1 / 3.0f); e[1] = mul3(add3(mul3(P[j], 2), P[i]), 1 / 3.0f); }
     }
-    V3 E = {0, 0, 0}, C;
-    for (int i = 0; i < 3; i++) E = add3(E, add3(e[i][0], e[i][1]));
+    V3 E = {0, 0, 0};
+    for (int i = 0; i < 3; i++) E = add3(E, add3(K[3 + 2 * i], K[4 + 2 * i]));
     E = mul3(E, 1 / 6.0f);
-    C = add3(E, mul3(sub3(E, mul3(add3(add3(P[0], P[1]), P[2]), 1 / 3.0f)), .5f));
-    V3 q[28], qn[28];
-    float qb[28][3];
-    int at[8][8], k = 0;
-    for (int i = 0; i <= level; i++) for (int j = 0; i + j <= level; j++, k++) {
-        float u = (float)i / (float)level, v = (float)j / (float)level, w = 1 - u - v;      /* of corners 1, 2, 0 */
-        if (i + j == level) w = 0;
-        V3 p = add3(add3(mul3(P[0], w * w * w), mul3(P[1], u * u * u)), mul3(P[2], v * v * v));
-        p = add3(p, add3(mul3(e[0][0], 3 * w * w * u), mul3(e[0][1], 3 * w * u * u)));
-        p = add3(p, add3(mul3(e[1][0], 3 * u * u * v), mul3(e[1][1], 3 * u * v * v)));
-        p = add3(p, add3(mul3(e[2][0], 3 * v * v * w), mul3(e[2][1], 3 * v * w * w)));
-        q[k] = add3(p, mul3(C, 6 * u * v * w));
-        qn[k] = unit3(add3(add3(mul3(N[0], w), mul3(N[1], u)), mul3(N[2], v)));
-        qb[k][0] = w; qb[k][1] = u; qb[k][2] = v;
-        at[i][j] = k;
+    K[9] = add3(E, mul3(sub3(E, mul3(add3(add3(P[0], P[1]), P[2]), 1 / 3.0f)), .5f));
+    const GeoVtx *q[3] = {&g->vtx[T->v[0]], &g->vtx[T->v[1]], &g->vtx[T->v[2]]};
+    float at[3][PTS], n[3][PTS], l[PTS], uv[2][PTS], col[3][PTS];
+    for (int x = 0; x < 3; x++) {
+        const float *k = &K[0].x + x, *m = &N[0].x + x;         /* one after the other, three apart */
+        for (int i = 0; i < PTS; i++)
+            at[x][i] = k[0] * G->by[0][i] + k[3] * G->by[1][i] + k[6] * G->by[2][i] + (k[9] * G->by[3][i] + k[12] * G->by[4][i]) + (k[15] * G->by[5][i] + k[18] * G->by[6][i])
+                + (k[21] * G->by[7][i] + k[24] * G->by[8][i]) + k[27] * G->by[9][i];
+        for (int i = 0; i < PTS; i++) n[x][i] = m[0] * G->w[0][i] + m[3] * G->w[1][i] + m[6] * G->w[2][i];
+        const float c[3] = {x ? x == 1 ? q[0]->g : q[0]->b : q[0]->r, x ? x == 1 ? q[1]->g : q[1]->b : q[1]->r, x ? x == 1 ? q[2]->g : q[2]->b : q[2]->r};
+        for (int i = 0; i < PTS; i++) col[x][i] = (c[0] * G->w[0][i] + c[1] * G->w[1][i] + c[2] * G->w[2][i]) * (255.0f / 63) + .5f;
     }
-    if (nout + (u32)k > MAX_OUT || nidx + (u32)(level * level * 3) > MAX_OUT) return;
-    const u32 base = nout;
-    for (int i = 0; i < k; i++) corner(g, q[i], qn[i], T->v, qb[i], iw, ih);
-    for (int i = 0; i < level; i++) for (int j = 0; i + j < level; j++) {
-        int a[6] = {at[i][j], at[i + 1][j], at[i][j + 1], 0, 0, 0}, n = 3;
-        if (i + j + 1 < level) { a[3] = at[i + 1][j]; a[4] = at[i + 1][j + 1]; a[5] = at[i][j + 1]; n = 6; }
-        for (int m = 0; m < n; m++) idx[nidx++] = base + (u32)a[m];
+    for (int x = 0; x < 2; x++) {
+        const float c[3] = {x ? (float)q[0]->t : (float)q[0]->s, x ? (float)q[1]->t : (float)q[1]->s, x ? (float)q[2]->t : (float)q[2]->s}, k = x ? ih : iw;
+        for (int i = 0; i < PTS; i++) uv[x][i] = (c[0] * G->w[0][i] + c[1] * G->w[1][i] + c[2] * G->w[2][i]) * k / 16;
     }
+    for (int i = 0; i < PTS; i++) l[i] = n[0][i] * n[0][i] + n[1][i] * n[1][i] + n[2][i] * n[2][i];
+    MeshVtx *o = &out[nout];
+    for (int i = 0; i < G->n; i++, o++) {
+        o->p[0] = at[0][i]; o->p[1] = at[1][i]; o->p[2] = at[2][i];
+        float r = sqrtf(l[i]);
+        if (r > 1e-12f) { r = 1 / r; pack_n(o, (V3){n[0][i] * r, n[1][i] * r, n[2][i] * r}); } else pack_n(o, (V3){0, 0, 1});
+        o->uv[0] = uv[0][i]; o->uv[1] = uv[1][i];
+        o->c[0] = (u8)col[0][i]; o->c[1] = (u8)col[1][i]; o->c[2] = (u8)col[2][i]; o->c[3] = 255;
+        memcpy(o->lim, lim_now, 4);
+    }
+    for (int i = 0; i < G->ni; i++) idx[nidx + (u32)i] = nout + G->idx[i];
+    nout += (u32)G->n; nidx += (u32)G->ni;
 }
 
 /* ---- joints of the ground ----
@@ -521,8 +546,11 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
     for (u32 t = 0; t < nt; t++) {
         const Tri *T = &tri[t];
         if (T->dup >= 0) { for (u32 c = 0; c < 3; c++) for (u32 k = 0; k < 3; k++) if (tri[T->dup].at[k] == T->at[c]) root_[t * 3 + c] = find_root((u32)T->dup * 3 + k); continue; }
+        V3 along[3]; int none[3];       /* from each corner to the next; b is the one that leads here, the other way round */
+        for (u32 c = 0; c < 3; c++) { V3 d = sub3(pos[T->v[(c + 1) % 3]], pos[T->v[c]]); none[c] = !(sqrtf(dot3(d, d)) > 1e-12f); along[c] = unit3(d); }
         for (u32 c = 0; c < 3; c++) {
-            V3 a = unit3(sub3(pos[T->v[(c + 1) % 3]], pos[T->v[c]])), b = unit3(sub3(pos[T->v[(c + 2) % 3]], pos[T->v[c]]));
+            const u32 z = (c + 2) % 3;
+            V3 a = along[c], b = none[z] ? along[z] : mul3(along[z], -1);
             float d = dot3(a, b), w = acosf(d < -1 ? -1 : d > 1 ? 1 : d);
             u32 r = find_root(t * 3 + c);
             corner_n[r] = add3(corner_n[r], mul3(T->n, w));
@@ -560,6 +588,7 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
     qsort(later, nlater, sizeof *later, by_key);
     memcpy(order + solid, later, nlater * sizeof *later);
     nout = nidx = 0;
+    if (!grids[0].n) make_grids();
     static int fine = 1;                /* with a gap between the two, or shapes would change back and forth in a scene near the limit */
     if (nt > 7000) fine = 0; else if (nt < 5500) fine = 1;
     int level = !set->round ? 1 : fine ? 3 : 2;
@@ -636,10 +665,9 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
         if (line) {
             const u32 n = p->n;
             for (u32 k = 0; k < n; k++) {
-                u32 a = p->first + k, b = p->first + (k + 1) % n, v[3] = {a, b, b};
-                static const float one[3] = {1, 0, 0}, two[3] = {0, 1, 0};
+                u32 a = p->first + k, b = p->first + (k + 1) % n;
                 if (weld[a] == weld[b]) continue;
-                emit(g, pos[a], (V3){0, 0, 1}, v, one, iw, ih); emit(g, pos[b], (V3){0, 0, 1}, v, two, iw, ih);
+                emit(g, pos[a], (V3){0, 0, 1}, a, iw, ih); emit(g, pos[b], (V3){0, 0, 1}, b, iw, ih);
             }
         } else for (u32 t = first_tri[i]; t < first_tri[i + 1]; t++) patch(g, &tri[t], t, level, iw, ih);
         cur->count = nidx - cur->first;
