@@ -173,6 +173,7 @@ static void audio_open(void) {
 
 static s64 now_ns(void);
 #include "direct.h"
+#include "fit.h"
 
 /* ---- the screens ---- */
 /* Pictures are enlarged by whole pixels to at least 4 times the DS's before the display's own smooth
@@ -269,7 +270,11 @@ static void chip_read(int next) {           /* next: another picture is begun no
     while (chip.n) {
         s64 t = fence_done(chip.wait[0].fd), from = chip.wait[0].began > chip.last ? chip.wait[0].began : chip.last;
         if (!t) break;
-        if (t > from && t - from < 500000000) chip.ns = chip.ns ? chip.ns + ((double)(t - from) - chip.ns) * 0.12 : (double)(t - from);
+        if (t > from && t - from < 500000000) {
+            double v = (double)(t - from);
+            if (chip.ns && v > chip.ns * 2) v = chip.ns * 2;       /* one that made a place's textures is not what the others take; if they all do, it is soon there */
+            chip.ns = chip.ns ? chip.ns + (v - chip.ns) * 0.12 : v;
+        }
         chip.last = t;
         chip_drop();
     }
@@ -429,15 +434,6 @@ static double more(int remaster, int size) {     /* how much more there is to dr
     double k = remaster ? (double)percent(size + 1) / percent(size) : (double)(size + 1) / size;
     return k * k;
 }
-/* One size less when a picture takes too long, and back up when there is room. ns: what one takes, on average since the last change. */
-typedef struct { int size, asked, count, wait; double cost; } Fit;
-static void fit(Fit *f, int remaster, int want, int patience, double ns, double due, double behind) {
-    f->cost = f->count++ ? f->cost + (ns - f->cost) * 0.1 : ns;
-    int late = f->cost > due * (remaster ? 0.88 : 0.95) || (remaster && behind > 0.3);
-    if (f->count > patience && late && f->size > (remaster ? 1 : 2)) { f->size--; f->count = 0; f->wait = f->wait < 1800 ? f->wait * 2 : f->wait; }
-    else if (f->count > f->wait && !late && f->size < want && f->cost * more(remaster, f->size) < due * 0.75) { f->size++; f->count = 0; }
-}
-
 /* the screens that are the DS's own picture, ahead of everything that takes longer */
 static void flats(u32 mine[2][SCREEN_W * SCREEN_H], const int *flat, s64 now, s64 born) {
     if (!flat[0] && !flat[1]) return;
@@ -483,7 +479,7 @@ static void *present(void *arg) {
     static HiresImage img[2];
     u32 seen = 0, seen_ahead = 0; s64 born = 0, early = 0; int told = 0;       /* early: the processor's time for a layer drawn ahead */
     int flat[2] = {0, 0};                   /* no 3D on this screen in the last picture: it needs nothing drawn anew and need not wait */
-    Fit now_fit = {0, 0, 0, 120, 0};        /* the size in use, the one it follows, pictures since the last change, how long before trying a larger one */
+    Fit now_fit = {.wait = FIT_WAIT};
     double tick = 1e9 / 60; s64 last_tick = 0;      /* what the upper display really refreshes at, whatever was asked of it */
     int unused = 0;                         /* rounds without a picture from the graphics chip */
     int was = 0, pics = 0; s64 drawn = 0, mark = now_ns(), busy = 0;
@@ -550,7 +546,7 @@ static void *present(void *arg) {
         if (plain && came) flats(mine, flat, now, born);
         if (on) {
             int want = wanted(remaster), key = remaster ? 100 + detail() : want;
-            if (key != now_fit.asked || !atomic_load(&opt_adapt)) now_fit = (Fit){want, key, 0, 120, 0};
+            if (key != now_fit.asked || !atomic_load(&opt_adapt)) now_fit = (Fit){.size = want, .asked = key, .wait = FIT_WAIT};
             atomic_store(&now_scale, remaster ? percent(now_fit.size) : now_fit.size);
             HiresOptions o = options(remaster, now_fit.size, hz);
             fresh = hires_draw(atomic_load(&hires), now, &o, img) || !was;
@@ -582,7 +578,7 @@ static void *present(void *arg) {
             double due = 1e9 / (hz ? hz : 60), t = by_chip ? chip_ms * 1e6 : (double)(t1 - t0 + early);
             if (hz && tick > due) due = tick;
             int before = now_fit.size;
-            fit(&now_fit, remaster, wanted(remaster), by_chip ? 45 : 15, t, due, chip.behind);
+            fit_step(&now_fit, remaster, wanted(remaster), by_chip ? 45 : 15, t, due, remaster ? chip.behind : 0, now_fit.size < wanted(remaster) ? more(remaster, now_fit.size) : 1);
             if (now_fit.size != before) chip.behind = chip.ns = 0;         /* what the other size left waiting says nothing about this one */
         }
         if (since > 0 && remaster) { int top = win[0].w ? win[0].hz : 60; rate_seen(since, 1e9 / (hz < top ? hz : top), chip_ms * 1e6); }
