@@ -3,7 +3,9 @@
 P=dev.recompds; mkdir -p screens; bad=0
 key() { for k in "$@"; do adb shell input keyevent $k; sleep .4; done; }
 look() {       # look NAME ACTIVITY: a picture, and whether that page is in front and nothing has crashed
-    sleep ${3:-2}; adb exec-out screencap -p > screens/$1.png
+    sleep ${3:-2}
+    if [ "$(timeout 20 adb get-state 2> /dev/null)" != device ]; then echo "FAILED $1: the emulator is gone"; pgrep -a qemu; free -m; tail -60 screens/log.txt; exit 1; fi
+    adb exec-out screencap -p > screens/$1.png
     # which window has the buttons, and what in it
     adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
     echo "     $1: $(adb shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r' | sed 's/.*u0 //') | $(adb exec-out cat /sdcard/ui.xml | tr '>' '\n' | python3 -c "
@@ -28,6 +30,8 @@ adb push android/app/src/main/res/raw/hello.ogg /data/local/tmp/in.ogg > /dev/nu
 adb shell "CLASSPATH=\$(pm path $P | head -1 | cut -d: -f2) app_process / $P.Tune /data/local/tmp/in.ogg /data/local/tmp/out.wav" 2>&1 | tail -3
 n=$(adb shell stat -c %s /data/local/tmp/out.wav | tr -d '\r'); if [ "${n:-0}" -gt 300000 ]; then echo "ok   own sound, $n bytes"; else echo "FAILED own sound: $n"; bad=1; fi
 adb logcat -c
+# kept beside the pictures, to see what went on if the emulator goes away
+adb logcat > screens/log.txt & trap "kill $! 2> /dev/null" EXIT
 adb shell am start -W -n $P/.LibraryActivity; look empty LibraryActivity 5
 adb shell am force-stop $P
 U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')

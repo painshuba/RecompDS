@@ -28,6 +28,7 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -yq clang lld llvm python3-pil > /dev/null
           make build/rom/test.nds
       - name: Try the app
+        timeout-minutes: 12
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
