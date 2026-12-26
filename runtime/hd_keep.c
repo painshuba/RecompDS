@@ -32,6 +32,9 @@ const u8 *keep_read(const Geo *g, const float (*at)[3], const u8 *how, const u32
     memset(young_, 0, g->npoly);
     double off[3] = {0}; u32 found = 0;
     if (fresh || S->cell <= 0) { S->n = 0; S->cell = m->body > 0 ? m->body : 1; }
+    /* hd_tex_trim spares the textures of the last 8 frames: after a longer pause (a menu, the 3D on the other screen, a picture not drawn) one may be gone */
+    static u32 last[2]; const u32 idle = m->frame - last[which & 1]; last[which & 1] = m->frame;
+    if (idle > 8) { u32 n = 0; for (u32 i = 0; i < S->n; i++) if (!S->k[i].tex) S->k[n++] = S->k[i]; S->n = n; }
     chain(S);
     for (u32 i = 0; i < g->npoly; i++) {
         if (how[i] == 1 && !fresh && age[i] < FULL) young_[i] = (u8)(1 + age[i]);

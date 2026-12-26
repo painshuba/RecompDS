@@ -98,12 +98,13 @@ static const char fs_blur[] = HEAD
 "in vec2 q;out vec4 o;uniform sampler2D ao;uniform vec2 px;\n" FAR
 "void main(){float w=off(q),s=0.,n=0.;for(int y=-2;y<2;y++)for(int x=-2;x<2;x++){vec2 u=q+(vec2(x,y)+.5)*px;float k=off(u);\n"
 " float m=max(0.,1.-abs(k-w)/(w*.04))+1e-3;s+=texture(ao,u).r*m;n+=m;}o=vec4(s/n);}";
-/* the shading onto the picture, times two so that it can brighten: a light edge where something stands before a farther thing, towards the sun */
+/* the shading onto the picture, times two so that it can brighten: a light edge where something stands before a farther thing, towards the sun.
+ * Ground that goes away flat gets farther as quickly near the horizon, but evenly: one over the distance is a straight line on any plane. */
 static const char fs_shade[] = HEAD
 "in vec2 q;out vec4 o;uniform sampler2D ao;uniform vec2 to;uniform float rim;\n" FAR
 "void main(){float w=far(q);if((int(texture(g,q).w*255.+.5)&12)!=4||w<=0.){o=vec4(.5);return;}\n"
-" float f=texture(ao,q).r,z=off(q+to),z2=off(q+to*.5);\n"
-" f*=1.+rim*(step(w*1.05,z)*.5+step(w*1.05,z2)*.5);o=vec4(vec3(f*.5),.5);}";
+" float f=texture(ao,q).r,z=w/off(q+to),z2=w/off(q+to*.5),e=1.+z-2.*z2;\n"
+" f*=1.+rim*(step(.0476,e)+step(e,-.0476)*.5);o=vec4(vec3(f*.5),.5);}";
 /* outlines, onto the solid things before anything that is seen through or shines comes over them; then fog, as the DS has it */
 #define DEPTHS "uniform vec2 dc;float ds(float z){return dc.x==0.?z:dc.x/((z*2.-1.+dc.y)*4096.);}\n"
 static const char fs_edge[] = HEAD
@@ -193,6 +194,7 @@ static GLuint p_solid; static GLint u_solid;
 static Prog scenes[3], sunp;            /* scenes[1] writes the DS's own kind of depth, which is slower; [2] is for what has no holes: a chip can then
                                          * leave out what lies hidden before it is drawn */
 static int solid_only;
+#define MID 1024
 static GLuint p_up, p_kuw, f_tex, t_mid, p_ao, p_blur, p_shade, p_come, p_edge, p_post, p_rear, p_grow, p_screen;
 
 static GLuint shader(GLenum kind, const char *src) {
@@ -356,7 +358,7 @@ int hdgl_open(void *display, void *cfg, void *share) {
     glVertexAttribPointer(5, 4, GL_UNSIGNED_BYTE, 0, sizeof(MeshVtx), (void *)offsetof(MeshVtx, lim));
     glVertexAttribPointer(0, 3, GL_FLOAT, 0, sizeof(MeshVtx), (void *)offsetof(MeshVtx, p)); glVertexAttribPointer(1, 3, GL_SHORT, 1, sizeof(MeshVtx), (void *)offsetof(MeshVtx, n));
     glVertexAttribPointer(2, 2, GL_FLOAT, 0, sizeof(MeshVtx), (void *)offsetof(MeshVtx, uv)); glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, 1, sizeof(MeshVtx), (void *)offsetof(MeshVtx, c));
-    t_mid = tex2d(GL_RGBA8, 1024, 1024, GL_RGBA, GL_UNSIGNED_BYTE, 0, GL_NEAREST);
+    t_mid = tex2d(GL_RGBA8, MID, MID, GL_RGBA, GL_UNSIGNED_BYTE, 0, GL_NEAREST);
     f_tex = target(0, t_mid, 0, 0, 0, &bad);
     if (es32 && (size3d(512, 384, 1) || glGetError())) { es32 = 0; M3 = 0; W3 = 0; fprintf(stderr, "hd: no smooth edges on this graphics chip\n"); }
     if (size3d(512, 384, 0)) bad = 1;
@@ -400,17 +402,20 @@ static void make_texture(HdTex *t, int filter) {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
         GLuint small = tex2d(GL_RGBA8, (int)t->w, (int)t->h, GL_RGBA, GL_UNSIGNED_BYTE, src, GL_NEAREST);
         free(src);
-        target(f_tex, paint ? t_mid : t->gl, 0, 0, 0, &bad);
+        /* a long strip (all steps of a walk one below the other) grows beyond the usual scratch picture: it gets one of its own */
+        const GLuint mid = paint && (w > MID || h > MID) ? tex2d(GL_RGBA8, w, h, GL_RGBA, GL_UNSIGNED_BYTE, 0, GL_NEAREST) : t_mid;
+        target(f_tex, paint ? mid : t->gl, 0, 0, 0, &bad);
         full(f_tex, w, h, p_up); bind(0, small);
         glUniform4f(uni(p_up, "z"), (float)t->w, (float)t->h, (float)(1 << k), paint ? .7f : .2f); glUniform2f(uni(p_up, "rep"), (float)(t->wrap & 1), (float)(t->wrap >> 1 & 1));
         glDrawArrays(GL_TRIANGLES, 0, 3);
         if (paint) {
             target(f_tex, t->gl, 0, 0, 0, &bad);
-            full(f_tex, w, h, p_kuw); bind(0, t_mid);
+            full(f_tex, w, h, p_kuw); bind(0, mid);
             glUniform4f(uni(p_kuw, "z"), (float)w, (float)h, (float)(t->wrap & 1), (float)(t->wrap >> 1 & 1));
             glDrawArrays(GL_TRIANGLES, 0, 3);
         }
         glDeleteTextures(1, &small);
+        if (mid != t_mid) glDeleteTextures(1, &mid);
         bind(0, t->gl);
     }
     glGenerateMipmap(GL_TEXTURE_2D);
