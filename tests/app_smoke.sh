@@ -41,7 +41,7 @@ key 108; look settings SettingsActivity 3
 key 20 23; look graphics SettingsActivity
 key 22 23; look choice SettingsActivity
 key 4 4; look back LibraryActivity
-key 19 19 19 19 20 20 96; look loading GameActivity 1
+key 19 20 96; look loading GameActivity 1
 look game GameActivity 15
 key 4; look menu GameActivity
 key 20 23; look states GameActivity
