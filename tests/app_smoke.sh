@@ -28,7 +28,22 @@ adb shell settings put system accelerometer_rotation 0; adb shell settings put s
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell cmd uimode night yes
 adb shell settings put global animator_duration_scale 1        # else the opening animation is left out
+# the icon: how much of a picture has the colour of the handheld's lid, now and before it was drawn anew
+seen() { adb exec-out screencap -p > screens/$1.png; python3 -c "
+from PIL import Image
+n=[0,0]
+for r,g,b in Image.open('screens/$1.png').convert('RGB').getdata():
+    n[0]+=abs(r-143)<14 and abs(g-102)<14 and abs(b-222)<14; n[1]+=abs(r-95)<14 and abs(g-221)<14 and abs(b-190)<14
+print(*n)"; }
+drawer() { adb shell input keyevent 3; sleep 2; adb shell input swipe 960 1000 960 200 300; sleep 3; }
+if [ -f old.apk ]; then         # updated over a version with another icon, does the launcher show the new one?
+    adb install old.apk > /dev/null; drawer; echo "     launcher before the update, new and old colour: $(seen icon_old)"
+fi
 adb install -r "$1" || exit 1
+drawer; echo "     launcher after it: $(seen icon_new)"
+adb shell am start -W -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:$P > /dev/null; sleep 3
+i=$(seen icon_info); if [ "${i%% *}" -gt 150 ]; then echo "ok   icon ($i)"; else echo "FAILED icon: $i"; bad=1; fi
+adb shell input keyevent 3; sleep 1
 # a sound of the player's own, as Settings keeps it
 adb push android/app/src/main/res/raw/hello.ogg /data/local/tmp/in.ogg > /dev/null
 adb shell "CLASSPATH=\$(pm path $P | head -1 | cut -d: -f2) app_process / $P.Tune /data/local/tmp/in.ogg /data/local/tmp/out.wav" 2>&1 | tail -3

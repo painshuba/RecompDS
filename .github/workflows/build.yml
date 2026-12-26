@@ -27,8 +27,10 @@ jobs:
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
           sudo apt-get update -q && sudo apt-get install -yq clang lld llvm python3-pil > /dev/null
           make build/rom/test.nds
+          gh release download build-14 -p RecompDS.apk -O old.apk || true      # the last one with the icon before
+        env: { GH_TOKEN: "${{ github.token }}" }
       - name: Try the app
-        timeout-minutes: 12
+        timeout-minutes: 14
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
