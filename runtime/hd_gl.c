@@ -242,6 +242,7 @@ static void put_m(Prog *p, int u, const float *m) { if (is_new(p, u, 16, m)) glU
 static void sampler(GLuint p, const char *n, int unit) { glUseProgram(p); glUniform1i(uni(p, n), unit); }
 
 /* ---- pictures to draw into ---- */
+static void (*mask_one)(GLuint, GLboolean, GLboolean, GLboolean, GLboolean);     /* glColorMaski, or NULL */
 static void (*tex_samples)(GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLboolean);
 static GLuint p_pick, r_col, r_ds, t_mattr, f_ms, f_msb, f_pick;     /* the same picture with four samples a pixel */
 static int M3;                          /* it has them */
@@ -371,7 +372,9 @@ int hdgl_open(void *display, void *cfg, void *share) {
         GLint a = 0, b = 0;
         glGetIntegerv(GL_MAJOR_VERSION, &a); glGetIntegerv(GL_MINOR_VERSION, &b);
         es32 = a > 3 || (a == 3 && b >= 2);
-        void *f = es32 ? eglGetProcAddress("glTexStorage2DMultisample") : 0;
+        void *f = es32 ? eglGetProcAddress("glColorMaski") : 0;
+        memcpy(&mask_one, &f, sizeof f);
+        f = es32 ? eglGetProcAddress("glTexStorage2DMultisample") : 0;
         memcpy(&tex_samples, &f, sizeof f);
         es32 = f && (p_pick = program(vs_pick, fs_pick));
         if (es32) sampler(p_pick, "t", 0);
@@ -427,6 +430,8 @@ no:
     return 1;
 }
 static void full(GLuint fbo, int w, int h, GLuint prog) { glBindFramebuffer(GL_FRAMEBUFFER, fbo); glViewport(0, 0, w, h); glUseProgram(prog); glBindVertexArray(vao0); }
+/* ... all of it is drawn over: what the target held need not come back into the chip's tiles */
+static void fresh(GLuint fbo, int w, int h, GLuint prog) { static const GLenum c[1] = {GL_COLOR_ATTACHMENT0}; full(fbo, w, h, prog); glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, c); }
 static void bind(int unit, GLuint t) { glActiveTexture(GL_TEXTURE0 + (GLenum)unit); glBindTexture(GL_TEXTURE_2D, t); }
 static pthread_mutex_t dead_mu = PTHREAD_MUTEX_INITIALIZER;
 static u32 dead[1024], ndead;
@@ -597,6 +602,13 @@ static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L
 
 static const GLint zero[1] = {0};
 static int flat_only(const Mesh *m) { for (u32 i = 0; i < m->nrun; i++) if (!m->run[i].flat && !m->run[i].hidden) return 0; return 1; }
+/* Some games leave the fog on with a density of nothing, or on nothing they draw. */
+static int foggy(const Mesh *m, const u8 *regs, u32 rear) {
+    int any = rear >> 15 & 1, dense = 0;
+    for (int i = 0; i < 32; i++) dense |= regs[0x60 + i] & 127;
+    for (u32 i = 0; i < m->nrun && !any; i++) any = !m->run[i].hidden && (m->run[i].attr >> 15 & 1);
+    return any && dense;
+}
 
 static void blit(GLuint from, GLuint to, int w, int h, GLbitfield what) {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, from); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
@@ -718,27 +730,28 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
     }
     bind(1, t_sun);
     glLineWidth((float)h / 192.0f);
-    int late = 0, edges = disp >> 5 & 1, marks = 0;     /* marks: the stencil notes the solid ones: 1, and 2 where joints go; it stays set up from one to the next */
+    const int soft = S->shading && !flat_only(&m), fog = (disp & 0x80) && foggy(&m, n->regs, cc), asked = soft || fog || (disp & 0x20);      /* asked: someone wants normals and distances */
+    int late = 0, deep = 0, edges = disp >> 5 & 1, marks = 0;     /* marks: the stencil notes the solid ones: 1, and 2 where joints go; it stays set up from one to the next */
 #define NO_MARKS() do { if (marks) glDisable(GL_STENCIL_TEST); marks = 0; } while (0)
     for (u32 i = 0; i <= m.nrun; i++) {
         const MeshRun *q = &m.run[i];
         if (i == m.nrun || (q->late && !late)) {        /* the solid ones are in: shade them */
             NO_MARKS();
-            if (M3 && !(late && i == m.nrun)) {         /* one sample's normal and distance do for that, and for fog and outlines */
+            if (M3 && asked && !(late && i == m.nrun)) {         /* one sample's normal and distance do for that, and for fog and outlines */
                 glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_STENCIL_TEST); glColorMask(1, 1, 1, 1);
-                full(f_pick, w, h, p_pick); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, t_mattr); glDrawArrays(GL_TRIANGLES, 0, 3);
+                fresh(f_pick, w, h, p_pick); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, t_mattr); glDrawArrays(GL_TRIANGLES, 0, 3);
                 blit(f_ms, fbo_a, w, h, GL_DEPTH_BUFFER_BIT);
                 glEnable(GL_DEPTH_TEST);
             }
             if (late && i == m.nrun) break;
-            if (S->shading && !flat_only(&m)) {
+            if (soft) {
                 const float *P = m.proj[m.main_proj];
                 float ux = ext3 / 128 / (P[0] != 0 ? P[0] : 1), uy = 1 / (P[5] != 0 ? P[5] : 1), s = P[11] < 0 ? -P[11] : 1;
                 glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_STENCIL_TEST); glColorMask(1, 1, 1, 1);
                 const GLuint three[3] = {p_ao, p_blur, p_shade};
                 for (int k = 0; k < 3; k++) { glUseProgram(three[k]); glUniform4f(uni(three[k], "un"), ux * s, uy * s, own_depth || P[11] >= 0 ? 0 : P[14], zclear); glUniform2f(uni(three[k], "asp"), (float)h / (float)w, ten(P)); glUniform1f(uni(three[k], "wide"), P[11] < 0 ? -1 / P[11] : 1); }
-                full(f_ao, WA, HA, p_ao); bind(0, t_attr); bind(2, t_ds); glDrawArrays(GL_TRIANGLES, 0, 3);
-                full(f_ao2, WA, HA, p_blur); bind(1, t_ao); glUniform2f(uni(p_blur, "px"), 1.0f / (float)WA, 1.0f / (float)HA); glDrawArrays(GL_TRIANGLES, 0, 3);
+                fresh(f_ao, WA, HA, p_ao); bind(0, t_attr); bind(2, t_ds); glDrawArrays(GL_TRIANGLES, 0, 3);
+                fresh(f_ao2, WA, HA, p_blur); bind(1, t_ao); glUniform2f(uni(p_blur, "px"), 1.0f / (float)WA, 1.0f / (float)HA); glDrawArrays(GL_TRIANGLES, 0, 3);
                 full(f_b, w, h, p_shade); bind(1, t_ao2);
                 float d = sqrtf(S->sun[0] * S->sun[0] + S->sun[1] * S->sun[1]) + 1e-6f, k = 1.1f / 192;
                 glUniform2f(uni(p_shade, "to"), S->sun[0] / d * k * (float)h / (float)w, S->sun[1] / d * k); glUniform1f(uni(p_shade, "rim"), .22f * (light > 1 ? 1 : light));
@@ -820,16 +833,18 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
             put_i(scene, U_PART, q->seam == 1 ? 3 : 0);
             if (q->seam == 1) {         /* only where that ground shows, not what lies on it */
                 NO_MARKS(); glEnable(GL_STENCIL_TEST); glStencilMask(0x7F);
-                glBindFramebuffer(GL_FRAMEBUFFER, f_b);
+                if (mask_one) mask_one(1, 0, 0, 0, 0); else glBindFramebuffer(GL_FRAMEBUFFER, f_b);         /* only its colour: another target would begin a new pass */
                 glStencilFunc(GL_EQUAL, 1, 0x7F); glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
                 DRAW();
-                glDisable(GL_BLEND); glBindFramebuffer(GL_FRAMEBUFFER, f_a); glDisable(GL_STENCIL_TEST);
+                glDisable(GL_BLEND); if (mask_one) mask_one(1, 1, 1, 1, 1); else glBindFramebuffer(GL_FRAMEBUFFER, f_a);
+                glDisable(GL_STENCIL_TEST);
             } else {
                 const int want = q->seam == 2 ? 2 : 1;
                 if (marks != want) { if (!marks) { glEnable(GL_STENCIL_TEST); glStencilMask(0x7F); glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE); } glStencilFunc(GL_ALWAYS, want == 2, 0x7F); marks = want; }
                 DRAW();
             }
         } else {
+            deep |= !on && (alpha == 31 || (q->attr >> 11 & 1));
             if (alpha == 31) { put_i(scene, U_PART, 1); DRAW(); }           /* texels that hide what is behind them */
             put_i(scene, U_PART, 2);
             glEnable(GL_BLEND); glEnable(GL_STENCIL_TEST); glStencilMask(0x7F); glStencilFunc(GL_NOTEQUAL, (GLint)(0x40 | id), 0x7F); glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
@@ -842,15 +857,16 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
         if (part_view) glDisable(GL_SCISSOR_TEST);
     }
     glDisable(GL_DEPTH_TEST);
-    if (M3 && late && (disp & 0x80)) blit(f_ms, fbo_a, w, h, GL_DEPTH_BUFFER_BIT);     /* fog goes by the water's own distance, not by what lies behind it */
+    const int left = !asked && !late ? 2 : 1;           /* what nobody reads again: distances, and normals where they have not left the chip yet */
+    if (M3 && deep && fog) blit(f_ms, fbo_a, w, h, GL_DEPTH_BUFFER_BIT);     /* fog goes by the water's own distance, not by what lies behind it */
     if (M3) {                           /* the chip works in tiles: what nobody reads again it need not write out */
-        static const GLenum ds[1] = {GL_DEPTH_STENCIL_ATTACHMENT}, all[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_DEPTH_STENCIL_ATTACHMENT};
-        glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, ds);
+        static const GLenum ds[2] = {GL_DEPTH_STENCIL_ATTACHMENT, GL_COLOR_ATTACHMENT1}, all[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_DEPTH_STENCIL_ATTACHMENT};
+        glInvalidateFramebuffer(GL_FRAMEBUFFER, left, ds);
         blit(f_ms, fbo_b, w, h, GL_COLOR_BUFFER_BIT);
         glInvalidateFramebuffer(GL_READ_FRAMEBUFFER, 3, all);
-    } else if (!(disp & 0x80)) { static const GLenum ds[1] = {GL_DEPTH_STENCIL_ATTACHMENT}; glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, ds); }       /* only fog reads it once more */
-    if (!(disp & 0x80)) return t_col;
-    full(f_out, w, h, p_post);
+    } else if (!fog) { static const GLenum ds[2] = {GL_DEPTH_STENCIL_ATTACHMENT, GL_COLOR_ATTACHMENT1}; glInvalidateFramebuffer(GL_FRAMEBUFFER, left, ds); }       /* only fog reads it once more */
+    if (!fog) return t_col;
+    fresh(f_out, w, h, p_post);
     bind(0, t_col); bind(1, t_attr); bind(2, t_ds);
     float dens[32];
     for (int i = 0; i < 32; i++) { int v = n->regs[0x60 + i] & 127; dens[i] = v == 127 ? 1 : (float)v / 128; }
@@ -866,47 +882,51 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
 #undef m
 /* ---- the two screens ---- */
 static struct { int filled, grown; u32 l[192][4]; HdRec rec[192][256], beside[192][2 * SIDE]; } sent[2];       /* what the chip has: a status bar or a menu often stays as it is */
-/* Puts the pieces of a HUD in, out columns further out than the DS has them. */
-void hdgl_hud(const HdHud *U, int e, int out, HdRec rec[192][256], HdRec beside[192][2 * SIDE]) {
-    for (int y = 0; y < 192; y++) if (U->on[y] == e + 1) for (int k = 0; k < 2; k++) for (int i = 0; i < HUD_WIDE; i++) {
+/* Puts the pieces of a HUD in, out columns further out than the DS has them: in one line, and in all. */
+static void hud_row(const HdHud *U, int y, int out, HdRec rec[256], HdRec beside[2 * SIDE]) {
+    for (int k = 0; k < 2; k++) for (int i = 0; i < HUD_WIDE; i++) {
         const HdRec *p = &U->px[y][k][i];
         const int x = k ? 256 - HUD_WIDE + i + out : i - out;
         if (!p->pos3d || x < -SIDE || x >= 256 + SIDE) continue;
-        HdRec *t = x < 0 ? &beside[y][SIDE + x] : x > 255 ? &beside[y][SIDE + x - 256] : &rec[y][x];
+        HdRec *t = x < 0 ? &beside[SIDE + x] : x > 255 ? &beside[SIDE + x - 256] : &rec[x];
         const u8 solid = t->fl & HD_SOLID3D;
         if (p->pos3d > 1) *t = *p, t->pos3d = 3;
         else *t = (HdRec){p->c1, t->c1, p->id1, t->id1, (u8)(t->pos3d ? 3 : 1), p->fl};
         t->fl |= solid;
     }
 }
+void hdgl_hud(const HdHud *U, int e, int out, HdRec rec[192][256], HdRec beside[192][2 * SIDE]) { for (int y = 0; y < 192; y++) if (U->on[y] == e + 1) hud_row(U, y, out, rec[y], beside[y]); }
 static int notes(const HdSnap *n, int e, const HdSettings *S, HdRec beside[192][2 * SIDE], int out) {       /* 1: not as they were */
-    static HdRec whole[192][256], wings[192][2 * SIDE];
-    const HdRec (*rec)[256] = n->rec[e];
-    int hud = 0;
-    for (int y = 0; n->hud && y < 192; y++) hud |= n->hud->on[y] == e + 1;
-    if (hud) { memcpy(whole, rec, sizeof whole); memcpy(wings, beside, sizeof wings); hdgl_hud(n->hud, e, out, whole, wings); rec = (const void *)whole; beside = wings; }
     static u32 l[192][4];
     const u32 ground = n->has3d && !(n->disp3dcnt & 0x4000) && (rd32r(n->regs + 0x50) >> 16 & 31);
     for (int y = 0; y < 192; y++) {
         const HdLine *H = &n->line[e][y];
         l[y][0] = H->bldcnt | (u32)H->hofs << 16; l[y][1] = (u32)(H->is3d && n->has3d) | (u32)(H->effect & 3) << 1 | (u32)H->eva << 8 | (u32)H->evb << 16 | (u32)H->ey << 24; l[y][2] = H->mb | (u32)H->mf << 8; l[y][3] = ground;
     }
-    int same = sent[e].filled && !memcmp(sent[e].l, l, sizeof l), lines = !same, pixels = !sent[e].filled || memcmp(sent[e].rec, rec, sizeof sent[e].rec), more = !sent[e].filled || memcmp(sent[e].beside, beside, sizeof sent[e].beside);
+    /* the lines that are not as the chip has them, from the first to the last */
+    const int all = !sent[e].filled, lines = all || memcmp(sent[e].l, l, sizeof l);
+    int from[2] = {192, 192}, to[2] = {-1, -1};
+    for (int y = 0; y < 192; y++) {
+        HdRec row[256], wing[2 * SIDE]; const HdRec *r = n->rec[e][y], *b = beside[y];
+        if (n->hud && n->hud->on[y] == e + 1) { memcpy(row, r, sizeof row); memcpy(wing, b, sizeof wing); hud_row(n->hud, y, out, row, wing); r = row; b = wing; }
+        if (all || memcmp(sent[e].rec[y], r, sizeof row)) { memcpy(sent[e].rec[y], r, sizeof row); if (y < from[0]) from[0] = y; to[0] = y; }
+        if (all || memcmp(sent[e].beside[y], b, sizeof wing)) { memcpy(sent[e].beside[y], b, sizeof wing); if (y < from[1]) from[1] = y; to[1] = y; }
+    }
+    const int pixels = to[0] >= 0 || to[1] >= 0;
     if (lines) { memcpy(sent[e].l, l, sizeof l);
     bind(1, t_line[e]); glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 192, GL_RGBA_INTEGER, GL_UNSIGNED_INT, l); }
-    if (pixels) { memcpy(sent[e].rec, rec, sizeof sent[e].rec);
-    bind(0, t_rec[e]); glTexSubImage2D(GL_TEXTURE_2D, 0, SIDE, 0, 256, 192, GL_RG_INTEGER, GL_UNSIGNED_INT, rec); }
-    if (more) { memcpy(sent[e].beside, beside, sizeof sent[e].beside);
-    bind(0, t_rec[e]); glPixelStorei(GL_UNPACK_ROW_LENGTH, 2 * SIDE);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SIDE, 192, GL_RG_INTEGER, GL_UNSIGNED_INT, beside); glTexSubImage2D(GL_TEXTURE_2D, 0, SIDE + 256, 0, SIDE, 192, GL_RG_INTEGER, GL_UNSIGNED_INT, beside[0] + SIDE);
+    if (pixels) bind(0, t_rec[e]);
+    if (to[0] >= 0) glTexSubImage2D(GL_TEXTURE_2D, 0, SIDE, from[0], 256, to[0] - from[0] + 1, GL_RG_INTEGER, GL_UNSIGNED_INT, sent[e].rec[from[0]]);
+    if (to[1] >= 0) { const HdRec *b = sent[e].beside[from[1]]; const int h = to[1] - from[1] + 1;
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 2 * SIDE);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, from[1], SIDE, h, GL_RG_INTEGER, GL_UNSIGNED_INT, b); glTexSubImage2D(GL_TEXTURE_2D, 0, SIDE + 256, from[1], SIDE, h, GL_RG_INTEGER, GL_UNSIGNED_INT, b + SIDE);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0); }
-    pixels |= more;
     sent[e].filled = 1;
     if (lines || pixels) sent[e].grown = 0;
     if (!S->smooth2d || sent[e].grown) return lines || pixels;
     bind(0, t_rec[e]); bind(1, t_line[e]); sent[e].grown = 1;
-    full(f_i1[e], WIDE * 2, 384, p_grow); glUniform1i(uni(p_grow, "first"), 1); bind(2, t_i2[e]); glDrawArrays(GL_TRIANGLES, 0, 3);
-    full(f_i2[e], WIDE * 4, 768, p_grow); bind(2, t_i1[e]); glUniform1i(uni(p_grow, "first"), 0); glDrawArrays(GL_TRIANGLES, 0, 3);
+    fresh(f_i1[e], WIDE * 2, 384, p_grow); glUniform1i(uni(p_grow, "first"), 1); bind(2, t_i2[e]); glDrawArrays(GL_TRIANGLES, 0, 3);
+    fresh(f_i2[e], WIDE * 4, 768, p_grow); bind(2, t_i1[e]); glUniform1i(uni(p_grow, "first"), 0); glDrawArrays(GL_TRIANGLES, 0, 3);
     return 1;
 }
 /* which engine a screen shows, and whether 3D is on it */
@@ -1106,7 +1126,7 @@ int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) 
     /* a screen where nothing has changed keeps its picture */
     if (!news && pic[screen].there && pic[screen].e == e && pic[screen].layer == (t3 ? layers : 0) && pic[screen].ex == ex && pic[screen].soft2 == S->smooth2d && pic[screen].three == (t3 != 0)) { clock_out(); return 1; }
     pic[screen].there = 1; pic[screen].e = e; pic[screen].layer = t3 ? layers : 0; pic[screen].ex = ex; pic[screen].soft2 = S->smooth2d; pic[screen].three = t3 != 0;
-    full(pic[screen].f, pw, ph, p_screen);
+    fresh(pic[screen].f, pw, ph, p_screen);
     bind(0, t_rec[e]); bind(1, t_line[e]); bind(2, t_i2[e]); bind(3, t3 ? t3 : t_white);
     float down = (float)ph / 192;
     glUniform4f(uni(p_screen, "v"), (float)pw / 2, (float)ph / 2, down, down * (1 + (ex / 128 - 1) * pic[screen].stretch)); glUniform2f(uni(p_screen, "ext"), ex, ext3 > 0 ? ext3 : 128);

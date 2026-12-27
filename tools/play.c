@@ -1,7 +1,7 @@
 /* Plays a game without a screen from a script, and draws the remastered picture of it: for finding what is wrong with one, and how long it takes.
  *   play game.nds game.twp < script
  *   run N | keys abxylrseUDWE or - | press KEYS [frames] | touch X Y | up | tap X Y | mash N | store FILE | load FILE
- *   ds FILE            both screens as the DS has them, PNG
+ *   ds FILE            both screens as the DS has them, PNG; under a remastered picture only with `set whole 1` before the last frame
  *   hd FILE [screen]   the remastered one of the screen with the 3D
  *   set NAME VALUE     w h scale tex shading shadows round wide hud soft smooth remaster size phase (microseconds from a frame to its picture)
  *   clock TIME         the machine's clock: YYYY-MM-DDTHH:MM:SS
@@ -20,8 +20,10 @@
  *   even N             N frames: this thread's own processor time for each, the worst ones and what they had to make
  *   map E N FILE       all of the map of engine E's text layer N, what lies outside the screen too, and a frame where the screen is
  *   sides N            N frames: each time the sides turn plain or open, and maps found to be old there (HdSide.alone)
+ *   chip N [1]         N frames: what a picture asks of the graphics chip, with the stand-in for one (tools/nullgl.c); 1: each pass as well
  *   warm               the chip is made ready now, as the app does it, not with the first picture
  * What it writes holds the game's art: not for passing on. */
+#include <dlfcn.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -468,14 +470,16 @@ int main(int argc, char **argv) {
         }
         else if (sscanf(l, "even %d", &x) == 1) {          /* N frames: the processor's time of this thread for the machine and for the picture, whose worst frames say how even it is, and what those had to make */
             extern u32 hd_tex_made; static float m[20000], d[20000]; double ma = 0, da = 0; if (x > 20000) x = 20000;
-            struct { float v; u32 at, tex, runs, tri; } top[4] = {{0}};
+            struct { float v; u32 at, tex, runs, tri; } top[4] = {{0}}; struct { float v; u32 at; } slow[6] = {{0}};
             for (int i = 0; i < x; i++) {
                 u32 was = hd_tex_made; double p = cpu_ms(); step(); double q = cpu_ms(); draw(due); double r = cpu_ms(); const Mesh *g = hdgl_mesh();
                 m[i] = (float)(q - p); d[i] = (float)(r - q); ma += q - p; da += r - q;
+                for (int k = 0; k < 6; k++) if (m[i] > slow[k].v) { memmove(slow + k + 1, slow + k, (size_t)(5 - k) * sizeof *slow); slow[k].v = m[i]; slow[k].at = s->frame; break; }
                 for (int k = 0; k < 4; k++) if (d[i] > top[k].v) { memmove(top + k + 1, top + k, (size_t)(3 - k) * sizeof *top); top[k].v = d[i]; top[k].at = s->frame; top[k].tex = hd_tex_made - was; top[k].runs = g->nrun; top[k].tri = g->ni / 3; break; }
             }
             qsort(m, (size_t)x, 4, less); qsort(d, (size_t)x, 4, less);
-            printf("machine %.2f ms, 9 of 10 below %.2f, 99 of 100 %.2f, worst %.2f; picture %.2f, %.2f, %.2f, %.2f:", ma / x, m[x * 9 / 10], m[x * 99 / 100], m[x - 1], da / x, d[x * 9 / 10], d[x * 99 / 100], d[x - 1]);
+            printf("machine %.2f ms, 9 of 10 below %.2f, 99 of 100 %.2f, worst %.2f; picture %.2f, %.2f, %.2f, %.2f; the machine's slowest", ma / x, m[x * 9 / 10], m[x * 99 / 100], m[x - 1], da / x, d[x * 9 / 10], d[x * 99 / 100], d[x - 1]);
+            for (int k = 0; k < 6; k++) printf(" @%u %.1f", slow[k].at, slow[k].v); printf(";");
             for (int k = 0; k < 4; k++) printf(" @%u %.1f (%u textures, %u runs, %u triangles)", top[k].at, top[k].v, top[k].tex, top[k].runs, top[k].tri); printf("\n");
         }
         else if (sscanf(l, "seen %d %499s", &x, a) == 2) {     /* N frames: of each new 3D list how many shapes there are and how many of them the display shows, one line each in a file; and how many lists came */
@@ -489,6 +493,11 @@ int main(int argc, char **argv) {
             }
             if (f) fclose(f);
             printf("%d lists, %.0f shapes, %.0f seen, machine %.2f ms\n", lists, np / (lists ? lists : 1), nv / (lists ? lists : 1), t / x);
+        }
+        else if (sscanf(l, "chip %d", &x) == 1) {
+            void (*say)(int) = (void (*)(int))dlsym(RTLD_DEFAULT, "nullgl_say"); int *each = (int *)dlsym(RTLD_DEFAULT, "nullgl_log"); y = 0; sscanf(l, "chip %*d %d", &y);
+            if (!say || !each) printf("chip: only with the stand-in, LD_LIBRARY_PATH=build/nullgl\n");
+            else { say(0); *each = y; for (int i = 0; i < x; i++) { step(); draw(due); paint(0); paint(1); } say(x); *each = 0; }
         }
         else if (!strncmp(l, "warm", 4)) { double p = cpu_ms(); hires_warm(h); printf("the chip is ready after %.1f ms\n", cpu_ms() - p); }
         else if (!strncmp(l, "quit", 4)) break;

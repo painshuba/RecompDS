@@ -771,9 +771,12 @@ static void *machine(void *arg) {
     int frames = 0, was_fast = 0, skip = 0;
     if (g->vcount + 1 == 263) nds_run_to(g, REST);
     Rewind *back = 0; int back_secs = 0;
-    u32 tap = 0; int tap_left = 0;
+    u32 tap = 0; int tap_left = 0, asked = 0;
     for (u32 n = 1; atomic_load(&running); n++) {
-        if (atomic_load(&paused)) {
+        if (!atomic_load(&paused)) asked = 0;
+        else if (bare && !asked && atomic_load(&hires)) { hires_all(atomic_load(&hires)); asked = 1; }     /* one round more, for the picture of the save */
+        else {
+            asked = 0;
             save_flush(g);
             if (stream) AAudioStream_requestPause(stream);
             atomic_store(&parked, 1);

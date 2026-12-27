@@ -106,7 +106,7 @@ struct Hires {
     u32 texver[TEXPG], palver[PALPG];
     u8 *tex, *pal;
     int last_screen; u32 flips;
-    int hd_want, sides[8], bare, needs;
+    int hd_want, sides[8], bare, needs, spare, left, all;       /* left: some of it was not drawn; spare: nobody looks at this frame's own pixels; all: they are asked for */
     Moves moves[2]; Way *mid[2][NMID], *mid_now[2], *mid_line; int mid_n[2];     /* mid_line: while a line of it is drawn */
     /* the drawing thread only */
     Pool pool;
@@ -163,11 +163,13 @@ void hires_time(Hires *h, s64 t) { h->due = t; }
 void hires_remaster(Nds *s, int on) { if (s->hi) s->hi->hd_want = on && atomic_load(&s->hi->hd) >= 0; }
 int hires_bare(Hires *h) { return h->bare; }
 int hires_whole;                        /* for the tools: every frame is drawn in full */
-int hires_no_need(Hires *h, u32 frame) {        /* one in 32 is drawn all the same: for the pictures of save states */
+void hires_all(Hires *h) { h->all = 1; }
+int hires_no_need(Hires *h, u32 frame) {        /* now and then one is drawn all the same, for when the remastered picture is turned off; it takes longer than any other frame */
     int needs = h->needs;
     h->needs = 0;
-    return h->hd_want && atomic_load(&h->hd) > 0 && !needs && !hires_whole && (frame & 31);
+    return h->hd_want && atomic_load(&h->hd) > 0 && !needs && !hires_whole && !h->all && (frame & 255);
 }
+int hires_unseen(Hires *h) { h->left |= h->spare; return h->spare; }
 s64 hires_began(Hires *h) { return atomic_load(&h->hd) > 0 ? hdgl_began() : 0; }
 float hires_across(Hires *h, int i) { int k = atomic_load(&h->across[i & 1]); return k > 1000 ? (float)k / 1000 : 1; }
 int hires_remastered(Hires *h) { return atomic_load(&h->hd); }
@@ -211,7 +213,7 @@ static void pages(u8 *mine, u32 *ver, u32 *v, const u8 *src, u32 off, u32 len) {
 void hires_shown(Nds *s) {
     Hires *h = s->hi;
     Shot *c = h->cur;
-    h->bare = 0;
+    h->bare = h->left; h->left = 0;
     if (c && c->hd) for (int y = 0; y < H; y++) { h->bare |= c->line[0][y].blind == 1; h->needs |= c->line[0][y].blind == 2; }
     if (c) {
         c->bare = h->bare;
@@ -250,6 +252,7 @@ void hires_frame(Nds *s, int drawn) {
     u32 next = ++h->cur_frame;
     Shot *n = h->shot[next % NSHOT];
     s->arm9.beside = hires_reach(h) > 128 ? SIDE : 0;       /* sprites the game would leave out are wanted beside the screen */
+    h->spare = h->hd_want && atomic_load(&h->hd) > 0 && !hires_whole && !h->all && (s->frame & 255); h->all = 0;
     h->cur = s->skip_next || (h->rd_frame && n->frame == h->rd_frame) ? 0 : n;
     if (h->cur) n->frame = 0;
     n = h->cur;
@@ -307,6 +310,15 @@ const Moves *hires_part(Hires *h, int e, int y) {
 }
 void hires_no_part(Hires *h, int e) { h->moves[e].part = 0; h->mid_now[e] = h->mid_line = 0; }
 u32 *hires_part_px(Hires *h, int e, int y) { (void)e; return h->mid_line->fb + y * W; }
+/* That line is as the game has it. px: its own colours */
+void hires_part_same(Hires *h, int e, int y, const u32 *px) {
+    Way *w = h->mid_line; const Shot *c = h->cur;
+    w->line[y] = c->line[e][y];
+    if (c->line[e][y].unnoted) memcpy(w->fb + y * W, px, W * sizeof *px); else memcpy(w->rec[y], c->rec[e][y], sizeof w->rec[y]);
+    if (hires_side(h, e, y)) w->beside[y] = c->beside[e][y];
+    if (c->hud.on[y] == e + 1) { w->hud.on[y] = c->hud.on[y]; memcpy(w->hud.px[y], c->hud.px[y], sizeof w->hud.px[y]); }
+    hires_parted(h);
+}
 void hires_parted(Hires *h) { h->mid_line->lines++; h->mid_line = 0; }
 
 HdLine *hires_hd_line(Hires *h, int e, int y, HdRec **rec) {
