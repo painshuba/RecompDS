@@ -720,18 +720,20 @@ u8 gpu2d_left_out(Nds *s, int engine, u32 dispcnt, int bg, u32 cnt, u32 hofs, u3
     if (many > 19) memset(how, 0, 64);          /* another place */
     for (u32 y = 0; y < H && many; y++) {
         if (!now[y]) continue;
-        u8 new_[64] = {0}; int n = 0, wide = 0;     /* by columns from the screen's left edge on */
+        u8 new_[64] = {0}; u16 row[64]; int n = 0, wide = 0, any = 0;     /* by columns from the screen's left edge on; any: which sides hold more than one tile over and over */
         for (u32 x = 0; x < W; x++) {
             const u32 b = (y >> 5) * 2 + (x >> 5); const u16 v = rd16v(vram_engine_ptr(s, engine, 0, base + b * 0x800) + (y & 31) * 64 + (x & 31) * 2);
-            u16 *o = &old[(b * 32 + (y & 31)) * 32 + (x & 31)]; if (v != *o) new_[(x - (hofs >> 3)) & 63] = 1; *o = v;
+            u16 *o = &old[(b * 32 + (y & 31)) * 32 + (x & 31)]; if (v != *o) new_[(x - (hofs >> 3)) & 63] = 1; *o = v; row[(x - (hofs >> 3)) & 63] = v;
         }
+        for (int i = 1; i < 14; i++) any |= (row[48 + i] != row[48]) | (row[34 + i] != row[34]) << 1;
         const u32 from = (y - (vofs >> 3)) & (H - 1);
         if (many < 20 && from > 0 && from < 23) continue;       /* in sight: something in the place itself changed */
         for (int i = 0; i < 33; i++) n += new_[i];
         for (int i = 35; i < 62; i++) wide += new_[i];
         if (wide > 1) how[y] = 4;
-        else if (n > 7) { const u8 to = (u8)((new_[0] + new_[1] + new_[2] + new_[3] > 1) | (new_[29] + new_[30] + new_[31] + new_[32] > 1) << 1); if (to) how[y] = to; }
+        else if (n > 7) { const int to = ((new_[0] + new_[1] + new_[2] + new_[3] > 1) | (new_[29] + new_[30] + new_[31] + new_[32] > 1) << 1) & any; if (to) how[y] = (u8)to; }
     }
+    /* (any: a place that ends there leaves nothing out) */
     for (u32 y = 0; y < H; y++) for (int k = 0; k < 3; k++) rows[k] += how[y] >> k & 1;
     return (u8)((rows[0] > 1 && rows[0] > rows[2]) | (rows[1] > 1 && rows[1] > rows[2]) << 1);
 }
