@@ -479,14 +479,45 @@ static void trim(Hires *h) {
 typedef struct { float x, y, w; } Mid;
 static Mid middle(const HPoly *p) { Mid m = {0, 0, 0}; for (int i = 0; i < p->n; i++) { m.x += (float)p->v[i].x; m.y += (float)p->v[i].y; m.w += (float)p->v[i].w; } float k = 1.0f / p->n; m.x *= k; m.y *= k; m.w *= k; return m; }
 
+/* Equal polygons near each other, a flower's petals say, are not told apart by which is nearest once the camera turns by more than lies between them.
+ * As many of them in both lists were most likely drawn in the same order: if that has them move more alike by far than the nearest do, it is right. */
+static void in_order(Hires *h, const Geo *a, const Geo *b, const s16 *ha, const s16 *na, const s16 *hb, const s16 *nb, const Mid *mb, int every) {
+    static u8 seen[HPOLYS]; static Mid ma[HPOLYS]; memset(seen, 0, a->n);
+    for (u32 i = 0; i < a->n; i++) {
+        const HPoly *p = &a->p[i]; s16 x[160], y[160]; int n = 0, m = 0, far_ = 0;
+        if (seen[i]) continue;
+        for (int j = ha[p->id >> 20]; j >= 0; j = na[j]) if (a->p[j].id == p->id && a->p[j].n == p->n && a->p[j].view == p->view) { seen[j] = 1; if (n < 160) x[n] = (s16)j; n++; }
+        if (n < 2 || n > 160) continue;
+        for (int j = hb[p->id >> 20]; j >= 0 && m <= n; j = nb[j]) if (b->p[j].id == p->id && b->p[j].n == p->n && b->p[j].view == p->view) { if (m < 160) y[m] = (s16)j; m++; }
+        if (m != n) continue;
+        float apart[2] = {0, 0};
+        for (int k = 0; k < n; k++) ma[x[k]] = middle(&a->p[x[k]]);
+        for (int way = 0; way < 2; way++) {
+            float s[3] = {0, 0, 0}, d[160][3]; int c = 0;
+            for (int k = 0; k < n; k++) {
+                if (!a->p[x[k]].shown && !every) continue;
+                int j = way ? y[k] : h->match[x[k]]; if (j < 0) { apart[way] += 0.5f; continue; }
+                const Mid *u = &ma[x[k]], *v = &mb[j]; float w = (fabsf(u->w) + fabsf(v->w)) * 0.5f + 1.0f;
+                d[c][0] = (v->x - u->x) / w; d[c][1] = (v->y - u->y) / w; d[c][2] = (v->w - u->w) / w;
+                if (way && fabsf(d[c][0]) + fabsf(d[c][1]) + fabsf(d[c][2]) >= 0.5f) far_ = 1;
+                for (int q = 0; q < 3; q++) s[q] += d[c][q]; c++;
+            }
+            for (int k = 0; k < c; k++) for (int q = 0; q < 3; q++) apart[way] += fabsf(d[k][q] - s[q] / (float)c);
+        }
+        if (far_ || apart[1] * 2 > apart[0]) continue;
+        for (int k = 0; k < n; k++) if (a->p[x[k]].shown || every) { h->msum += a->p[x[k]].shown && h->match[x[k]] < 0; h->match[x[k]] = y[k]; }
+    }
+}
 static void match(Hires *h, const Geo *a, const Geo *b, int every) {      /* every: also polygons that are not drawn: a remastered scene has a use for them */
     if (h->ma == a->seq && h->mb == b->seq && h->mevery >= every) return;
     h->ma = a->seq; h->mb = b->seq; h->mevery = every; h->msum = h->mall = 0;
-    static s16 head[4096], next[HPOLYS];        /* the drawing thread only */
+    static s16 head[4096], next[HPOLYS], from[4096], then[HPOLYS];      /* the drawing thread only */
     static Mid mid[HPOLYS];
     static u8 taken[HPOLYS];
     memset(head, -1, sizeof head); memset(taken, 0, b->n);
     for (int i = (int)b->n - 1; i >= 0; i--) { u32 k = b->p[i].id >> 20; next[i] = head[k]; head[k] = (s16)i; mid[i] = middle(&b->p[i]); }
+    memset(from, -1, sizeof from);
+    for (int i = (int)a->n - 1; i >= 0; i--) { u32 k = a->p[i].id >> 20; then[i] = from[k]; from[k] = (s16)i; }
     for (u32 i = 0; i < a->n; i++) {
         const HPoly *p = &a->p[i];
         h->match[i] = -1;
@@ -505,6 +536,7 @@ static void match(Hires *h, const Geo *a, const Geo *b, int every) {      /* eve
         }
         if (bi >= 0) { taken[bi] = 1; h->match[i] = (s16)bi; h->msum += p->shown; }
     }
+    in_order(h, a, b, from, then, head, next, mid, every);
     if (h->msum * 5 < h->mall * 2) { for (u32 i = 0; i < a->n; i++) h->match[i] = -1; }     /* another scene */
     atomic_store(&h->pct, h->mall ? h->msum * 100 / h->mall : 0);
 }
