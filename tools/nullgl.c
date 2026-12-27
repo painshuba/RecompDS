@@ -8,10 +8,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-typedef struct { int w, h, px, n; } Img;                    /* px: bytes a pixel, n: samples */
+typedef struct { int w, h, px, n, good; } Img;              /* px: bytes a pixel, n: samples; good: holds something worth reading */
 enum { MANY = 16384 };
 static Img tex[MANY], rb[MANY];
-static struct { Img *at[5]; int id[5], good[5]; } fbo[MANY];      /* colours 0 to 3, depth; good: holds something worth reading */
+static struct { Img *at[5]; } fbo[MANY];      /* colours 0 to 3, depth */
 static GLuint names = 1, unit, bound[32][2], bound_rb, fb_draw, fb_read, prog;
 static GLint on_buf[8];
 static struct { GLuint f; int open, draws, tris, load, clear[5]; } pass;
@@ -26,7 +26,7 @@ static int bytes_of(GLenum f) {
 static void end_pass(void) {
     if (!pass.open) return;
     double st = 0;
-    for (int i = 0; i < 5; i++) { const Img *m = fbo[pass.f].at[i]; if (m && fbo[pass.f].good[i]) st += (double)m->w * m->h * m->px * m->n; }
+    for (int i = 0; i < 5; i++) { const Img *m = fbo[pass.f].at[i]; if (m && m->good) st += (double)m->w * m->h * m->px * m->n; }
     c.store += st;
     if (nullgl_log) { const Img *m = fbo[pass.f].at[0] ? fbo[pass.f].at[0] : fbo[pass.f].at[4]; fprintf(stderr, "  pass: target %u, %d x %d x %d, %d draws, %d corners, reads %.2f MB, writes %.2f MB\n", pass.f, m ? m->w : 0, m ? m->h : 0, m ? m->n : 0, pass.draws, pass.tris, pass.load / 1e6, st / 1e6); }
     pass.open = 0;
@@ -35,7 +35,7 @@ static void end_pass(void) {
 static void begin(int what) {
     if (!pass.open || pass.f != fb_draw) {
         end_pass(); memset(&pass, 0, sizeof pass); pass.f = fb_draw; pass.open = 1; c.passes++;
-        for (int i = 0; i < 5; i++) { const Img *m = fbo[fb_draw].at[i]; if (m && fbo[fb_draw].good[i] && !(what >> i & 1)) { double b = (double)m->w * m->h * m->px * m->n; c.load += b; pass.load += (int)b; } if (m) fbo[fb_draw].good[i] = 1; }
+        for (int i = 0; i < 5; i++) { Img *m = fbo[fb_draw].at[i]; if (m && m->good && !(what >> i & 1)) { double b = (double)m->w * m->h * m->px * m->n; c.load += b; pass.load += (int)b; } if (m) m->good = 1; }
     }
 }
 static void draw(int n, int from) { begin(0); MIX(prog, fb_draw, n, from, bound[0][0], bound[1][0], bound[2][0], bound[3][0]); pass.draws++; pass.tris += n; c.draws++; c.corners += n; const Img *m = fbo[fb_draw].at[0]; if (n == 3 && m) c.full += (double)m->w * m->h; }
@@ -53,21 +53,21 @@ void glBindFramebuffer(GLenum t, GLuint f) { if (t != GL_READ_FRAMEBUFFER) fb_dr
 void glBindRenderbuffer(GLenum t, GLuint n) { bound_rb = n; }
 #define GEN(name) void name(GLsizei n, GLuint *o) { for (int i = 0; i < n; i++) o[i] = names++; if (names >= MANY) names = MANY / 2; }
 GEN(glGenTextures) GEN(glGenBuffers) GEN(glGenFramebuffers) GEN(glGenRenderbuffers) GEN(glGenVertexArrays) GEN(glGenQueries)
-static void image(GLenum t, GLint l, GLenum f, int w, int h, int n) { if (!l && bound[unit][slot(t)] < MANY) tex[bound[unit][slot(t)]] = (Img){w, h, bytes_of(f), n}; }
+static void image(GLenum t, GLint l, GLenum f, int w, int h, int n) { if (!l && bound[unit][slot(t)] < MANY) tex[bound[unit][slot(t)]] = (Img){w, h, bytes_of(f), n, 0}; }
 static int size_of(int w, int h, GLenum f, GLenum t) { int k = f == GL_RGBA || f == GL_RGBA_INTEGER ? 4 : f == GL_RG || f == GL_RG_INTEGER ? 2 : f == GL_RGB ? 3 : 1; return t == 0x8033 || t == 0x8034 || t == 0x8363 ? w * h * 2 : w * h * k * (t == GL_UNSIGNED_INT || t == GL_FLOAT ? 4 : t == GL_UNSIGNED_SHORT || t == GL_HALF_FLOAT ? 2 : 1); }
 static volatile unsigned char seen;
 void glTexImage2D(GLenum t, GLint l, GLint i, GLsizei w, GLsizei h, GLint b, GLenum f, GLenum ty, const void *p) { image(t, l, (GLenum)i, w, h, 1); if (p) mix(p, size_of(w, h, f, ty)), c.up += size_of(w, h, f, ty), c.ups++; }
 void glTexSubImage2D(GLenum t, GLint l, GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum ty, const void *p) { const int k = size_of(1, 1, f, ty), r = row_length ? row_length : w; MIX(l, x, y, w, h); for (int i = 0; i < h; i++) mix((const char *)p + (size_t)i * r * k, (size_t)w * k); c.up += size_of(w, h, f, ty); c.ups++; }
 void glTexStorage2DMultisample(GLenum t, GLsizei n, GLenum f, GLsizei w, GLsizei h, GLboolean x) { image(t, 0, f, w, h, n); }
 void glTexStorage2D(GLenum t, GLsizei n, GLenum f, GLsizei w, GLsizei h) { image(t, 0, f, w, h, 1); }
-void glRenderbufferStorageMultisample(GLenum t, GLsizei n, GLenum f, GLsizei w, GLsizei h) { rb[bound_rb % MANY] = (Img){w, h, bytes_of(f), n ? n : 1}; }
+void glRenderbufferStorageMultisample(GLenum t, GLsizei n, GLenum f, GLsizei w, GLsizei h) { rb[bound_rb % MANY] = (Img){w, h, bytes_of(f), n ? n : 1, 0}; }
 static int spot(GLenum a) { return a >= GL_COLOR_ATTACHMENT0 && a < GL_COLOR_ATTACHMENT0 + 4 ? (int)(a - GL_COLOR_ATTACHMENT0) : 4; }
-void glFramebufferTexture2D(GLenum t, GLenum a, GLenum k, GLuint n, GLint l) { fbo[fb_draw].at[spot(a)] = n ? &tex[n % MANY] : 0; fbo[fb_draw].good[spot(a)] = 0; }
-void glFramebufferRenderbuffer(GLenum t, GLenum a, GLenum k, GLuint n) { fbo[fb_draw].at[spot(a)] = n ? &rb[n % MANY] : 0; fbo[fb_draw].good[spot(a)] = 0; }
+void glFramebufferTexture2D(GLenum t, GLenum a, GLenum k, GLuint n, GLint l) { fbo[fb_draw].at[spot(a)] = n ? &tex[n % MANY] : 0; }
+void glFramebufferRenderbuffer(GLenum t, GLenum a, GLenum k, GLuint n) { fbo[fb_draw].at[spot(a)] = n ? &rb[n % MANY] : 0; }
 void glInvalidateFramebuffer(GLenum t, GLsizei n, const GLenum *a) {
     const GLuint f = t == GL_READ_FRAMEBUFFER ? fb_read : fb_draw;
-    if (f == fb_draw && t != GL_READ_FRAMEBUFFER && !pass.open) for (int i = 0; i < n; i++) fbo[f].good[spot(a[i])] = 0;
-    for (int i = 0; i < n; i++) fbo[f].good[spot(a[i])] = 0;
+    if (pass.open && pass.f != f) end_pass();
+    for (int i = 0; i < n; i++) if (fbo[f].at[spot(a[i])]) fbo[f].at[spot(a[i])]->good = 0;
 }
 void glClear(GLbitfield b) { begin((b & GL_COLOR_BUFFER_BIT ? 15 : 0) | (b & (GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT) ? 16 : 0)); }
 /* the clears of one picture's beginning are one */
@@ -79,7 +79,7 @@ void glDrawArrays(GLenum m, GLint f, GLsizei n) { draw(n, f); }
 void glDrawElements(GLenum m, GLsizei n, GLenum t, const void *p) { draw(n, (int)(size_t)p); }
 void glBlitFramebuffer(GLint a, GLint b, GLint w, GLint h, GLint e, GLint f, GLint g, GLint i, GLbitfield m, GLenum x) {
     end_pass(); c.blits++; c.blitpx += (double)(w - a) * (h - b);
-    for (int k = 0; k < 5; k++) if (fbo[fb_draw].at[k] && (m & (k == 4 ? GL_DEPTH_BUFFER_BIT : GL_COLOR_BUFFER_BIT))) fbo[fb_draw].good[k] = 1;
+    for (int k = 0; k < 5; k++) if (fbo[fb_draw].at[k] && (m & (k == 4 ? GL_DEPTH_BUFFER_BIT : GL_COLOR_BUFFER_BIT))) fbo[fb_draw].at[k]->good = 1;
     if (nullgl_log) fprintf(stderr, "  blit: %u to %u, %d x %d, %s\n", fb_read, fb_draw, w, h, m & GL_DEPTH_BUFFER_BIT ? "depth" : "colour");
 }
 void glBufferData(GLenum t, GLsizeiptr n, const void *p, GLenum u) { if (p) mix(p, n), c.buf += (double)n, c.bufs++; }
@@ -103,6 +103,8 @@ void glFlush(void) {}
 UNI(glUniform1f, MIX(a), GLfloat a) UNI(glUniform1i, MIX(a), GLint a) UNI(glUniform2f, MIX(a, b), GLfloat a, GLfloat b) UNI(glUniform3f, MIX(a, b, d), GLfloat a, GLfloat b, GLfloat d) UNI(glUniform4f, MIX(a, b, d, e), GLfloat a, GLfloat b, GLfloat d, GLfloat e)
 UNI(glUniform4i, MIX(a, b, d, e), GLint a, GLint b, GLint d, GLint e) UNI(glUniform2i, MIX(a, b), GLint a, GLint b) UNI(glUniform1fv, mix(v, (size_t)n * 4), GLsizei n, const GLfloat *v) UNI(glUniform2fv, mix(v, (size_t)n * 8), GLsizei n, const GLfloat *v) UNI(glUniform3fv, mix(v, (size_t)n * 12), GLsizei n, const GLfloat *v) UNI(glUniform4fv, mix(v, (size_t)n * 16), GLsizei n, const GLfloat *v)
 UNI(glUniform1iv, mix(v, (size_t)n * 4), GLsizei n, const GLint *v) UNI(glUniform4iv, mix(v, (size_t)n * 16), GLsizei n, const GLint *v) UNI(glUniform1ui, MIX(a), GLuint a) UNI(glUniform4ui, MIX(a, b, d, e), GLuint a, GLuint b, GLuint d, GLuint e) UNI(glUniform1uiv, mix(v, (size_t)n * 4), GLsizei n, const GLuint *v) UNI(glUniform4uiv, mix(v, (size_t)n * 16), GLsizei n, const GLuint *v) UNI(glUniformMatrix4fv, mix(v, (size_t)n * 64), GLsizei n, GLboolean t, const GLfloat *v)
+void glColorMaski(GLuint i, GLboolean a, GLboolean b, GLboolean d, GLboolean e) { c.states++; MIX(i, a); }
+void glColorMaski(GLuint i, GLboolean a, GLboolean b, GLboolean d, GLboolean e) { c.states++; MIX(i, a); }
 /* the rest: what sets a state is counted, and nothing else happens */
 #define ST(name, sum, ...) void name(__VA_ARGS__) { c.states++; sum; }
 #define NO(name, ...) void name(__VA_ARGS__) {}

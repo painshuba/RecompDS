@@ -445,14 +445,16 @@ int main(int argc, char **argv) {
         }
         else if (sscanf(l, "even %d", &x) == 1) {          /* N frames: the processor's time of this thread for the machine and for the picture, whose worst frames say how even it is, and what those had to make */
             extern u32 hd_tex_made; static float m[20000], d[20000]; double ma = 0, da = 0; if (x > 20000) x = 20000;
-            struct { float v; u32 at, tex, runs, tri; } top[4] = {{0}};
+            struct { float v; u32 at, tex, runs, tri; } top[4] = {{0}}; struct { float v; u32 at; } slow[6] = {{0}};
             for (int i = 0; i < x; i++) {
                 u32 was = hd_tex_made; double p = cpu_ms(); step(); double q = cpu_ms(); draw(due); double r = cpu_ms(); const Mesh *g = hdgl_mesh();
                 m[i] = (float)(q - p); d[i] = (float)(r - q); ma += q - p; da += r - q;
+                for (int k = 0; k < 6; k++) if (m[i] > slow[k].v) { memmove(slow + k + 1, slow + k, (size_t)(5 - k) * sizeof *slow); slow[k].v = m[i]; slow[k].at = s->frame; break; }
                 for (int k = 0; k < 4; k++) if (d[i] > top[k].v) { memmove(top + k + 1, top + k, (size_t)(3 - k) * sizeof *top); top[k].v = d[i]; top[k].at = s->frame; top[k].tex = hd_tex_made - was; top[k].runs = g->nrun; top[k].tri = g->ni / 3; break; }
             }
             qsort(m, (size_t)x, 4, less); qsort(d, (size_t)x, 4, less);
-            printf("machine %.2f ms, 9 of 10 below %.2f, 99 of 100 %.2f, worst %.2f; picture %.2f, %.2f, %.2f, %.2f:", ma / x, m[x * 9 / 10], m[x * 99 / 100], m[x - 1], da / x, d[x * 9 / 10], d[x * 99 / 100], d[x - 1]);
+            printf("machine %.2f ms, 9 of 10 below %.2f, 99 of 100 %.2f, worst %.2f; picture %.2f, %.2f, %.2f, %.2f; the machine's slowest", ma / x, m[x * 9 / 10], m[x * 99 / 100], m[x - 1], da / x, d[x * 9 / 10], d[x * 99 / 100], d[x - 1]);
+            for (int k = 0; k < 6; k++) printf(" @%u %.1f", slow[k].at, slow[k].v); printf(";");
             for (int k = 0; k < 4; k++) printf(" @%u %.1f (%u textures, %u runs, %u triangles)", top[k].at, top[k].v, top[k].tex, top[k].runs, top[k].tri); printf("\n");
         }
         else if (sscanf(l, "seen %d %499s", &x, a) == 2) {     /* N frames: of each new 3D list how many shapes there are and how many of them the display shows, one line each in a file; and how many lists came */
