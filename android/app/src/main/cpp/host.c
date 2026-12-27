@@ -1010,7 +1010,9 @@ FN(void, touch)(JNIEnv *e, jclass k, jboolean down, jint x, jint y) {
     Hires *hi = atomic_load(&hires);
     float across = hi && atomic_load(&opt_fit) ? hires_across(hi, 1) : 1;      /* where the picture is stretched over the display, so are its places */
     if (across > 1) x = (jint)floorf(((float)x - 127.5f) / across + 128);
-    x = x < 0 ? 0 : x > 255 ? 255 : x; y = y < 0 ? 0 : y > 191 ? 191 : y;
+    y = y < 0 ? 0 : y > 191 ? 191 : y;
+    if (hi && atomic_load(&opt_fit) && want_remaster()) { int at[2] = {x, y}; hires_touch(hi, down, &at[0], &at[1]); x = at[0]; y = at[1]; }      /* pieces of the HUD are shown elsewhere than the game has them */
+    x = x < 0 ? 0 : x > 255 ? 255 : x;
     u32 now = (down ? 1u << 31 : 0) | (u32)x << 8 | (u32)y, was = atomic_exchange(&in_touch, now);
     if (down && !(was >> 31)) atomic_store(&in_tap, now);
 }
