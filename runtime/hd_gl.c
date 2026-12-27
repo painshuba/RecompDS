@@ -943,9 +943,37 @@ static int engine_of(const HdSnap *n, int screen, int *is3d) {
 /* Whether a screen's 3D goes on at its sides: not where it does not reach the edge itself (a level drawn in 2D with figures in 3D, a small window). What
  * lies before it does not matter: a menu that opens must not change the picture round it. */
 static struct { u32 at, since; int wide, known, now; } was[2];
+/* A flat place put together from pieces, as a street seen from the side, ends beside the screen where its pieces do, often in stairs, with holes between. It is seen as far
+ * as all of it goes, and ends there in one line: how many columns on each side, SIDE when it goes on or is no such place */
+static void flat_end(const HdSnap *n, int out[2]) {
+    static unsigned long long on[2][192]; memset(on, 0, sizeof on);
+    out[0] = out[1] = SIDE;
+    for (u32 i = 0; n->has3d && i < n->geo->npoly; i++) {
+        const GeoPoly *p = &n->geo->poly[i]; const s32 *P = n->geo->proj[p->proj]; const HdTex *t = n->geo->tex[i];
+        if (p->hidden || p->n != 4 || (p->attr >> 16 & 31) != 31) continue;
+        if (abs(P[3]) + abs(P[7]) + abs(P[11]) > 2) return;             /* a view with depth ends as what is in it does */
+        if (t && t->holes) continue;
+        float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+        for (int v = 0; v < 4; v++) {
+            const GeoVtx *q = &n->geo->vtx[p->first + v]; const float w = q->w ? (float)q->w : 4096, x = (float)q->x / w * 128, y = 96 - (float)q->y / w * 96;
+            x0 = fminf(x0, x); x1 = fmaxf(x1, x); y0 = fminf(y0, y); y1 = fmaxf(y1, y);
+        }
+        const int up = y0 < 0 ? 0 : (int)(y0 + .5f), down = y1 > 192 ? 192 : (int)(y1 + .5f);
+        for (int k = 0; k < 2; k++) {               /* columns from -1, the screen's last, outwards */
+            float a = (k ? x0 : -x1) - 127, b = (k ? x1 : -x0) - 127; int c0 = a < 0 ? 0 : (int)(a + .5f), c1 = b > SIDE + 1 ? SIDE + 1 : b < 0 ? 0 : (int)(b + .5f);
+            if (c1 > c0 && c0 < 64) for (int y = up; y < down; y++) on[k][y] |= (c1 > 63 ? ~0ull : (1ull << c1) - 1) & ~((1ull << c0) - 1);
+        }
+    }
+    for (int k = 0; k < 2; k++) {
+        int least = SIDE, rows = 0, short_ = 0;
+        for (int y = 0; y < 192; y++) if (on[k][y] & 1) { int c = 0; while (c < SIDE && on[k][y] >> (c + 1) & 1) c++; rows++; short_ += c < SIDE; if (c < least) least = c; }
+        if (rows > 176 && short_ > 7) out[k] = least;
+    }
+}
 static int sides(const HdSnap *n, int e, int screen, int is3d, float ex) {
     if (was[screen].known && n->frame == was[screen].at) return was[screen].wide;
     int flat = 0;
+    flat_end(n, side_ends[screen]);
     for (int y = 0; y < 192; y++) for (int k = 0; k < 2; k++) flat += !(n->rec[e][y][k ? 254 : 1].fl & HD_SOLID3D);
     /* ... or one drawn as polygons, without a view, over the 3D */
     static u8 sheet[2][192];
