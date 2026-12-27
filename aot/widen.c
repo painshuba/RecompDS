@@ -232,6 +232,23 @@ static int counts(const Seg *s, const I *q, int n, int m, Loop *l) {        /* d
     return l->start >= 0;
 }
 
+/* How far away a thing may be and still be drawn is kept with the thing, and a game that lets the player look through a glass makes it twice as much then:
+ *
+ *     d = distance(camera, thing);  far = [thing + n];  if (looking) far <<= 1;  d > far: out
+ *
+ * So all else is ready for things farther away. Is instruction n that compare? The d is made less. */
+static int twice(const I *q, int n, int m) {
+    const u32 w = q[n].w; const int d = (int)(w >> 16 & 15), far = (int)(w & 15); u32 to, next;
+    if (n < 4 || (w & 0xFFF0FFF0) != 0xE1500000 || q[n - 1].w != (0x11A00080u | (u32)far << 12 | (u32)far) || (q[n - 2].w & 0xFFF0FFFF) != 0xE3500000) return 0;
+    const int cc = branch(q, n, m, 0, &to, &next); int own = 0;
+    if (cc != 13 && cc != 12) return 0;
+    for (int i = n - 3; i >= 0 && i >= n - 8; i--) {
+        if ((q[i].w & 0xFFF0F000) == (0xE5900000u | (u32)far << 12) && (q[i].w >> 16 & 15) != 15) own = 1;
+        else if (q[i].w >> 24 == 0xEB) return own && d == 0;
+    }
+    return 0;
+}
+
 static void put(WideSite **o, int *n, int *cap, WideSite s) {
     if (*n == *cap) { *cap = *cap ? *cap * 2 : 64; *o = realloc(*o, (size_t)*cap * sizeof **o); if (!*o) abort(); }
     (*o)[(*n)++] = s;
@@ -371,6 +388,7 @@ void widen(Rom *r, int cpu) {
                         if (other && sprite(s, q, a, m, t, 200)) { put(&o, &n, &cap, (WideSite){q[a].a, q[a].w, -1, 0}); put(&o, &n, &cap, (WideSite){q[sum].a, q[sum].w, 1, 0}); }
                         continue;
                     }
+                    if (!t && twice(q, a, m)) { put(&o, &n, &cap, (WideSite){q[a].a, q[a].w, 3, 7}); continue; }
                     int by; const int left = about(s, q, a, m, t, &by);
                     if (left >= 0) { put(&o, &n, &cap, (WideSite){q[a].a | (u32)t, q[a].w, -1, by}); put(&o, &n, &cap, (WideSite){q[left].a | (u32)t, q[left].w, 1, by}); continue; }
                     int far, near;
