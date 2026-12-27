@@ -18,8 +18,10 @@
  *   runs               what the last scene is made of
  *   time N             N frames: how long the machine, the notes, the scene and the drawing take
  *   even N             N frames: this thread's own processor time for each, the worst ones and what they had to make
+ *   chip N [1]         N frames: what a picture asks of the graphics chip, with the stand-in for one (tools/nullgl.c); 1: each pass as well
  *   warm               the chip is made ready now, as the app does it, not with the first picture
  * What it writes holds the game's art: not for passing on. */
+#include <dlfcn.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -464,6 +466,11 @@ int main(int argc, char **argv) {
             }
             if (f) fclose(f);
             printf("%d lists, %.0f shapes, %.0f seen, machine %.2f ms\n", lists, np / (lists ? lists : 1), nv / (lists ? lists : 1), t / x);
+        }
+        else if (sscanf(l, "chip %d", &x) == 1) {
+            void (*say)(int) = (void (*)(int))dlsym(RTLD_DEFAULT, "nullgl_say"); int *each = (int *)dlsym(RTLD_DEFAULT, "nullgl_log"); y = 0; sscanf(l, "chip %*d %d", &y);
+            if (!say || !each) printf("chip: only with the stand-in, LD_LIBRARY_PATH=build/nullgl\n");
+            else { say(0); *each = y; for (int i = 0; i < x; i++) { step(); draw(due); paint(0); paint(1); } say(x); *each = 0; }
         }
         else if (!strncmp(l, "warm", 4)) { double p = cpu_ms(); hires_warm(h); printf("the chip is ready after %.1f ms\n", cpu_ms() - p); }
         else if (!strncmp(l, "quit", 4)) break;
