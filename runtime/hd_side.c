@@ -111,6 +111,15 @@ static int plain(const u16 *in, int k) {
     for (int i = 1; i < 4; i++) if (p[i] != p[0]) return 0;
     return 1;
 }
+/* A soft light over everything: at that edge there is nothing in it that has an outline, from the first line to the last. Its colours at the edge go on, line by line */
+static int glow(const HdSide *S, int bg, int k) {
+    for (int y = 0; y < SCREEN_H; y++) {
+        if (S[y].on != 1 || !S[y].kind[bg]) return 0;
+        const u16 *p = S[y].in[bg][k], *up = S[y ? y - 1 : 0].in[bg][k];
+        for (int x = 0; x < SIDE_IN; x++) if (!(p[x] & 0x8000) || apart(p[x], p[x ? x - 1 : 0]) > 3 || apart(p[x], up[x]) > 3) return 0;
+    }
+    return 1;
+}
 /* A strip across the screen (chequers, a border) whose pattern does not fit the map's width: after p columns the line looks the same, wherever nothing lies on it */
 static int repeats(const HdRec *r, int bg, int p) {
     int n = 0, not = 0;
@@ -517,6 +526,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             else if (ok == L->ok[k]) L->turn[k] = 0;
             else if (++L->turn[k] > 8) L->ok[k] = (u8)ok, L->turn[k] = 0;
             if (L->ok[k] || old_there >> k & 1) continue;
+            if (go > 0 && !clash && glow(S, bg, k)) { for (int y = 0; y < SCREEN_H; y++) flat[bg][k][y] = S[y].in[bg][k][k ? SIDE_IN - 1 : 0]; continue; }
             int some = 0, even = 0, steps = 0, bands = 0; static u8 whole[SCREEN_H];  /* a bar or a box; a drawing would leave stripes */
             for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg] && (whole[y] = 0, S[y].in[bg][k][k ? SIDE_IN - 1 : 0] & 0x8000)) { some++; even += plain(S[y].in[bg][k], k);
                 int all = 1; for (int x = 1; x < SIDE_IN; x++) all &= S[y].in[bg][k][x] == S[y].in[bg][k][0];
