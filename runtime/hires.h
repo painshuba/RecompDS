@@ -98,6 +98,7 @@ void hires_moves(Hires *h, int engine, int line, const u8 *io, const u8 *oam, in
 const Moves *hires_part(Hires *h, int engine, int line);       /* the line is wanted once more, on its way: until hires_parted, hires_hd_line, hires_side and hires_hud give where that goes */
 void hires_no_part(Hires *h, int engine);                       /* ... it cannot be had in this frame */
 u32 *hires_part_px(Hires *h, int engine, int line);             /* for a screen that is shown as the DS has it */
+void hires_part_same(Hires *h, int engine, int line, const u32 *px);       /* or: nothing moves in this line, whose own colours are px */
 void hires_parted(Hires *h);
 HdHud *hires_hud(Hires *h, int engine, int line, int *world);      /* where the HUD's pieces of that line go; NULL: they stay. world (or NULL): the 3D of this frame is a place, seen with a view */
 int hires_reach(Hires *h);                /* half the width of the view that is shown, in DS pixels: 128, or more in widescreen */

@@ -1,7 +1,7 @@
 /* A graphics chip that draws nothing and counts what it is asked: libEGL and libGLESv2 in one, for tools/play.c.
  *   LD_LIBRARY_PATH=build/nullgl build/play GAME.nds GAME.twp < script      (command `chip N`: what N frames ask of the chip, for each picture)
  * A chip that works in tiles begins a pass whenever another target is drawn to: it reads what the target held, unless that was cleared or given up, and
- * writes it out at the end, unless it is given up. The bytes are those of the plain formats; the chip packs some of it. */
+ * writes it out at the end, unless it is given up. "all" is a sum over everything it was sent, in order: two builds with the same one draw the same. The bytes are those of the plain formats; the chip packs some of it. */
 #include <GLES3/gl32.h>
 #include <EGL/egl.h>
 #include <dlfcn.h>
@@ -16,6 +16,9 @@ static GLuint names = 1, unit, bound[32][2], bound_rb, fb_draw, fb_read, prog;
 static GLint on_buf[8];
 static struct { GLuint f; int open, draws, tris, load, clear[5]; } pass;
 static struct { double passes, draws, corners, programs, uniforms, binds, buf, bufs, up, ups, load, store, blits, blitpx, full, mips, states; } c;
+static unsigned long long all = 1469598103934665603ull; static int row_length;
+static void mix(const void *p, size_t n) { const unsigned char *q = p; for (; n >= 8; n -= 8, q += 8) { unsigned long long v; memcpy(&v, q, 8); all = (all ^ v) * 0x9E3779B97F4A7C15ull; all ^= all >> 29; } while (n--) all = (all ^ *q++) * 1099511628211ull; }
+#define MIX(...) do { const double v_[] = {__VA_ARGS__}; mix(v_, sizeof v_); } while (0)
 int nullgl_log; extern void nullgl_say(int pictures);
 static int bytes_of(GLenum f) {
     switch (f) { case GL_RGBA32UI: return 16; case GL_RG32UI: case GL_RGBA16F: case GL_RGBA16UI: return 8; case GL_R8: case GL_RED: return 1; case GL_RG8: case GL_R16F: case GL_DEPTH_COMPONENT16: return 2; default: return 4; }
@@ -35,12 +38,12 @@ static void begin(int what) {
         for (int i = 0; i < 5; i++) { const Img *m = fbo[fb_draw].at[i]; if (m && fbo[fb_draw].good[i] && !(what >> i & 1)) { double b = (double)m->w * m->h * m->px * m->n; c.load += b; pass.load += (int)b; } if (m) fbo[fb_draw].good[i] = 1; }
     }
 }
-static void draw(int n) { begin(0); pass.draws++; pass.tris += n; c.draws++; c.corners += n; const Img *m = fbo[fb_draw].at[0]; if (n == 3 && m) c.full += (double)m->w * m->h; }
+static void draw(int n, int from) { begin(0); MIX(prog, fb_draw, n, from, bound[0][0], bound[1][0], bound[2][0], bound[3][0]); pass.draws++; pass.tris += n; c.draws++; c.corners += n; const Img *m = fbo[fb_draw].at[0]; if (n == 3 && m) c.full += (double)m->w * m->h; }
 void nullgl_say(int p) {
     end_pass();
-    if (p > 0) fprintf(stderr, "chip, a picture: %.1f passes, read back %.2f MB, written %.2f MB; %.1f blits of %.2f million pixels; %.0f draws, %.0f corners, full pictures %.2f million pixels; %.0f programs, %.0f uniforms, %.0f textures bound, %.0f states; buffers %.1f with %.0f KB, textures %.1f with %.0f KB\n",
-        c.passes / p, c.load / p / 1e6, c.store / p / 1e6, c.blits / p, c.blitpx / p / 1e6, c.draws / p, c.corners / p, c.full / p / 1e6, c.programs / p, c.uniforms / p, c.binds / p, c.states / p, c.bufs / p, c.buf / p / 1024, c.ups / p, c.up / p / 1024);
-    memset(&c, 0, sizeof c);
+    if (p > 0) fprintf(stderr, "chip, a picture: %.1f passes, read back %.2f MB, written %.2f MB; %.1f blits of %.2f million pixels; %.0f draws, %.0f corners, full pictures %.2f million pixels; %.0f programs, %.0f uniforms, %.0f textures bound, %.0f states; buffers %.1f with %.0f KB, textures %.1f with %.0f KB; all %016llx\n",
+        c.passes / p, c.load / p / 1e6, c.store / p / 1e6, c.blits / p, c.blitpx / p / 1e6, c.draws / p, c.corners / p, c.full / p / 1e6, c.programs / p, c.uniforms / p, c.binds / p, c.states / p, c.bufs / p, c.buf / p / 1024, c.ups / p, c.up / p / 1024, all);
+    memset(&c, 0, sizeof c); all = 1469598103934665603ull;
 }
 static int slot(GLenum t) { return t == GL_TEXTURE_2D_MULTISAMPLE; }
 void glActiveTexture(GLenum t) { unit = (t - GL_TEXTURE0) & 31; }
@@ -53,8 +56,8 @@ GEN(glGenTextures) GEN(glGenBuffers) GEN(glGenFramebuffers) GEN(glGenRenderbuffe
 static void image(GLenum t, GLint l, GLenum f, int w, int h, int n) { if (!l && bound[unit][slot(t)] < MANY) tex[bound[unit][slot(t)]] = (Img){w, h, bytes_of(f), n}; }
 static int size_of(int w, int h, GLenum f, GLenum t) { int k = f == GL_RGBA || f == GL_RGBA_INTEGER ? 4 : f == GL_RG || f == GL_RG_INTEGER ? 2 : f == GL_RGB ? 3 : 1; return t == 0x8033 || t == 0x8034 || t == 0x8363 ? w * h * 2 : w * h * k * (t == GL_UNSIGNED_INT || t == GL_FLOAT ? 4 : t == GL_UNSIGNED_SHORT || t == GL_HALF_FLOAT ? 2 : 1); }
 static volatile unsigned char seen;
-void glTexImage2D(GLenum t, GLint l, GLint i, GLsizei w, GLsizei h, GLint b, GLenum f, GLenum ty, const void *p) { image(t, l, (GLenum)i, w, h, 1); if (p) c.up += size_of(w, h, f, ty), c.ups++; }
-void glTexSubImage2D(GLenum t, GLint l, GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum ty, const void *p) { c.up += size_of(w, h, f, ty); c.ups++; }
+void glTexImage2D(GLenum t, GLint l, GLint i, GLsizei w, GLsizei h, GLint b, GLenum f, GLenum ty, const void *p) { image(t, l, (GLenum)i, w, h, 1); if (p) mix(p, size_of(w, h, f, ty)), c.up += size_of(w, h, f, ty), c.ups++; }
+void glTexSubImage2D(GLenum t, GLint l, GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum ty, const void *p) { const int k = size_of(1, 1, f, ty), r = row_length ? row_length : w; MIX(l, x, y, w, h); for (int i = 0; i < h; i++) mix((const char *)p + (size_t)i * r * k, (size_t)w * k); c.up += size_of(w, h, f, ty); c.ups++; }
 void glTexStorage2DMultisample(GLenum t, GLsizei n, GLenum f, GLsizei w, GLsizei h, GLboolean x) { image(t, 0, f, w, h, n); }
 void glTexStorage2D(GLenum t, GLsizei n, GLenum f, GLsizei w, GLsizei h) { image(t, 0, f, w, h, 1); }
 void glRenderbufferStorageMultisample(GLenum t, GLsizei n, GLenum f, GLsizei w, GLsizei h) { rb[bound_rb % MANY] = (Img){w, h, bytes_of(f), n ? n : 1}; }
@@ -72,14 +75,14 @@ static void clear_one(int i) { if (pass.open && pass.f == fb_draw && !pass.draws
 void glClearBufferfv(GLenum b, GLint i, const GLfloat *v) { clear_one(b == GL_COLOR ? i : 4); }
 void glClearBufferfi(GLenum b, GLint i, GLfloat d, GLint s) { clear_one(4); }
 void glClearBufferiv(GLenum b, GLint i, const GLint *v) { begin(0); }
-void glDrawArrays(GLenum m, GLint f, GLsizei n) { draw(n); }
-void glDrawElements(GLenum m, GLsizei n, GLenum t, const void *p) { draw(n); }
+void glDrawArrays(GLenum m, GLint f, GLsizei n) { draw(n, f); }
+void glDrawElements(GLenum m, GLsizei n, GLenum t, const void *p) { draw(n, (int)(size_t)p); }
 void glBlitFramebuffer(GLint a, GLint b, GLint w, GLint h, GLint e, GLint f, GLint g, GLint i, GLbitfield m, GLenum x) {
     end_pass(); c.blits++; c.blitpx += (double)(w - a) * (h - b);
     for (int k = 0; k < 5; k++) if (fbo[fb_draw].at[k] && (m & (k == 4 ? GL_DEPTH_BUFFER_BIT : GL_COLOR_BUFFER_BIT))) fbo[fb_draw].good[k] = 1;
     if (nullgl_log) fprintf(stderr, "  blit: %u to %u, %d x %d, %s\n", fb_read, fb_draw, w, h, m & GL_DEPTH_BUFFER_BIT ? "depth" : "colour");
 }
-void glBufferData(GLenum t, GLsizeiptr n, const void *p, GLenum u) { if (p) c.buf += (double)n, c.bufs++; }
+void glBufferData(GLenum t, GLsizeiptr n, const void *p, GLenum u) { if (p) mix(p, n), c.buf += (double)n, c.bufs++; }
 void glBufferSubData(GLenum t, GLintptr o, GLsizeiptr n, const void *p) { c.buf += (double)n; c.bufs++; }
 void glGenerateMipmap(GLenum t) { c.mips++; }
 GLuint glCreateShader(GLenum t) { return names++; }
@@ -96,19 +99,19 @@ void glGetIntegerv(GLenum p, GLint *v) { *v = p == GL_MAJOR_VERSION ? 3 : p == G
 void glGetQueryObjectuiv(GLuint q, GLenum p, GLuint *v) { *v = p == GL_QUERY_RESULT_AVAILABLE; }
 void glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum t, void *p) { end_pass(); }
 void glFlush(void) {}
-#define UNI(name, ...) void name(GLint l, __VA_ARGS__) { c.uniforms++; }
-UNI(glUniform1f, GLfloat a) UNI(glUniform1i, GLint a) UNI(glUniform2f, GLfloat a, GLfloat b) UNI(glUniform3f, GLfloat a, GLfloat b, GLfloat d) UNI(glUniform4f, GLfloat a, GLfloat b, GLfloat d, GLfloat e)
-UNI(glUniform4i, GLint a, GLint b, GLint d, GLint e) UNI(glUniform2i, GLint a, GLint b) UNI(glUniform1fv, GLsizei n, const GLfloat *v) UNI(glUniform2fv, GLsizei n, const GLfloat *v) UNI(glUniform3fv, GLsizei n, const GLfloat *v) UNI(glUniform4fv, GLsizei n, const GLfloat *v)
-UNI(glUniform1iv, GLsizei n, const GLint *v) UNI(glUniform4iv, GLsizei n, const GLint *v) UNI(glUniform1ui, GLuint a) UNI(glUniform4ui, GLuint a, GLuint b, GLuint d, GLuint e) UNI(glUniform1uiv, GLsizei n, const GLuint *v) UNI(glUniform4uiv, GLsizei n, const GLuint *v) UNI(glUniformMatrix4fv, GLsizei n, GLboolean t, const GLfloat *v)
+#define UNI(name, sum, ...) void name(GLint l, __VA_ARGS__) { c.uniforms++; MIX(l); sum; }
+UNI(glUniform1f, MIX(a), GLfloat a) UNI(glUniform1i, MIX(a), GLint a) UNI(glUniform2f, MIX(a, b), GLfloat a, GLfloat b) UNI(glUniform3f, MIX(a, b, d), GLfloat a, GLfloat b, GLfloat d) UNI(glUniform4f, MIX(a, b, d, e), GLfloat a, GLfloat b, GLfloat d, GLfloat e)
+UNI(glUniform4i, MIX(a, b, d, e), GLint a, GLint b, GLint d, GLint e) UNI(glUniform2i, MIX(a, b), GLint a, GLint b) UNI(glUniform1fv, mix(v, (size_t)n * 4), GLsizei n, const GLfloat *v) UNI(glUniform2fv, mix(v, (size_t)n * 8), GLsizei n, const GLfloat *v) UNI(glUniform3fv, mix(v, (size_t)n * 12), GLsizei n, const GLfloat *v) UNI(glUniform4fv, mix(v, (size_t)n * 16), GLsizei n, const GLfloat *v)
+UNI(glUniform1iv, mix(v, (size_t)n * 4), GLsizei n, const GLint *v) UNI(glUniform4iv, mix(v, (size_t)n * 16), GLsizei n, const GLint *v) UNI(glUniform1ui, MIX(a), GLuint a) UNI(glUniform4ui, MIX(a, b, d, e), GLuint a, GLuint b, GLuint d, GLuint e) UNI(glUniform1uiv, mix(v, (size_t)n * 4), GLsizei n, const GLuint *v) UNI(glUniform4uiv, mix(v, (size_t)n * 16), GLsizei n, const GLuint *v) UNI(glUniformMatrix4fv, mix(v, (size_t)n * 64), GLsizei n, GLboolean t, const GLfloat *v)
 /* the rest: what sets a state is counted, and nothing else happens */
-#define ST(name, ...) void name(__VA_ARGS__) { c.states++; }
+#define ST(name, sum, ...) void name(__VA_ARGS__) { c.states++; sum; }
 #define NO(name, ...) void name(__VA_ARGS__) {}
-ST(glBlendFunc, GLenum a, GLenum b) ST(glColorMask, GLboolean a, GLboolean b, GLboolean d, GLboolean e) ST(glDepthFunc, GLenum a) ST(glDepthMask, GLboolean a) ST(glDisable, GLenum a) ST(glEnable, GLenum a)
-ST(glStencilFunc, GLenum a, GLint b, GLuint d) ST(glStencilMask, GLuint a) ST(glStencilOp, GLenum a, GLenum b, GLenum d) ST(glViewport, GLint a, GLint b, GLsizei d, GLsizei e) ST(glScissor, GLint a, GLint b, GLsizei d, GLsizei e)
-ST(glPolygonOffset, GLfloat a, GLfloat b) ST(glLineWidth, GLfloat a) ST(glBindBuffer, GLenum a, GLuint b) ST(glBindVertexArray, GLuint a)
+ST(glBlendFunc, MIX(a, b), GLenum a, GLenum b) ST(glColorMask, MIX(a, b, d, e), GLboolean a, GLboolean b, GLboolean d, GLboolean e) ST(glDepthFunc, MIX(a), GLenum a) ST(glDepthMask, MIX(a), GLboolean a) ST(glDisable, MIX(a), GLenum a) ST(glEnable, MIX(a), GLenum a)
+ST(glStencilFunc, MIX(a, b, d), GLenum a, GLint b, GLuint d) ST(glStencilMask, MIX(a), GLuint a) ST(glStencilOp, MIX(a, b, d), GLenum a, GLenum b, GLenum d) ST(glViewport, MIX(a, b, d, e), GLint a, GLint b, GLsizei d, GLsizei e) ST(glScissor, MIX(a, b, d, e), GLint a, GLint b, GLsizei d, GLsizei e)
+ST(glPolygonOffset, MIX(a, b), GLfloat a, GLfloat b) ST(glLineWidth, MIX(a), GLfloat a) ST(glBindBuffer, MIX(a, b), GLenum a, GLuint b) ST(glBindVertexArray, MIX(a), GLuint a)
 NO(glAttachShader, GLuint a, GLuint b) NO(glBeginQuery, GLenum a, GLuint b) NO(glClearColor, GLfloat a, GLfloat b, GLfloat d, GLfloat e) NO(glClearDepthf, GLfloat a) NO(glCompileShader, GLuint a) NO(glDeleteFramebuffers, GLsizei n, const GLuint *a)
 NO(glDeleteBuffers, GLsizei n, const GLuint *a) NO(glDeleteProgram, GLuint a) NO(glDeleteRenderbuffers, GLsizei n, const GLuint *a) NO(glDeleteShader, GLuint a) NO(glDeleteTextures, GLsizei n, const GLuint *a) NO(glDrawBuffers, GLsizei n, const GLenum *a)
-NO(glEnableVertexAttribArray, GLuint a) NO(glDisableVertexAttribArray, GLuint a) NO(glEndQuery, GLenum a) NO(glLinkProgram, GLuint a) NO(glPixelStorei, GLenum a, GLint b) NO(glShaderSource, GLuint s, GLsizei n, const GLchar *const *t, const GLint *l)
+NO(glEnableVertexAttribArray, GLuint a) NO(glDisableVertexAttribArray, GLuint a) NO(glEndQuery, GLenum a) NO(glLinkProgram, GLuint a) void glPixelStorei(GLenum a, GLint b) { if (a == GL_UNPACK_ROW_LENGTH) row_length = b; } NO(glShaderSource, GLuint s, GLsizei n, const GLchar *const *t, const GLint *l)
 NO(glTexParameteri, GLenum a, GLenum b, GLint d) NO(glVertexAttribPointer, GLuint a, GLint b, GLenum d, GLboolean e, GLsizei f, const void *g) NO(glVertexAttribIPointer, GLuint a, GLint b, GLenum d, GLsizei e, const void *g) NO(glVertexAttribDivisor, GLuint a, GLuint b)
 NO(glBlendFuncSeparate, GLenum a, GLenum b, GLenum d, GLenum e) NO(glReadBuffer, GLenum a) NO(glFinish, void) NO(glVertexAttrib4f, GLuint i, GLfloat a, GLfloat b, GLfloat d, GLfloat e) NO(glEGLImageTargetTexture2DOES, GLenum a, void *b)
 

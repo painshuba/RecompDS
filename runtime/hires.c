@@ -308,6 +308,15 @@ const Moves *hires_part(Hires *h, int e, int y) {
 }
 void hires_no_part(Hires *h, int e) { h->moves[e].part = 0; h->mid_now[e] = h->mid_line = 0; }
 u32 *hires_part_px(Hires *h, int e, int y) { (void)e; return h->mid_line->fb + y * W; }
+/* That line is as the game has it. px: its own colours */
+void hires_part_same(Hires *h, int e, int y, const u32 *px) {
+    Way *w = h->mid_line; const Shot *c = h->cur;
+    w->line[y] = c->line[e][y];
+    if (c->line[e][y].unnoted) memcpy(w->fb + y * W, px, W * sizeof *px); else memcpy(w->rec[y], c->rec[e][y], sizeof w->rec[y]);
+    if (hires_side(h, e, y)) w->beside[y] = c->beside[e][y];
+    if (c->hud.on[y] == e + 1) { w->hud.on[y] = c->hud.on[y]; memcpy(w->hud.px[y], c->hud.px[y], sizeof w->hud.px[y]); }
+    hires_parted(h);
+}
 void hires_parted(Hires *h) { h->mid_line->lines++; h->mid_line = 0; }
 
 HdLine *hires_hd_line(Hires *h, int e, int y, HdRec **rec) {

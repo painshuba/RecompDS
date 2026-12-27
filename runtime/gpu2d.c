@@ -913,13 +913,25 @@ static void shown(const u16 *px, u32 mode, u32 f, u32 *out) {
     if (mode == 1 || mode == 2) for (int x = 0; x < SCREEN_W; x++) out[x] = bgr555(brighten(px[x], f, mode == 1));
     else for (int x = 0; x < SCREEN_W; x++) out[x] = bgr555(px[x]);
 }
+/* The lines that a sprite on its way is in, or would be in without that: a bit each. */
+static void on_way(const Moves *m, const u8 *oam, u32 rows[6]) {
+    memset(rows, 0, 6 * sizeof *rows);
+    for (int i = 0; i < 128; i++) if (m->sprite[i >> 5] >> (i & 31) & 1) {
+        const u16 a0 = rd16v(oam + i * 8);
+        const int h = obj_h[a0 >> 14][rd16v(oam + i * 8 + 2) >> 14] << ((a0 & 0x300) == 0x300);
+        for (int k = 0; k < h; k++) for (int w = 0; w < 2; w++) { const int y = ((w ? m->oam[i * 8] : a0) + k) & 255; if (y < SCREEN_H) rows[y >> 5] |= 1u << (y & 31); }
+    }
+}
 /* The line between two of the game's steps, for the display only. */
-static void between(Nds *s, int engine, int line, const u8 *io, const HdLine *is) {
+static void between(Nds *s, int engine, int line, const u8 *io, const HdLine *is, const u32 *own) {
     const Moves *m = hires_part(s->hi, engine, line);
     if (!m) return;
     if (!line && hud.engine == engine && !is->screen && hud_moves(m)) { hires_no_part(s->hi, engine); return; }
+    static u32 rows[2][6];
+    if (!line) on_way(m, s->oam + engine * 0x400, rows[engine]);
     u8 mine[0x70]; u16 px[SCREEN_W]; HdRec *rec;
     memcpy(mine, io, sizeof mine); moves_mix(m, line, mine);
+    if (!(rows[engine][line >> 5] >> (line & 31) & 1) && !memcmp(mine, io, sizeof mine)) { hires_part_same(s->hi, engine, line, own); return; }     /* nothing moves in it */
     HdLine *H = hires_hd_line(s->hi, engine, line, &rec);
     *H = *is; H->unnoted = 0;
     HdSide *D = hires_side(s->hi, engine, line); if (D) D->on = 2;
@@ -968,5 +980,5 @@ void gpu2d_render_line(Nds *s, int engine, int line, u32 *out) {
     } else if (engine == 0 && s->hi && dmode == 1 && (dispcnt & 0x108) == 0x108)
         hires_line_done(s->hi, line, (s->powcnt1 >> 15) & 1 ? 0 : 1, rd16v(io + 0x10) & 0x1FF, (u32)mmode, mf);
     shown(line_px, (u32)mmode, mf, out);
-    if (H && dmode == 1) between(s, engine, line, io, H);
+    if (H && dmode == 1) between(s, engine, line, io, H, out);
 }
