@@ -151,6 +151,8 @@ static int ends(const HdSide *S, int bg, int k) {
     while (i && !past[i - 1]) i--;
     return there >= 24 && i * 8 < SIDE - 8 && (i == 0 || past[i - 1] >= there * 2);
 }
+/* a map that is shown larger or smaller than it is, or turned: it is looked at as a whole, and where it ends it ends */
+static int sized(const HdSide *D, int bg) { const s32 *A = D->lies[bg > 2]; return D->kind[bg] == 2 && (A[0] != 256 || A[1] || A[2]); }
 /* A frame before the 3D (a helmet, a cockpit) that sways with the player is drawn a little wider than the screen, and its map ends there at one column:
  * how many columns are there beside the screen, or -1 when it does not end like that. The last of them goes on. */
 static int brim(const HdSide *S, int bg, int k, int was) {
@@ -366,6 +368,16 @@ static u16 looks(const HdSnap *n, int e, int y, const HdRec *r) {
     if (by > 1 || (H->mf > 15 && H->mb)) return (H->mf > 15 && H->mb ? H->mb == 1 : by == 2) ? 0x7FFF : 0;
     return r->c1;
 }
+/* the same layers as before, which have moved a little, if at all: a map drawn finely (roofs seen from above) is new nearly everywhere then, and is no other scene */
+static int scrolls(const HdSide *D, const Lay *l) {
+    int moved = 0;
+    for (int bg = 0; bg < 4 && D->on == 1; bg++) if (D->kind[bg]) {
+        const int ax = abs((s16)((D->at[bg] - l[bg].at) << 7) >> 7), ay = abs((s16)((D->down[bg] - l[bg].down) << 7) >> 7);
+        if (!l[bg].seen || l[bg].cnt != D->cnt[bg] || ax > 23 || ay > 23) return 0;
+        moved |= ax | ay;
+    }
+    return moved != 0;
+}
 float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_H][2 * SIDE]) {
     const HdSide *S = n->beside[e];
     const HdRec (*rec)[SCREEN_W] = n->rec[e];
@@ -379,7 +391,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         one &= looks(n, e, y * 8 + 4, r) == looks(n, e, 4, &rec[4][4]);
         cut += mem[screen].small[y][x] != v; mem[screen].small[y][x] = v;
     }
-    fresh |= cut > 460 && mem[screen].busy < 230;               /* more than half of it is new, and it was not so all the time: a pattern that scrolls is no cut */
+    fresh |= cut > 460 && mem[screen].busy < 230 && !scrolls(&S[96], lays[e]);               /* more than half of it is new, and it was not so all the time: a pattern that scrolls is no cut */
     mem[screen].busy = (mem[screen].busy * 3 + cut) / 4;
     const int cut_ = fresh;
     if (fresh) for (int bg = 0; bg < 4; bg++) lays[e][bg].slid = 0;
@@ -445,7 +457,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             else if (L->fills > 1) { ok = 0; written_now = 1; }
             else if (old_there >> k & 1) ok = 0;            /* the game leaves out what is there */
             else if (slid) ok = 1;
-            else ok = go < 0 ? !anything(S, bg, k) : clash < 20 && !ends(S, bg, k);
+            else ok = go < 0 ? !anything(S, bg, k) : clash < 20 && (sized(D, bg) || !ends(S, bg, k));
             const int kept = bg && copy[e] == bg;
             if (kept) ok = 1;
             if (!L->seen || fresh || box || kept || L->fills > 1 || old_there >> k & 1) L->ok[k] = (u8)ok, L->turn[k] = 0;

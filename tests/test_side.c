@@ -167,9 +167,9 @@ static u16 street(int x, int y) { return x < 126 && y > 60 && y < 120 ? 0 : plac
 /* a place of any height in a map of 64 x 32 that is written as the camera goes down, a row at a time: all of the row, or what the screen shows and a column more. What gpu2d.c makes of it */
 static int left_out(int whole, int first) {
     static u8 rom[0x8000]; static Nds *s; if (!s) { s = nds_create(rom, sizeof rom); s->vramcnt[0] = 0x81; nds_remap(s); }
-    const int hofs = 128, from = whole ? 0 : 15, to = whole ? 64 : 50; int r = 0;
+    const int hofs = 128, from = whole == 1 ? 0 : 15, to = whole == 1 ? 64 : 50; int r = 0;       /* whole 2: the place is no wider than that, and nothing lies beside it */
     #define PUT(x, y) do { u16 e_ = (u16)(1 + ((x) * 7 + (y) * 13) % 900); memcpy(vram_engine_ptr(s, 0, 0, (u32)(((x) >> 5 & 1) * 0x800 + ((y) & 31) * 64 + ((x) & 31) * 2)), &e_, 2); } while (0)
-    for (int x = 0; x < 64; x++) for (int y = 0; y < 32; y++) PUT(x + 5, y + 77);          /* another place */
+    for (int x = 0; x < 64; x++) for (int y = 0; y < 32; y++) if (whole < 2) PUT(x + 5, y + 77); else memset(vram_engine_ptr(s, 0, 0, (u32)((x >> 5) * 0x800 + y * 64 + (x & 31) * 2)), 0, 2);          /* another place */
     gpu2d_left_out(s, 0, 0, 1, 0x4000, (u32)hofs, 0);
     for (int y = 0; y < 26; y++) for (int x = from; x < to; x++) PUT(x, y + 200);
     r = gpu2d_left_out(s, 0, 0, 1, 0x4000, (u32)hofs, 0);
@@ -322,6 +322,7 @@ int main(void) {
     scene(); show(0, screenful, 0, 0, 0, 1); now += 100;
     for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){screenful(x, y) & 0x7FFF, 0, side[0][y].id[1], 5, 0, 0};
     { HdSnap n = {.frame = now, .has3d = 1, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; float to = side_read(&n, 0, 0, 3, out); CHECK(to == 1, "a page behind 3D that ends at the edges has sides plain by %.2f", (double)to); }
+    CHECK(!left_out(2, 0) && !left_out(2, 1), "a map that ends beside the screen counts as one whose sides were left out");
     /* a place that is written for the screen alone: old things lie beside it. Plain, and for as long as the scene is there */
     for (int first = 0; first < 2; first++) CHECK(!left_out(1, first) && left_out(0, first) == 3, "a map written as a whole, and for the screen alone: %d, %d", left_out(1, first), left_out(0, first));
     other_ = 16; scene(); show(place, 0, 1, 0, 128, 0); for (int i = 0; i < 40; i++) { fell = i / 2; show(place, 0, 1, 0, 128, 0); }
