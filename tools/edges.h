@@ -62,7 +62,9 @@ static void find_all(Seen_ *a, const Seen_ *b, float move) {
         for (u32 k = 0; k < b->n && !p->ok; k++) {
             const Shape_ *q = &b->s[(i + k) % b->n]; if (q->r < 0 && q->tex == p->tex) { p->ok = 1; break; }
             const float dx = fabsf(q->x - p->x), dy = fabsf(q->y - p->y);
-            if (q->tex == p->tex) { p->ok = dx < move + (p->r + p->u) / 2 && dy < move + (p->r + p->u) / 2; continue; }
+            if (q->tex == p->tex && p->r + p->u > 150 && q->r + q->u > 60) p->ok = 1;               /* ground under the camera: how much of it is before it changes quickly */
+            else if (q->tex == p->tex) { p->ok = dx < move + (p->r + p->u) / 2 && dy < move + (p->r + p->u) / 2; continue; }
+            if (p->ok) continue;
             /* water and faces that move have another picture each time: the same size at the same place */
             const float size = p->r + p->u, near_ = q->d > 0 && p->d > 0 ? fmaxf(q->d / p->d, p->d / q->d) : 9;
             p->ok = near_ < 1.3f && dx < 5 + size / 12 && dy < 5 + size / 12 && fabsf(q->r - p->r) < 3 + size / 12 && fabsf(q->u - p->u) < 3 + size / 12;

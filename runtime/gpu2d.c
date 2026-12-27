@@ -411,6 +411,31 @@ static int objects(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, ObjL
     return any_semi;
 }
 
+/* A label that slides off the screen is left standing just beyond its edge, and in a wide picture it stood there cut in two. Over a view in 3D that no 2D layer goes
+ * along with, what is wholly beside the screen and does not move is such a one, put away; while it moves it is shown. Which sprites are not, a bit each. */
+static const u32 *not_away(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d) {
+    static struct { u32 frame, rolled; u16 still[128], at[128][2], hofs[4]; u32 rest[4]; } mem[2];
+    if (mem[engine].frame == s->frame) return mem[engine].rest;
+    const int next = mem[engine].frame + 1 == s->frame; const u8 *oam = s->oam + engine * 0x400;
+    mem[engine].frame = s->frame;
+    for (int i = 1; i < 4; i++) {
+        const u16 h = rd16v(io + 0x10 + 4 * i) & 0x1FF;
+        if ((h != mem[engine].hofs[i] && (dispcnt >> (8 + i) & 1)) || !next) mem[engine].rolled = s->frame;
+        mem[engine].hofs[i] = h;
+    }
+    const int world = !is3d || s->frame - mem[engine].rolled < 60;
+    for (int i = 0; i < 128; i++) {
+        const u16 a0 = rd16v(oam + i * 8), a1 = rd16v(oam + i * 8 + 2); const int x = a1 & 511, w = obj_w[(a0 >> 14) % 3][a1 >> 14] << ((a0 & 0x300) == 0x300);
+        u16 *n = &mem[engine].still[i];
+        *n = next && a0 == mem[engine].at[i][0] && a1 == mem[engine].at[i][1] ? (u16)(*n + (*n < 999)) : 0;
+        mem[engine].at[i][0] = a0; mem[engine].at[i][1] = a1;
+        const int away = !world && *n >= 12 && x >= SCREEN_W && x + w <= 512;
+        if (!(i & 31)) mem[engine].rest[i >> 5] = 0;
+        mem[engine].rest[i >> 5] |= (u32)!away << (i & 31);
+    }
+    return mem[engine].rest;
+}
+
 static u16 blend_alpha(u16 a, u16 b, u32 eva, u32 evb) {
     u32 r = ((a & 31) * eva + (b & 31) * evb) >> 4;
     u32 g = (((a >> 5) & 31) * eva + ((b >> 5) & 31) * evb) >> 4;
@@ -800,11 +825,12 @@ static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_p
             for (int k = 0; k < 2; k++) { bg_line(s, engine, io, dispcnt, i, types[i], line, &far, k ? SCREEN_W : -SIDE, SIDE); memcpy(D->bg[i][k], far.px, SIDE * 2); }
             memcpy(D->in[i][0], bgs[i].px, SIDE_IN * 2); memcpy(D->in[i][1], bgs[i].px + SCREEN_W - SIDE_IN, SIDE_IN * 2);
         }
-        u32 prios = 0;
+        u32 prios = 0; const u32 *rest = not_away(s, engine, io, dispcnt, is3d);
         for (int k = 0; k < 2; k++) {
             if (!objon || !obj.beyond) { memset(D->obj[k], 0, sizeof D->obj[k]); continue; }
-            ObjLine o;
-            objects(s, engine, io, dispcnt, line, &o, k ? SCREEN_W : -SIDE, SIDE, hud.sprites ? hud.rest : 0);
+            ObjLine o; u32 pick[4]; memcpy(pick, rest, sizeof pick);
+            if (hud.sprites) for (int i = 0; i < 4; i++) pick[i] &= hud.rest[i];
+            objects(s, engine, io, dispcnt, line, &o, k ? SCREEN_W : -SIDE, SIDE, pick);
             prios |= o.prios;
             memcpy(D->obj[k], o.col, SIDE * 2); memcpy(D->oprio[k], o.prio, SIDE); memcpy(D->osemi[k], o.semi, SIDE); memcpy(D->oeva[k], o.eva, SIDE);
         }
