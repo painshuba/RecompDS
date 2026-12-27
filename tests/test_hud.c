@@ -39,6 +39,14 @@ static void decisions(void) {
     start(); c.closed = 1; for (int f = 0; f < 60; f++) { n = 0; counter(13, 2, 9); show(); }
     c.closed = 0; for (int f = 0; f < 60; f++) { n = 0; counter(13, 2, 9); show(); CHECK(all(0, 4, 0), "a counter jumps in the middle of play (frame %d)", f); }
     c.dark = 1; n = 0; counter(13, 2, 9); show(); c.dark = 0; for (int f = 0; f < 30; f++) { n = 0; counter(13, 2, 9); show(); CHECK(all(0, 4, -1), "a counter after the dark"); }
+    /* names with bars of life that the edges cut, one of them just above a bar of text: they go, and slide in from there; a wide thing in one piece does not, nor a counter */
+    start(); for (int f = 0; f < 90; f++) {
+        n = 0; const int in = f < 32 ? (32 - f) * 4 : 0; c.closed = 2;
+        put(-4 - in, 24, 64, 32, 900); put(60 - in, 24, 64, 32, 901); put(36 - in, 39, 32, 8, 902); put(136 + in, 104, 64, 32, 903); put(200 + in, 104, 64, 32, 904); put(192 + in, 133, 32, 8, 905);
+        put(-4, 144, 264, 48, 906); put(196, 60, 64, 20, 907); counter(13, 2, 9); show();
+        CHECK(all(0, 3, -1) && all(3, 6, 1) && all(6, n, 0), "bars of life over a bar of text (frame %d: %d %d)", f, p[0].to, p[3].to);
+    }
+    c.closed = 0;
     /* 2D only: what stands still while the layers move is known the next time */
     start(); c.world = 0; for (int f = 0; f < 100; f++) { n = 0; counter(13, 2, 9); put(230 - f, 100, 16, 16, 501); c.moves = 1; show(); CHECK(all(0, 5, 0), "nothing is known yet (frame %d)", f); }
     c.moves = 0; for (int f = 0; f < 150; f++) { n = 0; show(); }

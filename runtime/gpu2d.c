@@ -606,10 +606,10 @@ static void hud_find(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d, co
         }
         if (is3d && ((left > 2 && right > 2) || in * 5 > 512 * 2)) c.closed = 1;                /* a frame, a helmet, a page */
         area += in * 96;
-        for (int k = 0; k < had[i].n && n < HUD_PIECES; k++) { of[n] = (u8)i; p[n++] = had[i].p[k]; if (is3d) c.closed |= had[i].p[k].w > 230; }     /* a bar from edge to edge, or the upper rim of a helmet */
+        for (int k = 0; k < had[i].n && n < HUD_PIECES; k++) { of[n] = (u8)i; p[n++] = had[i].p[k]; if (is3d && !c.closed && had[i].p[k].w > 230) c.closed = 2; }     /* a bar from edge to edge, or the upper rim of a helmet */
         if (!is3d) break;
     }
-    c.closed |= area > SCREEN_W * SCREEN_H * 45 / 100;
+    if (area > SCREEN_W * SCREEN_H * (c.closed == 2 ? 65 : 45) / 100) c.closed = 1;
     hud_decide(p, n, &c);
     memset(hud.lines, 0, sizeof hud.lines); memset(hud.pick, 0, sizeof hud.pick);
     for (int i = 0; i < n; i++) if (p[i].to) {

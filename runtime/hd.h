@@ -45,7 +45,7 @@ typedef struct {
 } HdSide;
 
 /* The pieces of the upper screen's picture that belong at the edges of a wider display (hd_hud.c): left out of its HdRecs, and kept here by where the DS has them. */
-#define HUD_WIDE 112            /* no piece that goes has more columns, and none lies further inside */
+#define HUD_WIDE 128            /* no piece that goes lies further inside than the middle */
 typedef struct {
     u8 on[192];                 /* 0: none on this line; else 1 + the engine */
     HdRec px[192][2][HUD_WIDE]; /* the outermost columns at the left and at the right, from left to right. pos3d: how many layers of it are there: 0, 1 or 2; fl without HD_SOLID3D */
