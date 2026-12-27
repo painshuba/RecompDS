@@ -109,6 +109,7 @@ void mesh_build(const Geo *g, u32 disp3dcnt, const HdSettings *set, Mesh *m);
  * gives how far they are plain, for want of anything to show there: 0 not at all, 1 up to the DS's screen. */
 extern u8 side_home[2];                 /* by screen: its sides are plain, and the HUD stays where the DS has it */
 extern u8 side_sheet[2][2][SCREEN_H];       /* by screen, side and line: where a picture made of polygons, without a view, reaches the screen's edge */
+extern float hd_side_to[2]; extern u8 hd_side_why[2];       /* for tools */
 float side_read(const HdSnap *n, int engine, int screen, int three, HdRec out[SCREEN_H][2 * SIDE]);
 
 /* hd_gl.c: everything on the drawing thread, in a context of its own that shares its textures with hires_gl.c's. Each call that draws leaves
