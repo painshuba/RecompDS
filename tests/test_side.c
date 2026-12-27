@@ -248,6 +248,8 @@ int main(void) {
     for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){x > 20 && x < 230 ? screenful(x, y) & 0x7FFF : y < 40 ? 0x7C1F : 0x1234, 0, 4, 5, 3, 0};
     { HdSnap n = {.frame = now, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; side_read(&n, 0, 0, 0, out); }
     int off_ = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) off_ += out[y][x].c1 != (y < 40 ? 0x7C1F : 0x1234); CHECK(!off_, "the even edge of a picture goes on: %d are other", off_);
+    /* one colour everywhere, with the 3D on and nothing in it, after a page with black sides: between two scenes the sides have that colour, too */
+    scene(); show(screenful, 0, 0, 0, 0, 0); show(0, 0, 0, 0, 0, 1); { int c = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) c += out[y][x].c1 != 0x1111; CHECK(!c, "a picture of one colour has other sides: %d", c); }
     /* bars above and below made of sprites */
     scene(); show(0, dots, 0, 0, 0, 0); now++;
     for (int y = 0; y < SCREEN_H; y++) if (y < 16 || y > 175) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){y > 4 && y < 12 && x > 60 && x < 190 && x % 7 < 4 ? 0x7FFF : 0, 0, 4, 5, 3, 0};

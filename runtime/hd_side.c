@@ -311,10 +311,11 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     static u16 flat[4][2][SCREEN_H];            /* lines of a layer that does not go on, but is plain at the edge: that colour does */
     for (int w = 0; w < 2; w++) edges(S, n->frame, w, &wins[e][w]);
     if (!S[0].on || !S[SCREEN_H - 1].on) { mem[screen].known = 0; memset(out, 0, sizeof(HdRec) * SCREEN_H * 2 * SIDE); return 0; }
-    int cut = 0, fresh = !mem[screen].known || mem[screen].engine != e || n->frame - mem[screen].frame > 30;
+    int cut = 0, one = 1, fresh = !mem[screen].known || mem[screen].engine != e || n->frame - mem[screen].frame > 30;
     for (int y = 0; y < 24; y++) for (int x = 0; x < 32; x++) {
         const HdRec *r = &rec[y * 8 + 4][x * 8 + 4];
         u16 v = r->pos3d || !three ? r->c1 : 0x8000;             /* a 3D layer with nothing in it counts for nothing */
+        one &= r->c1 == rec[4][4].c1 && r->id1 == rec[4][4].id1 && (r->fl | HD_SOLID3D) == (rec[4][4].fl | HD_SOLID3D);
         cut += mem[screen].small[y][x] != v; mem[screen].small[y][x] = v;
     }
     fresh |= cut > 460 && mem[screen].busy < 230;               /* more than half of it is new, and it was not so all the time: a pattern that scrolls is no cut */
@@ -579,6 +580,8 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         if (edge->id1 < 5) for (int x = 0; x < SIDE; x++) if (o[x].id1 == 5) { o[x].c1 = edge->c1; o[x].id1 = edge->id1; }
     }
     plain_sides(n, rec, screen, fresh, out);
+    /* nothing but one colour, between two scenes: so are the sides */
+    if (one && !(n->has3d && n->geo && n->geo->npoly)) for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) out[y][x] = rec[y][x < SIDE ? 4 : 251];
     mem[screen].known = 1; mem[screen].frame = n->frame; mem[screen].engine = e;
     return hd_side_to[screen] = mem[screen].to;
 }
