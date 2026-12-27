@@ -234,11 +234,15 @@ void scene_sheets(Geo *g, float ext) {
             if (v[k].y < top[e]) top[e] = v[k].y;
             if (v[k].y > low[e]) low[e] = v[k].y;
         }
+        /* a tint is often a little larger than the DS's screen, which hides that: it ends beside it all the same */
+        int past = 0; for (int k = 0; k < p->n; k++) past += abs(v[k].x) >= w && (float)abs(v[k].x) < (float)w * (ext + 2) / 128;
+        const int larger = !bad && p->n == 4 && past == 4 && plain && even(g->tex[i]);
+        for (int k = 0; k < 4 && larger; k++) { const int e = v[k].x > 0; if (v[k].y < top[e]) top[e] = v[k].y; if (v[k].y > low[e]) low[e] = v[k].y; }
         const int l = low[0] > top[0], o = low[1] > top[1];
         if (!bad && l && o && p->n == 4 && goes_round(p, v, g->tex[i], ext)) { p->wide = 1; continue; }
         if (bad || !(l || o) || !((view && l && o && p->n == 4) || (plain && even(g->tex[i])))) continue;
         if (!(plain && even(g->tex[i]))) { if (wings(g, i, ext)) { p->wide = 1; i += 2; } continue; }
-        for (int k = 0; k < p->n; k++) if (abs(abs(v[k].x) - w) <= w / 50 + 1) v[k].x = (s32)((float)v[k].x * (ext + 2) / 128);
+        for (int k = 0; k < p->n; k++) if (larger) v[k].x = (s32)((float)(v[k].x > 0 ? w : -w) * (ext + 2) / 128); else if (abs(abs(v[k].x) - w) <= w / 50 + 1) v[k].x = (s32)((float)v[k].x * (ext + 2) / 128);
         p->wide = 1;
     }
 }
