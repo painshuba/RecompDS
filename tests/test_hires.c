@@ -47,6 +47,15 @@ static void scene(double t, int kind) {
     gx(0x11, 0); gx(0x1C, fx(-t)); gx(0x1C, 0); gx(0x1C, 0); vtx(-1, 1, -4); vtx(1, 1.3, -4); vtx(1, 1.3, -4); gx(0x12, 1);
     gx(0x50, kind == 3 ? 2 : 0);
 }
+/* a row of equal posts a step apart before a camera that goes by, each sent only while it is in the picture, on ground; and one that goes with the camera */
+static void posts(double cam) {
+    gx(0x10, 0); double p = 1.6, m[16] = {p * .75, 0, 0, 0, 0, p, 0, 0, 0, 0, -1.02, -1, 0, 0, -0.4, 0}; mtx(m);
+    gx(0x10, 2); gx(0x15, 0); gx(0x60, 0xBFFF0000); gx(0x2A, 0); gx(0x29, 0x1F0000 | 0xC0 | 1u << 24);
+    for (int z = 0; z < 5; z++) for (int x = 0; x < 9; x++) { gx(0x11, 0); gx(0x1C, fx(x * 2 - 8 - cam)); gx(0x1C, fx(-1.2)); gx(0x1C, fx(-3 - z * 2.0)); gx(0x40, 1); gx(0x20, (x + z) & 1 ? 0x4210 : 0x2108); vtx(0, 0, 0); vtx(2, 0, 0); vtx(2, 0, -2); vtx(0, 0, -2); gx(0x12, 1); }
+    for (int k = -9; k < 18; k++) if (fabs(k - cam) < 3.4) { gx(0x11, 0); gx(0x1C, fx(k - cam)); gx(0x1C, 0); gx(0x1C, fx(-5)); gx(0x40, 1); gx(0x20, 0x001F); vtx(-.1, -.5, 0); vtx(.1, -.5, 0); vtx(.1, .5, 0); vtx(-.1, .5, 0); gx(0x12, 1); }
+    gx(0x11, 0); gx(0x1C, 0); gx(0x1C, fx(1)); gx(0x1C, fx(-5)); gx(0x40, 1); gx(0x20, 0x03E0); vtx(-.1, -.1, 0); vtx(.1, -.1, 0); vtx(.1, .1, 0); vtx(-.1, .1, 0); gx(0x12, 1);
+    gx(0x50, 0);
+}
 static void run(void) { due += FR; hires_time(h, due); nds_run_frame(s); }
 static void ppm(const char *dir, const char *name, HiresImage im) {
     char p[300]; snprintf(p, sizeof p, "%s/%s.ppm", dir, name); FILE *f = fopen(p, "wb"); if (!f) return; int w = 256 * im.scale, hh = 192 * im.scale;
@@ -232,6 +241,19 @@ int main(int argc, char **argv) {
             ahead += hires_ahead(h, &o);
         }
         if (!same || ahead < 6 || ahead > 10) { printf("FAILED: a kept layer %s, drawn ahead %d times\n", same ? "is right" : "differs", ahead); bad = 1; } else printf("  ok   the 3D layer is kept and drawn ahead: %d times in 24 frames, and always the right one\n", ahead);
+    }
+    {   /* between two lists the posts go the way of the ground, though the nearest post in the later list is the next one, and one leaves as another comes */
+        io16(0x60, 1); io16(0x50, 0); io16(0x6C, 0); double was = -1, walker = 0; int n = 0, wrong = 0; const double apart = 128 * 1.2 / 5;
+        for (int f = 0; f < 60; f++) {
+            if (f % 3 == 0) posts(f * .2 - 5);
+            run(); o = (HiresOptions){.scale = 4, .smooth = 60}; hires_draw(h, due, &o, im); if (f < 20) continue;
+            int first = -1, last = -1; double gx_ = 0, gn = 0; const int w = 1024;
+            for (int x = 0; x < w; x++) { u32 q = im[0].px[96 * 4 * w + x], g = im[0].px[(int)((96 - 128 * 1.6 / 5 * .75) * 4) * w + x]; int red = (q >> 16 & 255) > 200 && (q >> 8 & 255) < 40; if (red) { if (x - last > 40 && first < 0 && x > 250) first = x; last = x; } if ((g >> 8 & 255) > 200 && (g >> 16 & 255) < 40) { gx_ += x; gn++; } }
+            if (first < 0) { wrong++; continue; }
+            double at = fmod(first / 4.0, apart), d = was - at; was = at; d -= apart * floor(d / apart + .5); if (f == 20) continue;
+            n++; wrong += fabs(d - apart * .2) > 1; if (gn) walker = fmax(walker, fabs(gx_ / gn / 4 - 128));
+        }
+        if (wrong || walker > 1) { printf("FAILED: posts that a camera goes by: %d of %d moments off their way; what goes with the camera is off by %.1f\n", wrong, n, walker); bad = 1; } else printf("  ok   a row of equal posts goes the camera's way in %d moments between, and what walks along stays\n", n);
     }
     /* softened 2D and odd moments: nothing to compare, but every size must come out whole */
     for (int q = 1; q <= 8; q++) for (int soft = 0; soft < 2; soft++) { o = (HiresOptions){q, 60 * (q & 1), soft}; run(); hires_draw(h, due - 5 * FR * (q % 3), &o, im); if (im[0].scale % q || im[0].scale > 8 || !im[1].px) { printf("FAILED: %dx softened %d gives %dx\n", q, soft, im[0].scale); bad = 1; } }

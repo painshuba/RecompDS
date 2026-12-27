@@ -430,9 +430,9 @@ static int detail(void) { pthread_mutex_lock(&frame_mu); int d = opt_hd.scale; p
 static int percent(int size) { const int *t = steps[detail()]; return t[size < 1 ? 1 : size > t[0] ? t[0] : size]; }
 static int wanted(int remaster) { return remaster ? steps[detail()][0] : atomic_load(&opt_scale); }
 static int softened(int remaster) { if (!remaster) return atomic_load(&opt_soften); pthread_mutex_lock(&frame_mu); int d = opt_hd.smooth2d; pthread_mutex_unlock(&frame_mu); return d; }
-static double more(int remaster, int size) {     /* how much more there is to draw one size up */
-    double k = remaster ? (double)percent(size + 1) / percent(size) : (double)(size + 1) / size;
-    return k * k;
+static const double *areas(int remaster) {         /* how much there is to draw at each size */
+    static double a[9]; for (int i = 1; i < 9; i++) { const double k = remaster ? percent(i) / 100.0 : i; a[i] = k * k; }
+    return a;
 }
 /* the screens that are the DS's own picture, ahead of everything that takes longer */
 static void flats(u32 mine[2][SCREEN_W * SCREEN_H], const int *flat, s64 now, s64 born) {
@@ -579,7 +579,7 @@ static void *present(void *arg) {
             double due = 1e9 / (hz ? hz : 60), t = by_chip ? chip_ms * 1e6 : (double)(t1 - t0 + early);
             if (hz && tick > due) due = tick;
             int before = now_fit.size;
-            fit_step(&now_fit, remaster, wanted(remaster), by_chip ? 45 : 15, t, due, remaster ? chip.behind : 0, now_fit.size < wanted(remaster) ? more(remaster, now_fit.size) : 1);
+            fit_step(&now_fit, remaster, wanted(remaster), by_chip ? 45 : 15, t, due, remaster ? chip.behind : 0, areas(remaster));
             if (now_fit.size != before) chip.behind = chip.ns = 0;         /* what the other size left waiting says nothing about this one */
         }
         if (since > 0 && remaster) { int top = win[0].w ? win[0].hz : 60; rate_seen(since, 1e9 / (hz < top ? hz : top), chip_ms * 1e6); }

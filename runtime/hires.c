@@ -495,34 +495,68 @@ typedef struct { float x, y, w; } Mid;
 static Mid middle(const HPoly *p) { Mid m = {0, 0, 0}; for (int i = 0; i < p->n; i++) { m.x += (float)p->v[i].x; m.y += (float)p->v[i].y; m.w += (float)p->v[i].w; } float k = 1.0f / p->n; m.x *= k; m.y *= k; m.w *= k; return m; }
 
 #define STILL 0.012f            /* off its place by so much of its distance at most: it stands still in the world */
-/* The camera's way from list a to list b, as what it does to x, y and w: the one that most of what is seen agrees on, by its size on the screen. From the pairs there are:
- * some may be wrong, and people walk, so what is far off it counts for less with each turn. 0: nothing agrees. */
+/* The camera's way from list a to list b, as what it does to x, y and w: the turn and the move that most of what is seen agrees on, by its size on the screen. From the pairs
+ * there are: some may be wrong, and people walk, so what is far off it counts for less with each round. A turn and a move only: anything freer would have a row of posts lean
+ * rather than go on by one. 0: nothing agrees. */
 static Mid on_way(const float (*m)[4], const Mid *p) { return (Mid){p->x * m[0][0] + p->y * m[0][1] + p->w * m[0][2] + m[0][3], p->x * m[1][0] + p->y * m[1][1] + p->w * m[1][2] + m[1][3], p->x * m[2][0] + p->y * m[2][1] + p->w * m[2][2] + m[2][3]}; }
 static float apart_by(const Mid *a, const Mid *b) { return (fabsf(a->x - b->x) + fabsf(a->y - b->y) + fabsf(a->w - b->w)) / ((fabsf(a->w) + fabsf(b->w)) * 0.5f + 1.0f); }
+static float stretch(const s32 *P, int c) {     /* how much larger a projection makes x or y than w */
+    double cc = 0, cw = 0, ww = 0; for (int i = 0; i < 3; i++) { const double u = P[i * 4 + c], w = P[i * 4 + 3]; cc += u * u; cw += u * w; ww += w * w; }
+    return ww > 1 && cc > cw * cw / ww ? (float)sqrt((cc - cw * cw / ww) / ww) : 0;
+}
 static int camera_way(Hires *h, const Geo *a, const Mid *from, const Mid *to) {
-    static struct { Mid p, q; float big; } s[HPOLYS]; u32 n = 0; double all = 0, unit = 0, in = 0;
+    static struct { Mid p, q; float big; } s[HPOLYS]; u32 n = 0; double all = 0, unit = 0, in = 0, by[GEO_PROJ + 1] = {0}; u32 view = GEO_PROJ;
+#define PROJ_OF(p) ((p)->proj == NOPROJ ? GEO_PROJ : (u32)(p)->proj)
+    static float bigs[HPOLYS];
     for (u32 i = 0; i < a->n; i++) if (h->match[i] >= 0 && from[i].w > 64) {
         const HPoly *p = &a->p[i]; float big = 0;
         for (int k = 0; k < p->n; k++) big += (fabsf((float)p->v[k].x - from[i].x) + fabsf((float)p->v[k].y - from[i].y)) / from[i].w;
-        s[n].p = from[i]; s[n].q = to[h->match[i]]; s[n].big = big > p->n ? 1 : big / p->n; all += s[n].big; unit += from[i].w; n++;
+        by[PROJ_OF(p)] += bigs[i] = big > p->n ? 1 : big / p->n;
+    }
+    for (u32 k = 0; k <= GEO_PROJ; k++) if (by[k] > by[view]) view = k;
+    float px = 1.3f, py = 1.7f;             /* when nobody has noted it: as most games have it. It matters only when the camera turns */
+    if (view < GEO_PROJ) { px = stretch(a->proj[view], 0); py = stretch(a->proj[view], 1); }
+    if (px < 1e-3f || py < 1e-3f) return 0;         /* no view: a flat picture */
+    for (u32 i = 0; i < a->n; i++) if (h->match[i] >= 0 && from[i].w > 64 && PROJ_OF(&a->p[i]) == view) {
+        const Mid *q = &to[h->match[i]];
+        s[n].p = (Mid){from[i].x / px, from[i].y / py, from[i].w}; s[n].q = (Mid){q->x / px, q->y / py, q->w}; s[n].big = bigs[i]; all += bigs[i]; unit += from[i].w; n++;
     }
     if (n < 24 || all <= 0) return 0;
     unit /= n;
-    float (*m)[4] = h->turn; memset(m, 0, sizeof h->turn); m[0][0] = m[1][1] = m[2][2] = 1;
-    static const float tol[10] = {1, .3f, .1f, .05f, .03f, .02f, .012f, .008f, .006f, .006f};
-    for (int turn = 0; turn < 10; turn++) {
-        double e[4][7] = {{0}};
-        for (u32 i = 0; i < n; i++) {
-            const Mid u = on_way(m, &s[i].p); float d = apart_by(&u, &s[i].q) / tol[turn]; d = turn ? 1 + d * d : 1;
-            const double w = s[i].big / (d * d) / ((double)s[i].p.w * s[i].p.w), x[4] = {s[i].p.x, s[i].p.y, s[i].p.w, unit}, y[3] = {s[i].q.x - s[i].p.x, s[i].q.y - s[i].p.y, s[i].q.w - s[i].p.w};
-            for (int r = 0; r < 4; r++) { for (int c = 0; c < 4; c++) e[r][c] += w * x[r] * x[c]; for (int c = 0; c < 3; c++) e[r][4 + c] += w * x[r] * y[c]; }
-        }
-        double least = 0; for (int r = 0; r < 4; r++) least += e[r][r];
-        for (int r = 0; r < 4; r++) e[r][r] += least * 1e-5;          /* all of it may lie in one plane: it does not turn about what nobody sees */
-        for (int r = 0; r < 4; r++) for (int q = 0; q < 4; q++) if (q != r) { const double f = e[q][r] / e[r][r]; for (int c = r; c < 7; c++) e[q][c] -= f * e[r][c]; }
-        for (int c = 0; c < 3; c++) for (int r = 0; r < 4; r++) m[c][r] = (float)(e[r][4 + c] / e[r][r] * (r == 3 ? unit : 1)) + (r == c);
+    /* Twice: from all of them, and from the plain move of one of the largest that the most agree with, as many may agree on what is wrong. */
+    float best[3][4] = {{0}}, move[3] = {0, 0, 0}; double agree = -1;
+    static u32 tried[24]; u32 nt = 0;
+    for (; nt < 24 && nt < n; nt++) {
+        float w = -1; u32 at = 0; double sum = 0;
+        for (u32 i = 0; i < n; i++) if (s[i].big > w) { u32 k = 0; while (k < nt && tried[k] != i) k++; if (k == nt) { w = s[i].big; at = i; } }
+        tried[nt] = at; const float d[3] = {s[at].q.x - s[at].p.x, s[at].q.y - s[at].p.y, s[at].q.w - s[at].p.w};
+        for (u32 i = 0; i < n; i++) { const Mid u = {s[i].p.x + d[0], s[i].p.y + d[1], s[i].p.w + d[2]}; if (apart_by(&u, &s[i].q) < .03f) sum += s[i].big; }
+        if (sum > agree) { agree = sum; memcpy(move, d, sizeof move); }
     }
-    for (u32 i = 0; i < n; i++) { const Mid u = on_way(m, &s[i].p); if (apart_by(&u, &s[i].q) < STILL) in += s[i].big; }
+    for (int from_one = 0; from_one < 2; from_one++) {
+        float m[3][4] = {{1, 0, 0, from_one ? move[0] : 0}, {0, 1, 0, from_one ? move[1] : 0}, {0, 0, 1, from_one ? move[2] : 0}};
+        static const float tol[12] = {1, .4f, .2f, .1f, .07f, .05f, .03f, .02f, .012f, .008f, .006f, .006f};
+        for (int turn = from_one ? 5 : 0; turn < 12; turn++) {
+            double e[6][7] = {{0}};             /* three for a small turn about the camera, three for a move */
+            for (u32 i = 0; i < n; i++) {
+                const Mid u = on_way((const float (*)[4])m, &s[i].p); float d = apart_by(&u, &s[i].q) / tol[turn]; d = turn ? 1 + d * d : 1;
+                const double w = s[i].big / (d * d) / ((double)s[i].p.w * s[i].p.w), x = u.x, y = u.y, z = u.w, U = unit;
+                const double r[3][7] = {{0, z, -y, U, 0, 0, s[i].q.x - x}, {-z, 0, x, 0, U, 0, s[i].q.y - y}, {y, -x, 0, 0, 0, U, s[i].q.w - z}};
+                for (int k = 0; k < 3; k++) for (int j = 0; j < 6; j++) if (r[k][j] != 0) for (int c = j; c < 7; c++) e[j][c] += w * r[k][j] * r[k][c];
+            }
+            double least = 0; for (int r = 0; r < 6; r++) { least += e[r][r]; for (int c = 0; c < r; c++) e[r][c] = e[c][r]; }
+            for (int r = 0; r < 6; r++) e[r][r] += least * 1e-6;
+            for (int r = 0; r < 6; r++) for (int q = 0; q < 6; q++) if (q != r) { const double f = e[q][r] / e[r][r]; for (int c = r; c < 7; c++) e[q][c] -= f * e[r][c]; }
+            double v[6]; for (int r = 0; r < 6; r++) v[r] = e[r][6] / e[r][r];
+            const double t = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), c = cos(t), k = t > 1e-9 ? sin(t) / t : 1, l = t > 1e-9 ? (1 - c) / (t * t) : .5;
+            const double rot[3][3] = {{c + l * v[0] * v[0], l * v[0] * v[1] - k * v[2], l * v[0] * v[2] + k * v[1]}, {l * v[0] * v[1] + k * v[2], c + l * v[1] * v[1], l * v[1] * v[2] - k * v[0]}, {l * v[0] * v[2] - k * v[1], l * v[1] * v[2] + k * v[0], c + l * v[2] * v[2]}};
+            float o[3][4]; for (int r = 0; r < 3; r++) for (int j = 0; j < 4; j++) o[r][j] = (float)(rot[r][0] * m[0][j] + rot[r][1] * m[1][j] + rot[r][2] * m[2][j] + (j == 3 ? v[3 + r] * unit : 0));
+            memcpy(m, o, sizeof m);
+        }
+        double sum = 0; for (u32 i = 0; i < n; i++) { const Mid u = on_way((const float (*)[4])m, &s[i].p); if (apart_by(&u, &s[i].q) < STILL) sum += s[i].big; }
+        if (sum > in) { in = sum; memcpy(best, m, sizeof best); }
+    }
+    const float size[4] = {px, py, 1, 1}; for (int r = 0; r < 3; r++) for (int j = 0; j < 4; j++) h->turn[r][j] = best[r][j] * size[r] / size[j];
     return in > all * .4;
 }
 /* Equal polygons near each other, a flower's petals say, are not told apart by which is nearest once the camera turns by more than lies between them.
@@ -530,12 +564,14 @@ static int camera_way(Hires *h, const Geo *a, const Mid *from, const Mid *to) {
 static void in_order(Hires *h, const Geo *a, const Geo *b, const s16 *ha, const s16 *na, const s16 *hb, const s16 *nb, const Mid *mb, int every) {
     static u8 seen[HPOLYS]; static Mid ma[HPOLYS]; memset(seen, 0, a->n);
     for (u32 i = 0; i < a->n; i++) {
-        const HPoly *p = &a->p[i]; s16 x[160], y[160]; int n = 0, m = 0, far_ = 0;
+        const HPoly *p = &a->p[i]; s16 x[160], y[160]; int n = 0, m = 0, far_ = 0, gone = 0;
         if (seen[i]) continue;
         for (int j = ha[p->id >> 20]; j >= 0; j = na[j]) if (a->p[j].id == p->id && a->p[j].n == p->n && a->p[j].view == p->view) { seen[j] = 1; if (n < 160) x[n] = (s16)j; n++; }
         if (n < 2 || n > 160) continue;
         for (int j = hb[p->id >> 20]; j >= 0 && m <= n; j = nb[j]) if (b->p[j].id == p->id && b->p[j].n == p->n && b->p[j].view == p->view) { if (m < 160) y[m] = (s16)j; m++; }
         if (m != n) continue;
+        for (int k = 0; k < n; k++) gone |= h->stays[x[k]] && h->match[x[k]] != y[k];
+        if (gone) continue;             /* where some of them stand is known, and it is not that order: as many, but one has gone and another come */
         float apart[2] = {0, 0};
         for (int k = 0; k < n; k++) ma[x[k]] = middle(&a->p[x[k]]);
         for (int way = 0; way < 2; way++) {
@@ -716,6 +752,10 @@ static void prepare(Hires *h, const Shot *s, const Geo *a, const Geo *b, float t
         for (int k = 0; k < m; k++) {
             const HiVertex *c = &p->v[k];
             v[k] = (CV){(float)c->x, (float)c->y, (float)c->z, (float)c->w, (float)c->s, (float)c->t, c->r, c->g, c->b};
+            if (!q && b && h->turned && h->stays[i] == 2 && c->w > 0) {      /* gone_on */
+                const Mid was = {v[k].x, v[k].y, v[k].w}, to = on_way((const float (*)[4])h->turn, &was);
+                v[k].x += (to.x - was.x) * t; v[k].y += (to.y - was.y) * t; v[k].w += (to.w - was.w) * t; v[k].z *= v[k].w / was.w;
+            }
             if (!q) continue;
             const HiVertex *d = &q->v[k];
             CV e = {(float)d->x, (float)d->y, (float)d->z, (float)d->w, (float)d->s, (float)d->t, d->r, d->g, d->b};
