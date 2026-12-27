@@ -151,6 +151,13 @@ static int ends(const HdSide *S, int bg, int k) {
     while (i && !past[i - 1]) i--;
     return there >= 24 && i * 8 < SIDE - 8 && (i == 0 || past[i - 1] >= there * 2);
 }
+static int anything(const HdSide *S, int bg, int k) {
+    int c = 0;
+    for (int y = 0; y < SCREEN_H; y += 2) if (S[y].on == 1 && S[y].kind[bg]) for (int x = 0; x < SIDE; x += 3) c += S[y].bg[bg][k][x] >> 15;
+    return c;
+}
+/* there is more of the map beside the other edge, which fits: it is one filled for more than the screen, and where nothing lies there is nothing */
+static int filled(const HdSide *S, int bg, int k) { int clash; return goes_on(S, bg, k, &clash) > 0 && clash < 4 && !ends(S, bg, k) && anything(S, bg, k) > 99; }
 /* a map that is shown larger or smaller than it is, or turned: it is looked at as a whole, and where it ends it ends */
 static int sized(const HdSide *D, int bg) { const s32 *A = D->lies[bg > 2]; return D->kind[bg] == 2 && (A[0] != 256 || A[1] || A[2]); }
 /* A frame before the 3D (a helmet, a cockpit) that sways with the player is drawn a little wider than the screen, and its map ends there at one column:
@@ -220,11 +227,6 @@ static int unfilled(const HdSide *S, int bg, int k) {
 }
 /* how far a layer went, when a pattern is put back by a tile of 64 now and then */
 static int short_way(int d) { return abs(d) > 60 && abs(d) < 68 ? d - (d < 0 ? -64 : 64) : d; }
-static int anything(const HdSide *S, int bg, int k) {
-    int c = 0;
-    for (int y = 0; y < SCREEN_H; y += 2) if (S[y].on == 1 && S[y].kind[bg]) for (int x = 0; x < SIDE; x += 3) c += S[y].bg[bg][k][x] >> 15;
-    return c;
-}
 
 /* The windows' edges beside the screen. A game moves them to wipe one scene over another, or draws a circle that closes; it stops at the DS's edge, and so
  * an edge that is there may be anywhere beyond. Where it is told by the lines above and below it, by the circle they make, and by how fast it went. */
@@ -329,7 +331,7 @@ static u16 most_there(const HdRec (*rec)[SCREEN_W], int screen, int k, int fresh
 static void plain_sides(const HdSnap *n, const HdRec (*rec)[SCREEN_W], int screen, int fresh, HdRec out[SCREEN_H][2 * SIDE]) {
     const int wide = (int)(mem[screen].to * SIDE + .5f);
     static HdRec own[2][SCREEN_H]; int even = 1;
-    if (!wide) { mem[screen].uneven = 0; return; }
+    if (!wide) { mem[screen].uneven = -1; return; }
     for (int k = 0; k < 2; k++) {
         int rows = 0, steps = 0, last = -1;
         for (int y = 0; y < SCREEN_H; y++) {
@@ -345,7 +347,7 @@ static void plain_sides(const HdSnap *n, const HdRec (*rec)[SCREEN_W], int scree
         even &= rows >= SCREEN_H - 12 && steps <= 14;
     }
     /* once black, black for as long as the scene is there */
-    if (fresh) mem[screen].uneven = even ? 0 : 10; else if (mem[screen].uneven < 10) mem[screen].uneven = even ? 0 : mem[screen].uneven + 1;
+    if (fresh || mem[screen].uneven < 0) mem[screen].uneven = even ? 0 : 10; else if (mem[screen].uneven < 10) mem[screen].uneven = even ? 0 : mem[screen].uneven + 1;
     const int black = mem[screen].uneven >= 10 || mem[screen].old;
     u16 one[2] = {most_there(rec, screen, 0, fresh), most_there(rec, screen, 1, fresh)};
     if (one[0] != one[1] || mem[screen].old) one[0] = one[1] = 0;          /* two sides of different colours are no frame; and what a place has at its edge changes as it scrolls */
@@ -477,7 +479,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             else {
                 /* pages side by side in a map: one that does not go on in the next, or that has its edge just there. What other layers have there belongs to the next page, too */
                 const int apart_ = !go && paged && (clash > 7 || anything(S, bg, k) > 40);
-                page |= apart_; ok = go < 0 || (paged && mem[screen].page) ? !anything(S, bg, k) : !apart_ && clash < 20 && (sized(D, bg) || !ends(S, bg, k));
+                page |= apart_; ok = go < 0 || (paged && mem[screen].page) ? !anything(S, bg, k) : !apart_ && clash < 20 && (sized(D, bg) || !ends(S, bg, k) || filled(S, bg, !k));
             }
             const int kept = bg && copy[e] == bg;
             if (kept) ok = 1;
