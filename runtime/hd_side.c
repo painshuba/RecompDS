@@ -10,7 +10,7 @@
 #include "hd_int.h"
 
 typedef struct {
-    u16 cnt; s16 at, down, way; u8 seen, moved, still, slid /* 1, and 3 when sideways */, brim, slant, goes, fills, last, ok[2], turn[2], period;     /* goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise; period: a strip of it repeats after so many columns */
+    u16 cnt; s16 at, down, way; u8 seen, moved, still, slid /* 1, and 3 when sideways */, brim, slant, goes, fills, last, ok[2], turn[2], period; u8 start, begins;     /* goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise; period: a strip of it repeats after so many columns; begins: the scene began at the left end of its map, at column start, and has not been further left */
 } Lay;
 static struct { u32 frame; int known, shut, turn, engine, young, busy, uneven; float to; u16 paint[2]; u8 pturn[2]; u16 small[24][32]; } mem[2];
 static u32 drifts[16]; static int ndrifts;      /* layers that were seen drifting: engine, number and BGxCNT; they are known when they come again */
@@ -81,7 +81,7 @@ static int repeats(const HdRec *r, int bg, int p) {
     for (int x = 0; x + p < SCREEN_W; x++) if (r[x].id1 == bg && r[x + p].id1 == bg) { n++; if (r[x].c1 != r[x + p].c1 && ++not > 3) return 0; }
     return n > 96;
 }
-static int strip_row(const HdSide *D, const HdRec *r, int bg) { return D->on == 1 && D->kind[bg] == 1 && !(D->again[bg] >> 7) && r[4].id1 == bg && r[SCREEN_W - 5].id1 == bg && (D->in[bg][0][0] & D->in[bg][1][SIDE_IN - 1] & 0x8000); }
+static int strip_row(const HdSide *D, const HdRec *r, int bg) { return D->on == 1 && D->kind[bg] && !(D->again[bg] >> 7) && r[4].id1 == bg && r[SCREEN_W - 5].id1 == bg && (D->in[bg][0][0] & D->in[bg][1][SIDE_IN - 1] & 0x8000); }
 /* the lines of it that are such a strip, six and more together */
 static int strips(const HdSide *S, const HdRec (*rec)[SCREEN_W], int bg, Lay *L, int fresh, u32 frame, u8 *rows) {
     int n = 0, tried = 0;
@@ -324,6 +324,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     else if (mem[screen].young) { mem[screen].young--; fresh = 1; }
     memset(flat, 0, sizeof flat);
     static u8 strip[4][SCREEN_H]; memset(strip, 0, sizeof strip);
+    static u8 begin[2][4][SCREEN_H];            /* by engine: lines of a level's ground at its beginning; they stay when a gap comes into sight at the other side */
     int rim[4][2]; memset(rim, -1, sizeof rim);
     int written_now = 0;
     int before = 0;                             /* the layers in front of the 3D */
@@ -359,6 +360,9 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             L->still = 0; if (by < 24 && !fresh) L->slid |= ax ? 3 : 1;
         } else if (L->still < 250) L->still++;
         L->at = D->at[bg]; L->down = D->down[bg];
+        /* A level begins some way inside its map, and what lies before that no one was to see: often its ground does not reach there */
+        if (!L->seen || fresh) { L->start = (u8)D->at[bg]; L->begins = !D->round[bg] && D->at[bg] > 0 && D->at[bg] <= 64; }
+        else if (D->at[bg] < L->start || D->at[bg] >= L->start + SIDE) L->begins = 0;
         int moved = L->moved > 2, slid = L->slid, lines = 0, again[5] = {0}, pattern = 0, clear = 0;
         for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg] && !(S[y].again[bg] >> 7)) { lines++; for (int k = 0; k < 5; k++) again[k] += S[y].again[bg] >> k & 1; }
         /* two or four alike with nothing round them are a menu's buttons, not a pattern */
@@ -395,7 +399,9 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                 from = y + 1;
             }
         }
-        if ((!L->ok[0] || !L->ok[1]) && !L->slid && L->fills < 2) strips(S, rec, bg, L, fresh, n->frame, strip[bg]);
+        if (!L->begins || !L->ok[0] || fresh || ay) memset(begin[e][bg], 0, sizeof begin[e][bg]);
+        if (L->begins && L->ok[0]) { static u8 now_[SCREEN_H]; strips(S, rec, bg, L, fresh, n->frame, now_); for (int y = 0; y < SCREEN_H; y++) begin[e][bg][y] |= now_[y]; }
+        if (D->kind[bg] == 1 && (!L->ok[0] || !L->ok[1]) && !L->slid && L->fills < 2) strips(S, rec, bg, L, fresh, n->frame, strip[bg]);
         L->seen = 1;
     }
     three = fresh ? three >> 1 : three & 1;
@@ -489,6 +495,14 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                         static u16 on_[4][SIDE]; const int by = lays[e][b].period;
                         for (int x = 0; x < SIDE; x++) { int at = k ? SCREEN_W + x : x - SIDE; do at += k ? -by : by; while (at < 0 || at >= SCREEN_W); for (int j = 0; j < 4 && rec[y][at].id1 != b; j++) { const int a2 = at + (k ? -by : by); if (a2 < 0 || a2 >= SCREEN_W) break; at = a2; } on_[b][x] = rec[y][at].c1 | 0x8000; }
                         what[ns] = 1; px[ns] = on_[b];
+                    } else if (!k && begin[e][b][y] && lays[e][b].period) {
+                        static u16 first[4][SIDE]; const int by = lays[e][b].period;
+                        for (int x = SIDE - 1; x >= 0; x--) {
+                            first[b][x] = D->bg[b][0][x]; if (first[b][x] & 0x8000 || D->at[b] + x - SIDE >= lays[e][b].start) continue;
+                            int at = x - SIDE; while (at < 0) at += by; for (int j = 0; j < 4 && at + by < SCREEN_W && rec[y][at].id1 != b; j++) at += by;
+                            first[b][x] = rec[y][at].c1 | 0x8000;
+                        }
+                        what[ns] = 1; px[ns] = first[b];
                     } else if (lays[e][b].ok[k]) { what[ns] = 1; px[ns] = D->bg[b][k]; }
                     else { one[ns] = flat[b][k][y]; if (!(one[ns] & 0x8000)) continue; what[ns] = 2; }
                     ns++;
