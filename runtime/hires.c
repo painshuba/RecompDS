@@ -508,6 +508,27 @@ static void in_order(Hires *h, const Geo *a, const Geo *b, const s16 *ha, const 
         for (int k = 0; k < n; k++) if (a->p[x[k]].shown || every) { h->msum += a->p[x[k]].shown && h->match[x[k]] < 0; h->match[x[k]] = y[k]; }
     }
 }
+/* What one matrix places goes together: ground just before the camera goes further in a step than counts as movement, and stood still beside the rest,
+ * with a gap between them. */
+static void with_rest(Hires *h, const Geo *a, const Geo *b, const s16 *hb, const s16 *nb, const Mid *mb, u8 *taken, int every) {
+    static struct { s16 to; s16 n; } m[GEO_MTX]; memset(m, 0, a->nmtx * sizeof *m);
+    for (u32 i = 0; i < a->n; i++) if (h->match[i] >= 0) {
+        const s16 to = (s16)b->p[h->match[i]].mtx; const u32 k = a->p[i].mtx;
+        if (!m[k].n) m[k].to = to;
+        m[k].n += m[k].to == to ? 1 : -1;
+    }
+    for (u32 i = 0; i < a->n; i++) {
+        const HPoly *p = &a->p[i];
+        if (h->match[i] >= 0 || m[p->mtx].n < 1 || (!p->shown && !every)) continue;
+        const Mid u = middle(p); float best = 1e30f; int bi = -1;
+        for (int j = hb[p->id >> 20]; j >= 0; j = nb[j]) {
+            const HPoly *q = &b->p[j]; if (taken[j] || q->id != p->id || q->n != p->n || q->view != p->view || q->mtx != m[p->mtx].to) continue;
+            const float d = fabsf(u.x - mb[j].x) + fabsf(u.y - mb[j].y) + fabsf(u.w - mb[j].w);
+            if (d < best) { best = d; bi = j; }
+        }
+        if (bi >= 0) { taken[bi] = 1; h->match[i] = (s16)bi; h->msum += p->shown; }
+    }
+}
 static void match(Hires *h, const Geo *a, const Geo *b, int every) {      /* every: also polygons that are not drawn: a remastered scene has a use for them */
     if (h->ma == a->seq && h->mb == b->seq && h->mevery >= every) return;
     h->ma = a->seq; h->mb = b->seq; h->mevery = every; h->msum = h->mall = 0;
@@ -538,6 +559,10 @@ static void match(Hires *h, const Geo *a, const Geo *b, int every) {      /* eve
     }
     in_order(h, a, b, from, then, head, next, mid, every);
     if (h->msum * 5 < h->mall * 2) { for (u32 i = 0; i < a->n; i++) h->match[i] = -1; }     /* another scene */
+    else {
+        memset(taken, 0, b->n); for (u32 i = 0; i < a->n; i++) if (h->match[i] >= 0) taken[h->match[i]] = 1;
+        with_rest(h, a, b, head, next, mid, taken, every);
+    }
     atomic_store(&h->pct, h->mall ? h->msum * 100 / h->mall : 0);
 }
 
