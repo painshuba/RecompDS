@@ -153,7 +153,7 @@ static int strips(const HdSide *S, const HdRec (*rec)[SCREEN_W], int bg, Lay *L,
 static int torn(const HdSide *S, const HdRec (*rec)[SCREEN_W], int bg, int k, Lay *L, int fresh, u32 frame, u8 *rows) {
     static u8 now[SCREEN_H]; int n = 0, at = -1;
     for (int y = 0; y < SCREEN_H; y++) n += S[y].on == 1 && S[y].kind[bg] && !(S[y].bg[bg][k][k ? SIDE - 1 : 0] & 0x8000) && S[y].in[bg][k][k ? SIDE_IN - 1 : 0] & 0x8000;
-    if (n < 6 || !strips(S, rec, bg, L, fresh, frame, now)) return -1;
+    if (n < 6 || n > 120 || !strips(S, rec, bg, L, fresh, frame, now)) return -1;       /* a wall all the way down is the end of a tower, not a cut */
     for (int pass = 0, votes = 0; pass < 2; pass++) for (int y = 0; y < SCREEN_H; y++) if (now[y]) {
         const u16 *o = S[y].bg[bg][k]; int c = 0, x = SIDE;
         while (c < SIDE && o[k ? c : SIDE - 1 - c] & 0x8000) c++;
@@ -164,7 +164,7 @@ static int torn(const HdSide *S, const HdRec (*rec)[SCREEN_W], int bg, int k, La
         else rows[y] = x == c && c == at && c < SIDE;
     } else if (pass) rows[y] = 0;
     n = 0; for (int y = 0; at >= 0 && y < SCREEN_H; y++) n += rows[y];
-    if (n < 6) return -1;
+    if (n < 6 || !rows[SCREEN_H - 2]) return -1;        /* the ground reaches down to the screen's lower edge; a ledge in a wall does not */
     for (int y = SCREEN_H - 2; y >= 0; y--) if (rows[y + 1] && !rows[y] && S[y].on == 1 && S[y].kind[bg]) {        /* and the grass on it, which has gaps */
         const u16 *o = S[y].bg[bg][k]; int there = 0, off = 0;
         for (int i = at; i < SIDE; i++) off += (o[k ? i : SIDE - 1 - i] >> 15) * 99;
