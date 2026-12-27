@@ -34,9 +34,17 @@ int main(void) {
     /* a model on the ground of a world, about the point the camera looks at: d = |x - view.x|; d > r7: out; z > r8: out; z < -r9: out */
     u32 box[] = {0xE59F2048, 0xE590105C, 0xE5923000, 0xE0414003, 0xE3540000, 0xB2644000, 0xE5901064, 0xE5923008, 0xE0416003, 0xE1540007, 0xCA000004, 0xE1560008, 0xCA000002, 0xE2699000, 0xE1560009, 0xAA000001, 0xE3A00001, 0xE12FFF1E, 0xE3A00000, 0xE12FFF1E, 0x021C309C};
     #define BOX() (r = look(box, 20), r.seg->len = sizeof box, widen(&r, 9), r.nsite)
-    CHECK(BOX() == 1 && r.site[0].key == 0x02000024 && r.site[0].side == 3, "a box on the ground about the view: %d places", r.nsite);
+    CHECK(BOX() == 3 && r.site[0].key == 0x02000024 && r.site[0].side == 3 && r.site[0].shift == 7 && r.site[1].key == 0x0200002C && r.site[1].shift == 8 && r.site[2].key == 0x02000038, "a box on the ground about the view: %d places", r.nsite);
     const u32 z = box[12]; box[12] = 0xB2666000; CHECK(!BOX(), "a box about a person was made wide");       /* z made positive, too */
     box[12] = z; box[14] = 0xE1A00000; CHECK(!BOX(), "a box with no near side was made wide");
+    /* a world drawn square by square: from 4 squares before the view to 14 behind it, and in each row from 9 at the right to 9 at the left; asked inside: is it farther than 14 and a bit? */
+    u16 rows[] = {0x4810, 0x1809, 0x2004, 0x6178, 0x480F, 0x1812, 0x2009, 0x6138, 0x68FA, 0x490E, 0x428A, 0xDD00, 0x46C0, 0x480D, 0x1A09, 0x6938, 0x1E40, 0x6138, 0x2008, 0x43C1, 0x6938, 0x4288, 0xDAF0,
+        0x4808, 0x1A09, 0x6978, 0x1E40, 0x6178, 0x200D, 0x43C1, 0x6978, 0x4288, 0xDAE2, 0x4770, 0x8000, 0, 0x2000, 1, 0x3E00, 0xFFFE, 0x2000, 0};
+    #define ROWS() (memset(mark, 0, sizeof mark), memset(mark, M_VISIT_T, 34), s = (Seg){.cpu = 9, .addr = 0x02000000, .len = sizeof rows, .data = (void *)rows, .mark = mark}, r = (Rom){.seg = &s, .nseg = 1}, widen(&r, 9), r.nsite)
+    static u8 mark[256]; static Seg s; int n = ROWS();
+    #define AT(i, d, by) ({ int f_ = 0; for (int k = 0; k < r.nsite; k++) f_ |= r.site[k].key == (0x02000001u + 2 * (i)) && r.site[k].side == (d) && r.site[k].shift == (by); f_; })
+    CHECK(n == 5 && AT(5, 4, 5 * 0x2000) && AT(6, 4, 5) && AT(21, 5, 5) && AT(31, 5, 4) && AT(10, 5, 4 * 0x2000), "a world drawn square by square: %d places", n);
+    rows[6] = 0x2008; CHECK(!ROWS(), "loops that do not begin where their place does were changed");
     if (!bad) printf("ok: sprites that a game leaves out beside the screen are found\n");
     return bad;
 }
