@@ -11,6 +11,8 @@
  *                      with what the sun does
  *   audit N PREFIX     N frames with the keys as they are: what looks wrong in either screen, by six measures; the worst of each kept as PREFIX_NAMEk.png (the
  *                      picture before it, this one, the DS's own) with PREFIX_NAMEk.state, from up to 80 frames before it
+ *   steady N PREFIX    N frames with the keys as they are: areas that change and change back once the camera's movement is taken away, light and bodies
+ *                      apart; the eight worst places, five pictures each, as PREFIX_k.png (PREFIX -: none); and what changes at once and stays, PREFIX_oncek.png. For a walk, best with `set smooth 60`
  *   look FILE          both screens in one picture
  *   hud                the pieces of the upper screen that may be a HUD, and where each goes
  *   hudlog N           N frames: when one of them changes its place
@@ -148,6 +150,139 @@ static void flick(int frames, const char *prefix) {
     for (int q = 0; q < 3; q++) if (top[q].score) { printf(" %d@%d", top[q].score, top[q].at); for (int k = 0; k < 3; k++) { char f[600]; snprintf(f, sizeof f, "%s_%d_%d.png", prefix, q, k); png_write(f, top[q].p[k], (u32)w0, (u32)h0); } }
     printf("; jumps %d, %d bad, worst %d@%d", frames3 ? jump_all / frames3 : 0, jump_bad, jump_most, jump_at);
     printf("; faces to flat %u; light changed: size %u %u up %u lost %u closed %u bodies %u sun %u unsure %u\n", mesh_flips, hd_moved[0], hd_moved[1], hd_moved[2], hd_moved[3], hd_moved[4], hd_moved[5], hd_moved[6], hd_moved[7]);
+}
+/* ---- steady: areas that change and change back, once the camera's own movement is taken away ----
+ * From the best places of blocks one picture on, the way that most of the picture goes is found; one, two and three pictures before and after are laid over this one by it. What
+ * differs from both the same way, while those two agree, was here for a moment only: a shape or a shadow that jumped. A person who walks does a little of that all the time: the
+ * worst pictures tell. Light: only darker or brighter, as shadows are; the rest are bodies. */
+enum { ST_N = 7, ST_B = 16, ST_R = 5 };
+static int solve(double *a, int n) {    /* n rows of n + 1; the answer in the last column */
+    for (int i = 0; i < n; i++) {
+        int k = i; for (int j = i + 1; j < n; j++) if (fabs(a[j * (n + 1) + i]) > fabs(a[k * (n + 1) + i])) k = j;
+        if (fabs(a[k * (n + 1) + i]) < 1e-12) return 1;
+        for (int c = 0; c <= n; c++) { const double t = a[i * (n + 1) + c]; a[i * (n + 1) + c] = a[k * (n + 1) + c]; a[k * (n + 1) + c] = t; }
+        for (int j = 0; j < n; j++) if (j != i) { const double f = a[j * (n + 1) + i] / a[i * (n + 1) + i]; if (f != 0) for (int c = i; c <= n; c++) a[j * (n + 1) + c] -= f * a[i * (n + 1) + c]; }
+    }
+    for (int i = 0; i < n; i++) a[i * (n + 1) + n] /= a[i * (n + 1) + i];
+    return 0;
+}
+static void apply(const double *m, double x, double y, double *u, double *v) { const double w = m[6] * x + m[7] * y + m[8]; *u = (m[0] * x + m[1] * y + m[2]) / w; *v = (m[3] * x + m[4] * y + m[5]) / w; }
+static void times(const double *a, const double *b, double *o) { double r[9]; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) r[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]; memcpy(o, r, sizeof r); }
+static int sad(const u8 *a, const u8 *b, int w, int x, int y, int u, int v) { int s = 0; for (int j = 0; j < ST_B; j++) for (int i = 0; i < ST_B; i++) s += abs(a[(y + j) * w + x + i] - b[(v + j) * w + u + i]); return s; }
+/* where a place of picture a is in b, both as lightness; m is the first guess. The share of the blocks that go that way */
+static double way(const u8 *a, const u8 *b, int w, int hh, double *m) {
+    static double p[6000][5]; int n = 0; const double k = w / 2.0;
+    /* the picture as a whole first, then block by block near that */
+    int best = INT32_MAX, bx = 0, by = 0;
+    for (int dy = -20; dy <= 20; dy += 2) for (int dx = -28; dx <= 28; dx += 2) { int s = 0; for (int y = 40; y < hh - 40; y += 9) for (int x = 40; x < w - 40; x += 7) s += abs(a[y * w + x] - b[(y + dy) * w + x + dx]); s += (abs(dx) + abs(dy)) * 8; if (s < best) { best = s; bx = dx; by = dy; } }
+    for (int y = 2; y + ST_B + 2 < hh; y += ST_B) for (int x = 2; x + ST_B + 2 < w && n < 6000; x += ST_B) {
+        int lo = 255, hi = 0; for (int j = 0; j < ST_B; j += 2) for (int i = 0; i < ST_B; i += 2) { const int q = a[(y + j) * w + x + i]; if (q < lo) lo = q; if (q > hi) hi = q; }
+        if (hi - lo < 12) continue;
+        int s[2 * ST_R + 3][2 * ST_R + 3], at = INT32_MAX, u = 0, v = 0;
+        for (int j = 0; j < 2 * ST_R + 3; j++) for (int i = 0; i < 2 * ST_R + 3; i++) { const int X = x + bx + i - ST_R - 1, Y = y + by + j - ST_R - 1; s[j][i] = X < 0 || Y < 0 || X + ST_B > w || Y + ST_B > hh ? INT32_MAX / 4 : sad(a, b, w, x, y, X, Y); if (s[j][i] < at) { at = s[j][i]; u = i; v = j; } }
+        if (!u || !v || u == 2 * ST_R + 2 || v == 2 * ST_R + 2 || at > ST_B * ST_B * 14) continue;
+        const double cx = s[v][u - 1] + s[v][u + 1] - 2.0 * at, cy = s[v - 1][u] + s[v + 1][u] - 2.0 * at; if (cx < 1 || cy < 1) continue;
+        p[n][0] = (x + ST_B / 2 - k) / k; p[n][1] = (y + ST_B / 2 - k) / k;
+        p[n][2] = p[n][0] + (bx + u - ST_R - 1 + (s[v][u - 1] - s[v][u + 1]) / (2 * cx)) / k; p[n][3] = p[n][1] + (by + v - ST_R - 1 + (s[v - 1][u] - s[v + 1][u]) / (2 * cy)) / k; p[n++][4] = 1;
+    }
+    double r[9] = {1, 0, bx / k, 0, 1, by / k, 0, 0, 1}; int in = 0;
+    for (int turn = 0; turn < 14 && n > 20; turn++) {
+        double e[72] = {0}; const double tol = (turn < 3 ? 4 : turn < 6 ? 2 : .7) / k; in = 0;
+        for (int i = 0; i < n; i++) { double u, v; apply(r, p[i][0], p[i][1], &u, &v); const double d = hypot(u - p[i][2], v - p[i][3]) / tol; p[i][4] = 1 / ((1 + d * d) * (1 + d * d)); in += d < 1; }
+        for (int i = 0; i < n; i++) for (int c = 0; c < 2; c++) {
+            const double x = p[i][0], y = p[i][1], t = p[i][2 + c], q[9] = {c ? 0 : x, c ? 0 : y, !c, c ? x : 0, c ? y : 0, c, -x * t, -y * t, t};
+            for (int j = 0; j < 8; j++) for (int l = 0; l < 9; l++) e[j * 9 + l] += p[i][4] * q[j] * q[l];
+        }
+        for (int j = 6; j < 8; j++) e[j * 9 + j] += n * 1e-3;
+        if (solve(e, 8)) break;
+        for (int j = 0; j < 8; j++) r[j] = e[j * 9 + 8];
+        r[8] = 1;
+    }
+    const double S[9] = {k, 0, k, 0, k, k, 0, 0, 1}, U[9] = {1 / k, 0, -1, 0, 1 / k, -1, 0, 0, 1}; times(S, r, m); times(m, U, m);
+    return n > 20 ? (double)in / n : 0;
+}
+static u32 blend4(const u32 *a, int w, int hh, double x, double y) {
+    const int i = (int)floor(x), j = (int)floor(y); if (i < 0 || j < 0 || i + 1 >= w || j + 1 >= hh) return 0;
+    const int f = (int)((x - i) * 256), g = (int)((y - j) * 256); u32 o = 0xFF000000u; const u32 *p = a + j * w + i;
+    for (int c = 0; c < 24; c += 8) o |= (u32)((((int)(p[0] >> c & 255) * (256 - f) + (int)(p[1] >> c & 255) * f) * (256 - g) + ((int)(p[w] >> c & 255) * (256 - f) + (int)(p[w + 1] >> c & 255) * f) * g) >> 16) << c;
+    return o;
+}
+static int same_hue(u32 a, u32 b) {     /* the same colour in another light */
+    int A = 0, B = 0, off = 0; for (int q = 0; q < 24; q += 8) { A += a >> q & 255; B += b >> q & 255; }
+    for (int q = 0; q < 24; q += 8) off += abs((int)(a >> q & 255) * B - (int)(b >> q & 255) * A) / (A + B + 1);
+    return off < 14;
+}
+typedef struct { int area, at, kind, x, y; } Area;      /* kind: 1 a body */
+/* whole areas of marked pixels, 1 light and 2 bodies, of at least `least`; the marks go. sum: how much there is of each, in pixels of the picture */
+static void areas(u8 *mark, int *stack, int w, int hh, double least, double sum[2], Area *worst) {
+    for (int y = 1; y < hh - 1; y++) for (int x = 1; x < w - 1; x++) if (mark[y * w + x]) {
+        int sp = 0, area = 0, light = mark[y * w + x] == 1; long X = 0, Y = 0; stack[sp++] = y * w + x; mark[y * w + x] = 0;
+        while (sp) {
+            const int j = stack[--sp]; area++; X += j % w; Y += j / w;
+            for (int q = 0; q < 4; q++) { const int z = j + (q == 0 ? 1 : q == 1 ? -1 : q == 2 ? w : -w); if (mark[z]) { light += mark[z] == 1; mark[z] = 0; stack[sp++] = z; } }
+        }
+        if (area < least) continue;
+        const int body = light * 2 < area; sum[body] += area;
+        if (area > worst->area) *worst = (Area){area, 0, body, (int)(X / area), (int)(Y / area)};
+    }
+}
+static void keep5(u32 **to, u32 **pic, int n, int w, int hh, int x, int y) {     /* the last five pictures there */
+    if (!*to) *to = malloc(5 * 200 * 160 * 4);
+    const int X0 = x < 100 ? 0 : x + 100 > w ? w - 200 : x - 100, Y0 = y < 80 ? 0 : y + 80 > hh ? hh - 160 : y - 80;
+    for (int e = 0; e < 5; e++) for (int v = 0; v < 160; v++) memcpy(*to + (v * 5 + e) * 200, pic[(n - 5 + e + ST_N * 4) % ST_N] + (Y0 + v) * w + X0, 800);
+}
+static void steady(int frames, const char *prefix) {
+    static u32 *pic[ST_N], *lay[2]; static u8 *grey[ST_N], *mark, *hit_; static int *stack;
+    double m[ST_N][9]; int n = 0, only = -1, w0 = 0, bad = 0, lost = 0, pics = 0; double all[2] = {0, 0}, sq[2] = {0, 0};
+    Area top[8] = {{0}}, pop[3] = {{0}}; int once = 0; static u32 *kept[11];
+    if (!mark) { for (int i = 0; i < ST_N; i++) { pic[i] = malloc(sizeof px / 4); grey[i] = malloc(sizeof px / 16); } for (int i = 0; i < 2; i++) lay[i] = malloc(sizeof px / 4); mark = malloc(sizeof px / 16); hit_ = malloc(sizeof px / 16); stack = malloc(sizeof px / 4); }
+    for (int i = 0; i < frames; i++) {
+        step(); draw(due); const int k = side(), w = o.view[k][0], hh = o.view[k][1]; if (only < 0) only = k; if (k != only || !paint(k)) continue;
+        if (w != w0) { n = 0; w0 = w; }
+        if (n && !memcmp(pic[(n - 1) % ST_N], px, (size_t)(w * hh) * 4)) continue;
+        u32 *p = pic[n % ST_N]; u8 *g = grey[n % ST_N]; memcpy(p, px, (size_t)(w * hh) * 4);
+        for (int j = 0; j < w * hh; j++) g[j] = (u8)(((p[j] & 255) + 2 * (p[j] >> 8 & 255) + (p[j] >> 16 & 255)) >> 2);
+        const double share = n ? way(g, grey[(n - 1) % ST_N], w, hh, m[n % ST_N]) : 1;         /* this one's places in the one before it */
+        n++; pics++;
+        if (share < .4) { n = 1; lost++; continue; }           /* another place, or nothing to go by */
+        Area worst = {0}; double sum[2] = {0, 0}, square = w * hh / (256.0 * 192);
+        memset(hit_, 0, (size_t)(w * hh));
+        for (int d = 1; d <= 3 && n > 2 * d; d++) {
+            const int c = (n - 1) % ST_N, b = (n - 1 - d) % ST_N, a = (n - 1 - 2 * d) % ST_N; double back[9], on[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, inv[9];
+            memcpy(back, on, sizeof on); for (int j = 0; j < d; j++) { times(m[(n - 1 - d - j) % ST_N], back, back); times(m[(n - 1 - j) % ST_N], on, on); }
+            { const double *q = on; inv[0] = q[4] * q[8] - q[5] * q[7]; inv[1] = q[2] * q[7] - q[1] * q[8]; inv[2] = q[1] * q[5] - q[2] * q[4]; inv[3] = q[5] * q[6] - q[3] * q[8]; inv[4] = q[0] * q[8] - q[2] * q[6]; inv[5] = q[2] * q[3] - q[0] * q[5]; inv[6] = q[3] * q[7] - q[4] * q[6]; inv[7] = q[1] * q[6] - q[0] * q[7]; inv[8] = q[0] * q[4] - q[1] * q[3]; }
+            for (int y = 0; y < hh; y++) for (int x = 0; x < w; x++) { double u, v; apply(back, x, y, &u, &v); lay[0][y * w + x] = blend4(pic[a], w, hh, u, v); apply(inv, x, y, &u, &v); lay[1][y * w + x] = blend4(pic[c], w, hh, u, v); }
+            memset(mark, 0, (size_t)(w * hh));
+            for (int y = 1; y < hh - 1; y++) for (int x = 1; x < w - 1; x++) {
+                const int j = y * w + x; const u32 A = lay[0][j], B = pic[b][j], C_ = lay[1][j]; if (!A || !C_) continue;
+                const int ab = apart(A, B), cb = apart(C_, B), t = ab < cb ? ab : cb; if (t < 26 || apart(A, C_) * 3 > t) continue;
+                mark[j] = same_hue(A, B) ? 1 : 2;
+            }
+            areas(mark, stack, w, hh, 24 * square, sum, &worst);
+        }
+        if (n > 1) {            /* what changes at once and stays: a shadow that is there from one picture to the next */
+            const int c = (n - 1) % ST_N, b = (n - 2) % ST_N; double u, v, none[2] = {0, 0}; Area most = {0}; memset(mark, 0, (size_t)(w * hh)); memset(hit_, 0, (size_t)(w * hh));
+            for (int y = 2; y < hh - 2; y++) for (int x = 2; x < w - 2; x++) { apply(m[c], x, y, &u, &v); const u32 A = blend4(pic[b], w, hh, u, v), B = pic[c][y * w + x]; if (A && apart(A, B) > 30) hit_[y * w + x] = same_hue(A, B) ? 1 : 2; }
+            for (int y = 2; y < hh - 2; y++) for (int x = 2; x < w - 2; x++) { const int j = y * w + x; mark[j] = hit_[j - 1] && hit_[j + 1] && hit_[j - w] && hit_[j + w] ? hit_[j] : 0; }       /* edges on their way are thin */
+            areas(mark, stack, w, hh, 60 * square, none, &most); once += none[0] + none[1] > 0;
+            int at = 0; for (int q = 1; q < 3; q++) if (pop[q].area < pop[at].area) at = q;
+            for (int q = 0; q < 3; q++) if (pop[q].area && pop[q].at > (int)s->frame - 4) at = q;
+            if (most.area / square > pop[at].area) { pop[at] = most; pop[at].area = (int)(most.area / square); pop[at].at = (int)s->frame; keep5(&kept[8 + at], pic, n, w, hh, most.x, most.y); }
+        }
+        for (int q = 0; q < 2; q++) { sum[q] /= square; all[q] += sum[q]; sq[q] += sum[q] > 150; }
+        bad += sum[0] + sum[1] > 150; worst.area = (int)(worst.area / square); worst.at = (int)s->frame;
+        int at = -1; for (int q = 0; q < 8; q++) if (top[q].area && abs(top[q].at - (int)s->frame) < 8) at = q;
+        if (at < 0) { at = 0; for (int q = 1; q < 8; q++) if (top[q].area < top[at].area) at = q; }
+        if (worst.area > top[at].area) {
+            top[at] = worst; const int wx = worst.x, wy = worst.y;
+            keep5(&kept[at], pic, n, w, hh, wx, wy);
+        }
+    }
+    printf("steady %s: %d pictures, %d without a common way; go and come back in each: light %.0f, bodies %.0f DS pixels; over 150 in %d (light %.0f, bodies %.0f); worst", prefix, pics, lost, all[0] / (pics + !pics), all[1] / (pics + !pics), bad, sq[0], sq[1]);
+    for (int e = 0; e < 8; e++) { int at = 0; for (int q = 1; q < 8; q++) if (top[q].area > top[at].area) at = q; if (!top[at].area) break;
+        printf(" %d@%d %s %d,%d", top[at].area, top[at].at, top[at].kind ? "body" : "light", top[at].x, top[at].y); if (*prefix != '-') { char f[600]; snprintf(f, sizeof f, "%s_%d.png", prefix, e); png_write(f, kept[at], 1000, 160); } top[at].area = 0; }
+    printf("; change at once and stay in %d, worst", once); for (int q = 0; q < 3; q++) if (pop[q].area) { if (*prefix != '-') { char f[600]; snprintf(f, sizeof f, "%s_once%d.png", prefix, q); png_write(f, kept[8 + q], 1000, 160); } printf(" %d@%d %s %d,%d", pop[q].area, pop[q].at, pop[q].kind ? "body" : "light", pop[q].x, pop[q].y); }
+    printf("\n");
 }
 /* ---- audit: looks at every picture of both screens for what should not be, against the DS's own and against the one before ----
  * miss: places (of 8 x 8 DS pixels, of 768) whose colour is not the DS's, whatever the light: something is missing, garbled or not where it belongs
@@ -362,6 +497,7 @@ int main(int argc, char **argv) {
         }
         else if (sscanf(l, "seq %d %499s %d", &x, b, &y) == 3) { int k = -1; sscanf(l, "seq %*d %*s %*d %d", &k); for (int i = 0; i < x; i++) { step(); draw(due); if (y && i % y == 0) { snprintf(a, sizeof a, "%s%03d.png", b, i); hd(a, k); } } }
         else if (sscanf(l, "flick %d %499s", &x, b) == 2) flick(x, b);
+        else if (sscanf(l, "steady %d %499s", &x, b) == 2) steady(x, b);
         else if (sscanf(l, "audit %d %499s", &x, b) == 2) audit(x, b);
         else if (sscanf(l, "look %499s", a) == 1) {             /* both screens in one picture, the upper one left; "look FILE" advances nothing */
             static u32 two[2 * 1024 * 1024]; const int w = o.view[0][0], w1 = o.view[1][0], hh = o.view[0][1] > o.view[1][1] ? o.view[0][1] : o.view[1][1]; draw(due); memset(two, 0, sizeof two);

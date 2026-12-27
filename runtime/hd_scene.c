@@ -291,7 +291,7 @@ int scene_camera(const s32 *raw, float *P, float *view) {
 }
 
 /* ---- following the camera ---- */
-typedef struct { u32 sig, seen, poly; Pose w; u8 good, used; float age; u32 id; } Thing;       /* w: where it stands in the world; good: how often it stood still there; age: since it came; id: no other has it */
+typedef struct { u32 sig, seen, poly; Pose w; u8 good, used; float age; u32 id; float size; } Thing;       /* w: where it stands in the world; good: how often it stood still there; age: since it came; id: no other has it */
 #define THINGS 4096
 /* One of these for each view that is followed: two when a game draws its 3D on both screens in turn. */
 static struct Seen {
@@ -383,23 +383,42 @@ anew:
     if (!ok && C->nthing) hd_moved[7]++;
     if (ok) { C->cam = best; C->lost = 0; } else if (C->nthing && (++C->lost > 3 || most <= all * .08f)) { hd_moved[3]++; C->have_cam = 0; C->nthing = 0; C->have_up = 0; C->lost = 0; C->fade = 0; C->dark = -1; C->cut = C->calm > 20; C->calm = 0; goto anew; }
     if (undo(&C->cam, &back)) { C->have_cam = 0; return; }
+    /* Now that the camera is known: what stands where it stood is that thing, and only what is left is looked for elsewhere. A tree that comes in is not to take the place of its neighbour */
+    if (ok) {
+        for (u32 i = 0; i < C->nthing; i++) C->thing[i].used = 0;
+        for (int still = 1; still >= 0; still--) for (u32 i = 0; i < np; i++) if (part[i].n && (still || part[i].thing < 0)) {
+            const Pose w = then(&part[i].a, &back); float near = 1e30f;
+            if (still && part[i].thing >= 0 && !C->thing[part[i].thing].used && differs(&part[i], &C->thing[part[i].thing], &C->cam) < .012f) { C->thing[part[i].thing].used = 1; continue; }
+            part[i].thing = -1;
+            for (u32 k = 0; k < C->nthing; k++) if (C->thing[k].sig == part[i].sig && !C->thing[k].used) {
+                const float d[3] = {C->thing[k].w.t[0] - w.t[0], C->thing[k].w.t[1] - w.t[1], C->thing[k].w.t[2] - w.t[2]}, l = dot(d, d);
+                if (l < near && (!still || differs(&part[i], &C->thing[k], &C->cam) < .012f)) { near = l; part[i].thing = (s32)k; }
+            }
+            if (part[i].thing >= 0) C->thing[part[i].thing].used = 1;
+        }
+    }
     for (u32 i = 0; i < np; i++) if (part[i].n) {
         Thing *t = part[i].thing >= 0 ? &C->thing[part[i].thing] : 0;
         static u32 ids;
+        if (t && ok) {      /* it looks like that one, but nothing goes so far at once: that one was left out, and this one is new. Else it, and its shadow with it, would be gone from there */
+            const Pose w = then(&part[i].a, &back); const float d[3] = {t->w.t[0] - w.t[0], t->w.t[1] - w.t[1], t->w.t[2] - w.t[2]}, far = 2 * fmaxf(part[i].size, C->body);
+            if (dot(d, d) > far * far) t = 0, part[i].thing = -1;
+        }
         part[i].still = part[i].more = 0; part[i].age = 99; part[i].id = t ? t->id : ++ids;
-        if (t && ok && differs(&part[i], t, &C->cam) < .012f) { if (t->good < 20) t->good++; t->seen = now_; t->age += step_; part[i].still = 1; part[i].age = t->age; part[i].more = t->poly != part[i].n; t->poly = part[i].n; continue; }
+        if (t && ok && differs(&part[i], t, &C->cam) < .012f) { if (t->good < 20) t->good++; t->seen = now_; t->age += step_; part[i].still = 1; part[i].age = t->age; part[i].more = t->poly != part[i].n && t->good >= 12; t->poly = part[i].n; continue; }
         if (ok) {           /* another picture on the same thing, a level of which other pieces are sent, or someone who walks: no newcomer */
             const Pose w = then(&part[i].a, &back);
-            float near = part[i].size > C->body ? part[i].size : C->body, age = 0;
-            part[i].more = 1;
+            const int large = part[i].size > C->body; const float near = large ? fmaxf(part[i].size * .35f, C->body) : C->body; float age = 0;
+            int stood = 0;          /* only of what has stood there for a while can some faces be new: a head that turns, and blinks, casts all of its shadow */
             for (u32 k = 0; k < C->nthing; k++) if (now_ - C->thing[k].seen < 3) {
                 const Thing *q = &C->thing[k];
                 const float d[3] = {q->w.t[0] - w.t[0], q->w.t[1] - w.t[1], q->w.t[2] - w.t[2]};
-                if (fabsf(d[0]) > near || fabsf(d[1]) > near || fabsf(d[2]) > near) continue;
+                if (fabsf(d[0]) > near || fabsf(d[1]) > near || fabsf(d[2]) > near || (large && q->size < part[i].size * .5f)) continue;       /* a tree is no newcomer for the bush beside it */
                 if (q->age + step_ > age) age = q->age + step_;
-                if (q->poly == part[i].n) part[i].more = 0;
+                if (stood >= 0 && q->good >= 12) stood = q->poly == part[i].n ? -1 : 1;
                 if (!part[i].still && differs(&part[i], q, &C->cam) < .012f) part[i].still = 1;
             }
+            part[i].more = stood > 0 || age <= 0;
             part[i].age = age;
         }
         if (!t) {
@@ -411,7 +430,7 @@ anew:
             }
             t = &C->thing[C->nthing++];
         } else if (!ok) continue;
-        *t = (Thing){part[i].sig, now_, part[i].n, then(&part[i].a, &back), 0, 1, part[i].age, part[i].id};
+        *t = (Thing){part[i].sig, now_, part[i].n, then(&part[i].a, &back), 0, 1, part[i].age, part[i].id, part[i].size};
     }
 }
 
