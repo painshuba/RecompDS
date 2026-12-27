@@ -34,7 +34,7 @@ static float show(Draw front, Draw back, int fwide, int bwide, int at, int three
         if (three) { D->id[D->nseq] = 0; D->pr[D->nseq++] = 1; }
         if (back) { D->id[D->nseq] = 2; D->pr[D->nseq++] = 2; }
     }
-    HdSnap n = {.frame = now, .has3d = three, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side};
+    HdSnap n = {.frame = now, .has3d = three, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}};
     return side_read(&n, 0, 0, three * 3, out);
 }
 static void scene(void) { now += 100; for (int i = 0; i < 1; i++) show(0, 0, 0, 0, 0, 0); now += 100; }       /* something else in between */
@@ -69,7 +69,7 @@ static int wipe(float (*edge)(int, int), int let) {
         a = a < 0 ? 0 : a > 255 ? 255 : a; b = b < 0 ? 0 : b > 255 ? 255 : b;
         D->won = 1; D->wi[0] = 0x3F; D->wm[0] = D->wm[1] = 0x3D; D->wx[0][0] = (s16)a; D->wx[0][1] = (s16)b;
     }
-    HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side};
+    HdSnap n = {.frame = now, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}};
     side_read(&n, 0, 0, 0, out);
     for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) {
         float at = (float)(x < SIDE ? x - SIDE : 256 + x - SIDE) + .5f, a = edge(y, 0), b = edge(y, 1);
@@ -122,7 +122,7 @@ static u16 black(int x, int y) { (void)x; (void)y; return 0x8000; }
 static float film(void) {
     show(0, black, 0, 0, 0, 0); now++;
     for (int y = 0; y < SCREEN_H; y++) { side[0][y].is3d = 1; for (int x = 0; x < SCREEN_W; x++) { rec[0][y][x].pos3d = 0; if (y > 20 && y < 170) rec[0][y][x].fl |= HD_SOLID3D; } }
-    HdSnap n = {.frame = now, .has3d = 1, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; return side_read(&n, 0, 0, 0, out);
+    HdSnap n = {.frame = now, .has3d = 1, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; return side_read(&n, 0, 0, 0, out);
 }
 int main(void) {
     const int all = SCREEN_H * 2 * SIDE;
@@ -152,7 +152,7 @@ int main(void) {
     for (int wave = 0; wave < 2; wave++) {
         scene(); show(wave ? box : clouds, sky, 0, 1, 0, 0);
         for (int y = 0; y < SCREEN_H; y++) side[0][y].at[1] = (s16)(wave ? 8 + 8 * sin(y / 9.) : 98 - y / 3);
-        now += 100; HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; side_read(&n, 0, 0, 0, out);
+        now += 100; HdSnap n = {.frame = now, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; side_read(&n, 0, 0, 0, out);
         text = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) text += out[y][x].c1 == 0x7FFF && out[y][x].id1 == 1;
         CHECK((text > 500) == !wave, "%s: %d", wave ? "what waves comes again" : "a sky laid over a curve is cut at the screen's edges", text);
     }
@@ -171,31 +171,31 @@ int main(void) {
     for (int i = 0; i < 24; i++) { show(helmet, 0, 1, 0, 128 + (i % 12 < 6 ? i % 6 : 6 - i % 6), 1); CHECK(count(1) == 51 * 2 * SIDE, "a helmet that sways: %d", count(1)); }
     /* a picture comes up where only black was, on a screen whose 3D layer is on with nothing in it: its sides are plain from the first */
     scene(); for (int i = 0; i < 30; i++) show(0, 0, 0, 0, 0, 0); show(screenful, 0, 0, 0, 0, 0); for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x].pos3d = 0, rec[0][y][x].fl |= HD_FX; now++;
-    { HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; float f = side_read(&n, 0, 0, 0, out); CHECK(f == 1 && plain_sides(), "a picture that comes up changes its shape: %.2f", (double)f); }
+    { HdSnap n = {.frame = now, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; float f = side_read(&n, 0, 0, 0, out); CHECK(f == 1 && plain_sides(), "a picture that comes up changes its shape: %.2f", (double)f); }
     /* a film shown by the 3D as one polygon before a black layer */
     scene(); memset(side_sheet, 0, sizeof side_sheet); CHECK(show(0, black, 0, 0, 0, 0) == 0, "black alone changes the picture's shape");
     scene(); memset(side_sheet[0], 1, sizeof side_sheet[0]); { float f = film(); CHECK(f == 1, "a film in the 3D layer is to have plain sides: %.2f", (double)f); } memset(side_sheet, 0, sizeof side_sheet);
     /* sprites over everything on every other line: a tint, which goes on in the same way */
     scene(); show(0, 0, 0, 0, 0, 1); now++;
     for (int y = 0; y < SCREEN_H; y += 2) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){0x443, 0, 4, 5, 1, HD_SOLID3D};
-    { HdSnap n = {.frame = now, .has3d = 1, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; side_read(&n, 0, 0, 3, out); }
+    { HdSnap n = {.frame = now, .has3d = 1, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; side_read(&n, 0, 0, 3, out); }
     CHECK(count(4) == all / 2 && out[0][0].id1 == 4 && out[1][0].id1 != 4, "a tint of every other line: %d of %d", count(4), all / 2);
     /* a picture made of sprites that cover the screen, and a few large ones that do not */
     for (int few = 0; few < 2; few++) {
         scene(); show(0, 0, 0, 0, 0, 0); now++;
         for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) if (!few || x > 180) rec[0][y][x] = (HdRec){screenful(x, y) & 0x7FFF, 0, 4, 5, 3, 0};
-        HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; float f = side_read(&n, 0, 0, 0, out);
+        HdSnap n = {.frame = now, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; float f = side_read(&n, 0, 0, 0, out);
         CHECK(f == !few, "%s: %.1f", few ? "a large sprite at the edge changes the picture's shape" : "a picture made of sprites is to have plain sides", (double)f);
     }
     /* one whose edge is even: its colours go on, line by line */
     scene(); show(0, 0, 0, 0, 0, 0); now++;
     for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){x > 20 && x < 230 ? screenful(x, y) & 0x7FFF : y < 40 ? 0x7C1F : 0x1234, 0, 4, 5, 3, 0};
-    { HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; side_read(&n, 0, 0, 0, out); }
+    { HdSnap n = {.frame = now, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; side_read(&n, 0, 0, 0, out); }
     int off_ = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) off_ += out[y][x].c1 != (y < 40 ? 0x7C1F : 0x1234); CHECK(!off_, "the even edge of a picture goes on: %d are other", off_);
     /* bars above and below made of sprites */
     scene(); show(0, dots, 0, 0, 0, 0); now++;
     for (int y = 0; y < SCREEN_H; y++) if (y < 16 || y > 175) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){y > 4 && y < 12 && x > 60 && x < 190 && x % 7 < 4 ? 0x7FFF : 0, 0, 4, 5, 3, 0};
-    { HdSnap n = {.frame = now, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; side_read(&n, 0, 0, 0, out); }
+    { HdSnap n = {.frame = now, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; side_read(&n, 0, 0, 0, out); }
     int lit = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) lit += out[y][x].id1 == 4 && out[y][x].c1;
     CHECK(count(4) == 32 * 2 * SIDE && !lit, "bars of sprites go on, the text on them does not: %d, %d", count(4), lit);
     /* a pattern that scrolls fast is no new scene each time, and one full screen after another changes at once */
@@ -203,7 +203,7 @@ int main(void) {
     /* a figure turning in 3D before a painted page that ends at the edges: its sides are plain, with nothing of the backdrop there */
     scene(); show(0, screenful, 0, 0, 0, 1); now += 100;
     for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){screenful(x, y) & 0x7FFF, 0, side[0][y].id[1], 5, 0, 0};
-    { HdSnap n = {.frame = now, .has3d = 1, .rec = (const void *)rec, .line = (const void *)line, .beside = (const void *)side}; float to = side_read(&n, 0, 0, 3, out); CHECK(to == 1, "a page behind 3D that ends at the edges has sides plain by %.2f", (double)to); }
+    { HdSnap n = {.frame = now, .has3d = 1, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; float to = side_read(&n, 0, 0, 3, out); CHECK(to == 1, "a page behind 3D that ends at the edges has sides plain by %.2f", (double)to); }
     /* a circle that closes and opens, and a wipe with teeth: they go on beside the screen as if it were wider */
     scene(); show(dots, 0, 0, 0, 0, 0);
     for (wide_ = 155; wide_ > 20; wide_ -= 6) { int m = wipe(ring, 3); CHECK(m < 60, "a circle of %.0f that closes: %d columns are wrong", (double)wide_, m); }

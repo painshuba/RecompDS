@@ -246,9 +246,12 @@ typedef struct {
     int beyond;                 /* a sprite reaches out of the screen, or is just beside it */
 } ObjLine;
 
+/* a line is drawn once more, with what moves in it on its way (moves.h): with these sprites. NULL: as the game has it */
+static const Moves *part;
+
 /* Returns whether any sprite pixel is semi-transparent (blends with what is behind it). */
 static int objects(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, ObjLine *o, int from, int width, const u32 *pick) {      /* columns from `from` on; pick: of these sprites only, a bit each, or NULL */
-    const u8 *oam = s->oam + engine * 0x400;
+    const u8 *oam = part ? part->oam : s->oam + engine * 0x400;
     int map1d = (dispcnt >> 4) & 1;
     u32 bound = 32u << ((dispcnt >> 20) & 3);
     int ext = (dispcnt >> 31) & 1;
@@ -561,7 +564,7 @@ static void hud_find(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d, co
 static void hud_line(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, HdHud *U, HdRec *rec, const int *id_of, const int *pr_of, int n, const Layer *bgs, const ObjLine *obj, int objon, const u8 *wmask, u16 backdrop, int is3d, int blind, int any_semi) {
     ObjLine rest, own; Layer left[4]; u8 land[4][SCREEN_W];
     int cut = 0;
-    if (objon && hud.sprites && !(hud.mixed[line >> 5] >> (line & 31) & 1)) { own = *obj; memset(&rest, 0, sizeof rest); memset(rest.prio, 4, sizeof rest.prio); }
+    if (objon && hud.sprites && !part && !(hud.mixed[line >> 5] >> (line & 31) & 1)) { own = *obj; memset(&rest, 0, sizeof rest); memset(rest.prio, 4, sizeof rest.prio); }
     else if (objon && hud.sprites) { objects(s, engine, io, dispcnt, line, &rest, 0, SCREEN_W, hud.rest); objects(s, engine, io, dispcnt, line, &own, 0, SCREEN_W, hud.pick); }
     for (int i = 0; i < hud.n; i++) if (line >= hud.land[i].y0 && line < hud.land[i].y1) {
         const int b = hud.land[i].bg;
@@ -607,8 +610,7 @@ static void hud_line(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, Hd
     }
 }
 
-static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
-    const u8 *io = s->io[0] + (engine ? 0x1000 : 0);
+static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_px) {
     u32 dispcnt; memcpy(&dispcnt, io, 4);
     int bgmode = dispcnt & 7;
     Layer bgs[4];
@@ -672,7 +674,7 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
     if (eva > 16) eva = 16; if (evb > 16) evb = 16; if (ey > 16) ey = 16;
     int effect = (bldcnt >> 6) & 3;
     u16 backdrop = pal16(s, engine, 0);
-    if (D && line == 0 && !H->screen) { Shown L; for (int i = 0; i < 4; i++) { L.en[i] = en[i]; L.type[i] = types[i]; L.prio[i] = bgprio[i]; } hud_find(s, engine, io, dispcnt, is3d, &L); }
+    if (D && line == 0 && !H->screen && !part) { Shown L; for (int i = 0; i < 4; i++) { L.en[i] = en[i]; L.type[i] = types[i]; L.prio[i] = bgprio[i]; } hud_find(s, engine, io, dispcnt, is3d, &L); }
     /* the layers front to back: for each priority the sprites, then the backgrounds by number */
     int seq_id[8], seq_pr[8], nseq = 0;        /* up to four BGs, and a sprite entry for each priority */
     for (int pr = 0; pr < 4; pr++) {
@@ -728,6 +730,7 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
             if (U) hud_line(s, engine, io, dispcnt, line, U, rec, seq_id, seq_pr, nseq, bgs, &obj, objon, mask, backdrop & 0x7FFF, is3d, blind, any_semi);
             else notes(rec, seq_id, seq_pr, nseq, bgs, &obj, mask, backdrop & 0x7FFF, is3d, blind, any_semi);
         }
+        if (part && !H->unnoted) return;
         if (blind) { memset(line_px, 0, SCREEN_W * 2); return; }       /* nobody shows a line without its 3D */
     }
     HiLine hl;
@@ -836,6 +839,32 @@ static void compose_line(Nds *s, int engine, int line, u16 *line_px) {
     }
 }
 
+/* a HUD's pieces are looked for once, where the game has them: they stay there */
+static int hud_moves(const Moves *m) {
+    if (!hud.any) return 0;
+    u32 go = 0; for (int i = 0; i < 4 && hud.sprites; i++) go |= hud.pick[i] & m->sprite[i];
+    for (int i = 0; i < hud.n; i++) go |= m->layer >> hud.land[i].bg & 1;
+    return go != 0;
+}
+static void shown(const u16 *px, u32 mode, u32 f, u32 *out) {
+    if (mode == 1 || mode == 2) for (int x = 0; x < SCREEN_W; x++) out[x] = bgr555(brighten(px[x], f, mode == 1));
+    else for (int x = 0; x < SCREEN_W; x++) out[x] = bgr555(px[x]);
+}
+/* The line between two of the game's steps, for the display only. */
+static void between(Nds *s, int engine, int line, const u8 *io, const HdLine *is) {
+    const Moves *m = hires_part(s->hi, engine, line);
+    if (!m) return;
+    if (!line && hud.engine == engine && !is->screen && hud_moves(m)) { hires_no_part(s->hi, engine); return; }
+    u8 mine[0x70]; u16 px[SCREEN_W]; HdRec *rec;
+    memcpy(mine, io, sizeof mine); moves_mix(m, line, mine);
+    HdLine *H = hires_hd_line(s->hi, engine, line, &rec);
+    *H = *is; H->unnoted = 0;
+    HdSide *D = hires_side(s->hi, engine, line); if (D) D->on = 2;
+    part = m; compose_line(s, engine, line, mine, px); part = 0;
+    if (H->unnoted) shown(px, H->mb, H->mf, hires_part_px(s->hi, engine, line));
+    hires_parted(s->hi);
+}
+
 void gpu2d_render_line(Nds *s, int engine, int line, u32 *out) {
     for (int e = 0; e < 2; e++) for (int o = 0; o < 2; o++) vtab[e][o] = vram_engine_table(e, o, &vmask[e][o]);
     ref_sync(s, engine, line);
@@ -844,13 +873,14 @@ void gpu2d_render_line(Nds *s, int engine, int line, u32 *out) {
     int on = (s->powcnt1 & 1) && (s->powcnt1 & (engine ? 0x200 : 0x2));
     HdRec *rec;
     HdLine *H = s->hi ? hires_hd_line(s->hi, engine, line, &rec) : 0;
+    if (s->hi) hires_moves(s->hi, engine, line, io, s->oam + engine * 0x400, out >= s->fb[1], !on || (dispcnt >> 16 & (engine ? 1 : 3)) != 1 || (!engine && capture_covers(s, line)));
     if (H) { memset(H, 0, sizeof *H); H->screen = (u8)(out >= s->fb[1]); HdSide *D = hires_side(s->hi, engine, line); if (D) D->on = 2; }
     if (!on) { if (H) { H->mb = 2; H->mf = 16; memset(rec, 0, SCREEN_W * sizeof *rec); } for (int x = 0; x < SCREEN_W; x++) out[x] = 0xFF000000u; return; }
     int dmode = (dispcnt >> 16) & (engine ? 1 : 3);
     int cap = engine == 0 && capture_covers(s, line);
     u16 gfx[SCREEN_W], fifo[SCREEN_W], line_px[SCREEN_W];
     /* a capture takes the composed output whatever the display shows */
-    if (dmode == 1 || (cap && capture_wants_graphics(s))) compose_line(s, engine, line, gfx);
+    if (dmode == 1 || (cap && capture_wants_graphics(s))) compose_line(s, engine, line, io, gfx);
     if (engine == 0 && (dmode == 3 || (cap && capture_wants_fifo(s)))) capture_fifo_take(s, fifo);
     if (dmode == 0) {
         for (int x = 0; x < SCREEN_W; x++) line_px[x] = 0x7FFF;
@@ -874,9 +904,6 @@ void gpu2d_render_line(Nds *s, int engine, int line, u32 *out) {
         }
     } else if (engine == 0 && s->hi && dmode == 1 && (dispcnt & 0x108) == 0x108)
         hires_line_done(s->hi, line, (s->powcnt1 >> 15) & 1 ? 0 : 1, rd16v(io + 0x10) & 0x1FF, (u32)mmode, mf);
-    if (mmode == 1 || mmode == 2) {
-        for (int x = 0; x < SCREEN_W; x++) out[x] = bgr555(brighten(line_px[x], mf, mmode == 1));
-    } else {
-        for (int x = 0; x < SCREEN_W; x++) out[x] = bgr555(line_px[x]);
-    }
+    shown(line_px, (u32)mmode, mf, out);
+    if (H && dmode == 1) between(s, engine, line, io, H);
 }

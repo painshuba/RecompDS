@@ -12,6 +12,7 @@
 #define HIRES_H
 #include "dsr.h"
 #include "hd.h"
+#include "moves.h"
 
 struct Nds;
 typedef struct Hires Hires;
@@ -91,6 +92,12 @@ typedef struct {
 } HiLine;
 HdLine *hires_hd_line(Hires *h, int engine, int line, HdRec **rec);      /* for the remastered picture; NULL: not wanted */
 HdSide *hires_side(Hires *h, int engine, int line);        /* where what is beside the screen goes; NULL: not wanted */
+/* What moves in the 2D layers, for moments between the game's own steps (moves.h). not: the display does not show this engine's layers. */
+void hires_moves(Hires *h, int engine, int line, const u8 *io, const u8 *oam, int screen, int not);
+const Moves *hires_part(Hires *h, int engine, int line);       /* the line is wanted once more, on its way: until hires_parted, hires_hd_line, hires_side and hires_hud give where that goes */
+void hires_no_part(Hires *h, int engine);                       /* ... it cannot be had in this frame */
+u32 *hires_part_px(Hires *h, int engine, int line);             /* for a screen that is shown as the DS has it */
+void hires_parted(Hires *h);
 HdHud *hires_hud(Hires *h, int engine, int line, int *world);      /* where the HUD's pieces of that line go; NULL: they stay. world (or NULL): the 3D of this frame is a place, seen with a view */
 int hires_reach(Hires *h);                /* half the width of the view that is shown, in DS pixels: 128, or more in widescreen */
 int hires_hd_plain(Hires *h, int screen);       /* only what has 3D is remastered there */

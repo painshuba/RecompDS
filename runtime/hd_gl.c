@@ -1054,7 +1054,7 @@ void hdgl_textures(HdTex *const *list, u32 n, const HdSettings *S, int pictures)
 }
 
 /* ---- a screen, 2D and 3D together ---- */
-static struct { GLuint t, f; int w, h, there, e; u32 layer, at; float stretch, ex; int soft2, three; HdRec beside[192][2 * SIDE]; } pic[2];
+static struct { GLuint t, f; int w, h, there, e; u32 layer, at, mid; float stretch, ex; int soft2, three; HdRec beside[192][2 * SIDE]; } pic[2];
 float hdgl_across(int i) { return pic[i & 1].ex > 128 ? 1 + (pic[i & 1].ex / 128 - 1) * pic[i & 1].stretch : 1; }
 HdPicture hdgl_picture(int i) { return (HdPicture){pic[i & 1].t, pic[i & 1].w, pic[i & 1].h}; }
 int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) {
@@ -1076,10 +1076,10 @@ int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) 
         pic[screen].w = pw; pic[screen].h = ph; pic[screen].there = 0;
     }
     if (ex <= 128) { if (pic[screen].ex > 128) memset(pic[screen].beside, 0, sizeof pic[screen].beside); pic[screen].stretch = 0; }
-    else if (!pic[screen].there || pic[screen].at != n->frame || pic[screen].ex != ex) {
+    else if (!pic[screen].there || pic[screen].at != n->frame || pic[screen].mid != n->mid || pic[screen].ex != ex) {
         int three = sides(n, e, screen, is3d && t3);
         side_read(n, e, screen, three | was[screen].now << 1, pic[screen].beside);
-        pic[screen].stretch = 0; pic[screen].at = n->frame;         /* the picture keeps its shape, always */
+        pic[screen].stretch = 0; pic[screen].at = n->frame; pic[screen].mid = n->mid;         /* the picture keeps its shape, always */
     }
     /* stretched, its edges are the display's already */
     int news = notes(n, e, S, pic[screen].beside, ex > 128 ? (int)((ex - 128 < SIDE ? ex - 128 : SIDE) * (1 - pic[screen].stretch)) : 0);
