@@ -396,7 +396,8 @@ static void find_floor(const Geo *g, const HdSettings *set, Mesh *m) {
     for (u32 i = 0; i < g->npoly; i++) {
         const GeoPoly *p = &g->poly[i];
         if (kind_of[p->mtx] != 2) { if (kind_of[p->mtx]) level_[i] = 2; continue; }
-        if (p->hidden || (p->attr >> 4 & 3) == 3 || (p->attr >> 16 & 31) != 31 || p->proj != m->main_proj || (g->tex[i] && (g->tex[i]->holes || !g->tex[i]->cutout))) continue;
+        /* beyond the horizon it faces away, and is ground all the same: hd_keep.c would remember it as a thing that stands there, whose shadow lies on the ground it is */
+        if ((p->attr >> 4 & 3) == 3 || (p->attr >> 16 & 31) != 31 || p->proj != m->main_proj || (g->tex[i] && (g->tex[i]->holes || !g->tex[i]->cutout))) continue;
         level_[i] = first_tri[i] < first_tri[i + 1];
         for (u32 t = first_tri[i]; t < first_tri[i + 1]; t++) {
             const Tri *T = &tri[t];
