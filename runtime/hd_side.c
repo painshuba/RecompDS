@@ -10,9 +10,9 @@
 #include "hd_int.h"
 
 typedef struct {
-    u16 cnt; s16 at, down, way; u8 seen, moved, still, slid /* 1, and 3 when sideways */, brim, slant, goes, fills, last, ok[2], turn[2], period, old, begins; s32 pos, start;     /* goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise; period: a strip of it repeats after so many columns; begins: the scene began at the left end of its map, at column start, and has not been further left; old: what lies beyond that side was not written with the rest */
+    u16 cnt; s16 at, down, way; u8 seen, moved, still, slid /* 1, and 3 when sideways */, brim, slant, goes, fills, last, ok[2], turn[2], calm[2], period, old, begins; s32 pos, start;     /* goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise; calm: for how many it has been so; period: a strip of it repeats after so many columns; begins: the scene began at the left end of its map, at column start, and has not been further left; old: what lies beyond that side was not written with the rest */
 } Lay;
-static struct { u32 frame; int known, shut, turn, engine, young, busy, uneven, old, box; float to; u16 paint[2]; u8 pturn[2]; u16 small[24][32]; } mem[2];
+static struct { u32 frame; int known, shut, turn, engine, young, busy, uneven, old, box, page, calm; float to; u16 paint[2]; u8 pturn[2]; u16 small[24][32]; } mem[2];
 static u32 drifts[16]; static int ndrifts;      /* layers that were seen drifting: engine, number and BGxCNT; they are known when they come again */
 #define GOES (1u << 30)         /* on and on, so that it must fit itself where its map begins again */
 u8 side_sheet[2][2][SCREEN_H];
@@ -373,7 +373,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     static u8 strip[4][SCREEN_H]; memset(strip, 0, sizeof strip);
     static u8 begin[2][4][SCREEN_H];            /* by engine: lines of a level's ground at its beginning; they stay when a gap comes into sight at the other side */
     int rim[4][2]; memset(rim, -1, sizeof rim);
-    int written_now = 0;
+    int written_now = 0, page = 0;
     int boxes = 0, before = 0;                  /* the layers in front of the 3D */
     if (three && S[96].on == 1 && S[96].is3d) for (int i = 0; i < S[96].nseq && S[96].id[i]; i++) before |= 1 << S[96].id[i];
     for (int bg = 0; bg < 4; bg++) {
@@ -429,10 +429,17 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             else if (L->fills > 1) { ok = 0; written_now = 1; }
             else if (old_there >> k & 1) ok = 0;            /* the game leaves out what is there */
             else if (slid) ok = 1;
-            else ok = go < 0 ? !anything(S, bg, k) : clash < 20 && !ends(S, bg, k);
+            else {
+                /* pages side by side in a map: one that does not go on in the next, or that has its edge just where a page's is. What other layers have there belongs to the next page, too */
+                const int apart_ = !go && (clash > 7 || (!(D->at[bg] & 255) && anything(S, bg, k) > 40));
+                page |= apart_; ok = go < 0 || mem[screen].page ? !anything(S, bg, k) : !apart_ && clash < 20 && !ends(S, bg, k);
+            }
             const int kept = bg && copy[e] == bg;
             if (kept) ok = 1;
-            if (!L->seen || fresh || box || kept || L->fills > 1 || old_there >> k & 1) L->ok[k] = (u8)ok, L->turn[k] = 0;
+            if (ok == L->ok[k]) L->calm[k] += L->calm[k] < 99; else if (cut_ || !L->seen) L->calm[k] = 0;
+            /* while a scene comes together it may change at once, but what held for some pictures is not turned by a single one */
+            if (fresh && L->seen && ok != L->ok[k] && L->calm[k] > 3 && !(box || kept || L->fills > 1 || old_there >> k & 1)) { if (++L->turn[k] > 2) L->ok[k] = (u8)ok, L->turn[k] = L->calm[k] = 0; }
+            else if (!L->seen || fresh || box || kept || L->fills > 1 || old_there >> k & 1) L->ok[k] = (u8)ok, L->turn[k] = 0;
             else if (ok == L->ok[k]) L->turn[k] = 0;
             else if (++L->turn[k] > 8) L->ok[k] = (u8)ok, L->turn[k] = 0;
             if (L->ok[k] || old_there >> k & 1) continue;
@@ -458,6 +465,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         if (D->kind[bg] == 1 && (!L->ok[0] || !L->ok[1]) && !L->slid && L->fills < 2) strips(S, rec, bg, L, fresh, n->frame, strip[bg]);
         L->seen = 1;
     }
+    mem[screen].page = page;
     three = fresh ? three >> 1 : three & 1;
     /* a sheet of sprites over everything */
     int sheet[2] = {0, 0};
@@ -617,7 +625,9 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     }
     const int now = mem[screen].old || (stays ? worst * 12 > SCREEN_H : worst * 4 > SCREEN_H) || (!written_now && (bare_ || (three && (stays ? framed * 3 > all : framed * 5 > all * 3))));
     hd_side_why[screen] = (u8)(mem[screen].old | (worst * 12 > SCREEN_H) << 1 | bare_ << 2 | (framed * 3 > all) << 3 | world << 4 | !three << 5 | boxes << 6);
-    if (fresh) { mem[screen].shut = now; mem[screen].to = (float)now; mem[screen].turn = 0; }
+    if (now == mem[screen].shut) mem[screen].calm += mem[screen].calm < 99; else if (cut_) mem[screen].calm = 0;
+    if (fresh && now != mem[screen].shut && mem[screen].calm > 3 && !written_now && !mem[screen].old && ++mem[screen].turn < 3) {}         /* a single picture that looks otherwise */
+    else if (fresh) { if (now != mem[screen].shut) mem[screen].calm = 0; mem[screen].shut = now; mem[screen].to = (float)now; mem[screen].turn = 0; }
     else {
         if (now != mem[screen].shut && (written_now || mem[screen].old)) mem[screen].turn = 10;         /* no waiting with a hole there */
         /* a page or a menu keeps its plain sides for as long as it is there, whatever comes and goes on it. Where a game is played (3D, or a level that has been scrolled sideways) they open again */

@@ -946,12 +946,20 @@ static int sides(const HdSnap *n, int e, int screen, int is3d, float ex) {
     for (int y = 0; y < 192; y++) for (int k = 0; k < 2; k++) flat += !(n->rec[e][y][k ? 254 : 1].fl & HD_SOLID3D);
     /* ... or one drawn as polygons, without a view, over the 3D */
     static u8 sheet[2][192];
+    static float wide_[192]; memset(wide_, 0, sizeof wide_);         /* how much of each line such polygons take: a pipe or a block that leaves the screen is no picture */
     memset(sheet, 0, sizeof sheet);
     for (u32 i = 0; n->has3d && i < n->geo->npoly; i++) {
         const GeoPoly *p = &n->geo->poly[i];
         const s32 *P = n->geo->proj[p->proj];
         const HdTex *t = n->geo->tex[i];
         if (p->hidden || p->wide || abs(P[3]) + abs(P[7]) + abs(P[11]) > 2 || (p->attr >> 16 & 31) < 3) continue;       /* a mask that nobody sees is no picture */
+        float x0 = 9, x1 = -9, up = 999, down = -999;
+        for (int v = 0; v < p->n; v++) {
+            const GeoVtx *q = &n->geo->vtx[p->first + v]; const float w = q->w ? (float)q->w : 4096, x = (float)q->x / w, y = 96 - (float)q->y / w * 96;
+            x0 = fminf(x0, x); x1 = fmaxf(x1, x); up = fminf(up, y); down = fmaxf(down, y);
+        }
+        x0 = fmaxf(x0, -1); x1 = fminf(x1, 1);
+        for (int s = (int)fmaxf(up + .5f, 0); x1 > x0 && s < 192 && (float)s + .5f < down; s++) wide_[s] += x1 - x0;
         for (int k = 0; k < 2; k++) {
             const GeoVtx *far = 0, *next = 0;           /* its two corners nearest that edge */
             float a = -9, b = -9, x[4], y[4];
@@ -978,6 +986,7 @@ static int sides(const HdSnap *n, int e, int screen, int is3d, float ex) {
             }
         }
     }
+    for (int s = 0; s < 192; s++) if (wide_[s] < .75f) sheet[0][s] = sheet[1][s] = 0;
     if (n->has3d) { static u8 on[2][192]; scene_covers(n->geo, ex, on); for (int k = 0; k < 2; k++) for (int s = 0; s < 192; s++) if (on[k][s]) sheet[k][s] = 0; }
     memcpy(side_sheet[screen], sheet, sizeof sheet);
     int drawn = 0;

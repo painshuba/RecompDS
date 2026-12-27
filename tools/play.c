@@ -24,6 +24,8 @@
  *   even N             N frames: this thread's own processor time for each, the worst ones and what they had to make
  *   map E N FILE       all of the map of engine E's text layer N, what lies outside the screen too, and a frame where the screen is
  *   sides N            N frames: each time the sides turn plain or open, why (hd_side_why), and maps found to be old there (HdSide.alone)
+ *   go KEYS N PREFIX K [T]  N frames with these keys (- none): each time the sides turn plain or open, and where they change at once though the middle does not (T: percent
+ *                      of a side, 12), with the picture before and after as PREFIX_eFRAME.png; both screens every K pictures as PREFIX000.png... (0: none)
  *   chip N [1]         N frames: what a picture asks of the graphics chip, with the stand-in for one (tools/nullgl.c); 1: each pass as well
  *   warm               the chip is made ready now, as the app does it, not with the first picture
  * What it writes holds the game's art: not for passing on. */
@@ -64,6 +66,33 @@ static void blinks(const u32 *a, const u32 *b, const u32 *c, int w, int hh, int 
     static u16 many[SCREEN_W * SCREEN_H]; memset(many, 0, sizeof many);        /* only where most of a DS pixel does: finer lines than that shimmer in any picture */
     for (int y = 0; y < hh; y++) for (int x = 0; x < w; x++) { int i = y * w + x; if (apart(a[i], b[i]) > t && apart(b[i], c[i]) > t && apart(a[i], c[i]) < t / 3) many[y * mh / hh * mw + x * mw / w]++; }
     for (int i = 0; i < mw * mh; i++) mask[i] = many[i] * 5 > (w * hh) / (mw * mh) * 3;
+}
+/* play on for a while, and tell what the sides do: `go` */
+static void go(int frames, const char *prefix, int every, int least) {
+    static u32 *was[2]; int have[2] = {0, 0}, kept = 0; static float to[2] = {-1, -1};
+    for (int k = 0; k < 2; k++) if (!was[k]) was[k] = malloc(sizeof px / 4);
+    for (int i = 0; i < frames; i++) {
+        step(); draw(due);
+        for (int k = 0; k < 2; k++) {
+            const int w = o.view[k][0], hh = o.view[k][1], cw = hh * 4 / 3, x0 = (w - cw) / 2, edge = w / 64; int side[2] = {0, 0}, near_[2] = {0, 0}, mid = 0;
+            if (hd_side_to[k] != to[k] && (to[k] < 0 || hd_side_to[k] == 0 || hd_side_to[k] == 1)) printf("  @%u %s %s why %d\n", s->frame, k ? "lower" : "upper", hd_side_to[k] == 1 ? "PLAIN" : hd_side_to[k] == 0 ? "open" : "between", hd_side_why[k]);
+            to[k] = hd_side_to[k];
+            if (!paint(k) || x0 < 8) { have[k] = 0; continue; }
+            if (have[k]) for (int y = 0; y < hh; y++) for (int x = 0; x < w; x++) if (apart(was[k][y * w + x], px[y * w + x]) > 48) {
+                if (x < x0 - edge) side[0]++; else if (x >= x0 + cw + edge) side[1]++; else if (x > x0 + edge && x < x0 + cw - edge) { mid++; near_[0] += x < x0 + edge + x0; near_[1] += x >= x0 + cw - edge - x0; }
+            }
+            const int all = (x0 - edge) * hh;
+            for (int e = 0; e < 2 && have[k]; e++) if (side[e] * 100 > all * least && near_[e] * 3 < side[e]) {
+                printf("  @%u %s: side %d changes by %d%%, the middle beside it %d%%, all of it %d%%\n", s->frame, k ? "lower" : "upper", e, side[e] * 100 / all, near_[e] * 100 / (x0 * hh), mid * 100 / ((cw - 2 * edge) * hh));
+                if (kept++ < 12) { static u32 two[1024 * 2048]; char f[600]; snprintf(f, sizeof f, "%s_e%u%c.png", prefix, s->frame, k ? 'l' : 'u'); if (w <= 1024 && hh <= 1024) { memcpy(two, was[k], (size_t)(w * hh) * 4); memcpy(two + w * hh, px, (size_t)(w * hh) * 4); png_write(f, two, (u32)w, (u32)hh * 2); } }
+                break;
+            }
+            memcpy(was[k], px, (size_t)(w * hh) * 4); have[k] = 1;
+        }
+        if (every && i % every == 0) { static u32 two[2 * 1024 * 1024]; const int w = o.view[0][0], w1 = o.view[1][0], hh = o.view[0][1]; char f[600];
+            for (int k = 0; k < 2; k++) { paint(k); for (int y = 0; y < hh && y < o.view[k][1]; y++) memcpy(two + y * (w + w1) + k * w, px + y * o.view[k][0], (size_t)o.view[k][0] * 4); }
+            snprintf(f, sizeof f, "%s%03d.png", prefix, i / every); png_write(f, two, (u32)(w + w1), (u32)hh); }
+    }
 }
 /* the remastered picture at the DS's size */
 static void shrink(const u32 *a, int w, int hh, u32 *out) {
@@ -499,6 +528,7 @@ int main(int argc, char **argv) {
             { extern float gl_noise; if (!strcmp(a, "noise")) gl_noise = (float)x / 1000; }
         }
         else if (sscanf(l, "seq %d %499s %d", &x, b, &y) == 3) { int k = -1; sscanf(l, "seq %*d %*s %*d %d", &k); for (int i = 0; i < x; i++) { step(); draw(due); if (y && i % y == 0) { snprintf(a, sizeof a, "%s%03d.png", b, i); hd(a, k); } } }
+        else if (sscanf(l, "go %499s %d %499s %d", a, &x, b, &y) == 4) { int t = 12; sscanf(l, "go %*s %*d %*s %*d %d", &t); s->keys = keys_of(a); go(x, b, y, t); s->keys = 0; }
         else if (sscanf(l, "flick %d %499s", &x, b) == 2) flick(x, b);
         else if (sscanf(l, "steady %d %499s", &x, b) == 2) steady(x, b);
         else if (sscanf(l, "audit %d %499s", &x, b) == 2) audit(x, b);
