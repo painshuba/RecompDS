@@ -55,6 +55,7 @@ static void fill(int to) { for (; filled < to; filled++) tape[filled & 511] = (u
 static u16 upright(int x, int y) { (void)y; return (u16)(0x9000 | (abs(x - 128) / 6 & 15)); }
 static u16 stars(int x, int y) { int u = (x + y / 64 * 37) % 85 - 20, v = y % 64 - 20; return u * u + v * v < 200 ? (u16)(0xFFFF - (x / 85 + y / 64) * 3) : 0; }
 static u16 chequers(int x, int y) { return y > 160 && y < 178 ? (x % 17 < 9) ^ (y < 169) ? 0xFE26 : 0xF826 : 0; }
+static int first_ = 32; static u16 ground(int x, int y) { return y >= 172 && x >= first_ && x < 500 ? (u16)(0x8200 + (x % 32) * (x % 32) / 9 + (y & 3) * 64) : 0; }
 static u16 buttons(int x, int y) { return x % 128 > 3 && x % 128 < 125 && y > 20 && y < 90 ? (u16)(0x8000 | (x % 128 / 9 * 3 + y) % 31) : 0; }
 /* a window that shows the front layer from x1(y) to x2(y), and nothing of it elsewhere. miss: columns beside the screen that show other than what a wider DS would, let being how far off its edge may lie */
 static float mid, wide_;
@@ -187,6 +188,10 @@ int main(void) {
     fell = -20 + 64; show(stars, upright, 0, 0, -20, 0); CHECK(count(1) > 1500, "and when they are put back by a tile: %d", count(1)); fell = 0;
     scene(); show(box, upright, 0, 0, 0, 0); for (int i = 0; i < 40; i++) { fell = i < 20 ? 20 - i : 0; show(box, upright, 0, 0, 0, 0); } text = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) text += out[y][x].c1 == 0x7FFF; CHECK(!text, "a box that comes in slowly is no pattern: %d", text); fell = 0;
     /* a level whose next column is written into the map just before it comes into sight, and one that is far ahead */
+    scene(); for (int i = 0; i < 40; i++) show(ground, sky, 1, 1, 48, 0);
+    CHECK(count(1) == 20 * 2 * SIDE, "the ground before a level's beginning goes on: %d", count(1));
+    { int ok = 1; for (int i = 0; i < 30; i++) { show(ground, sky, 1, 1, 48 + i * 2, 0); ok &= count(1) == 20 * 2 * SIDE; } CHECK(ok, "and as the player walks off"); }
+    { int gap = 0; first_ = 180; scene(); for (int i = 0; i < 40; i++) show(ground, sky, 1, 1, 200, 0); for (int y = 172; y < SCREEN_H; y++) gap += out[y][0].id1 != 1; CHECK(gap == 20, "a gap further on in a level is filled: %d", gap); first_ = 32; }
     scene(); filled = 0; fill(376); { float f = 0; for (int i = 0; i < 200; i++) { fill((i * 2 + 256 + 120) & ~7); f = show(stream, sky, 1, 1, i * 2, 0); } CHECK(f == 0 && count(1), "a level that is written far ahead does not go on"); }
     scene(); show(0, 0, 0, 0, 0, 0); filled = 0; memset(tape, 0, sizeof tape); fill(280); { float f = 0; for (int i = 0; i < 100; i++) { fill((i * 2 + 256 + 24) & ~7); f = show(stream, sky, 1, 1, i * 2, 0); } CHECK(f == 1, "a level that is written beside the screen is shown as it is written"); }
     scene(); CHECK(show(panel, 0, 0, 0, 0, 1) == 0 && !count(1), "a panel over 3D that goes on: the 3D beside it");
