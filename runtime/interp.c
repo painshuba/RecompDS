@@ -83,13 +83,20 @@ static void undef(Cpu *c, u32 pc, u32 w, Step *st) { st->next = dsr_undefined(c,
 static u32 beside(Cpu *c, u32 key, u32 w, u32 a, u32 *b, int sum) {
     for (u32 i = 0; i < c->nsites; i++) {
         const WideSite *s = &c->sites[i];
-        if (s->key != key || s->w != w || (sum && s->side > 1)) continue;
+        if (s->key != key || s->w != w || s->side == 4 || (sum && s->side > 1)) continue;
+        if (s->side == 5) return c->beside ? a + (u32)s->shift : a;
         if (s->side == 3) return a - (u32)((s64)(s32)a * (s32)c->beside >> s->shift);
         u32 by = c->beside << s->shift;
         if (s->side == 2) *b += by * 2;
         return s->side > 0 ? a + by : a - by;
     }
     return a;
+}
+
+/* what a number that says how far a loop goes is more in a wide picture */
+static u32 further(const Cpu *c, u32 key, u32 w) {
+    if (c->beside) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side == 4 && c->sites[i].key == key && c->sites[i].w == w) return (u32)c->sites[i].shift;
+    return 0;
 }
 
 /* ---- ARM -------------------------------------------------------------------------------- */
@@ -443,13 +450,13 @@ static void thumb_step(Cpu *c, u32 pc, u32 hw, Step *st) {
         } else {                            /* format 2: add/subtract */
             u32 b = ((hw >> 10) & 1) ? (hw >> 6) & 7 : R[(hw >> 6) & 7];
             u32 rs = R[(hw >> 3) & 7];
-            R[hw & 7] = ((hw >> 9) & 1) ? SUBS(c, rs, b) : ADDS(c, rs, b);
+            R[hw & 7] = ((hw >> 9) & 1) ? SUBS(c, rs, b) : ADDS(c, rs, b) + further(c, pc | 1, hw);
         }
         return;
     case 1: {                               /* format 3 */
         u32 rd = (hw >> 8) & 7, imm = hw & 0xFF;
         switch ((hw >> 11) & 3) {
-        case 0: R[rd] = imm; NZ(c, R[rd]); break;
+        case 0: NZ(c, imm); R[rd] = imm + further(c, pc | 1, hw); break;
         case 1: { u32 a = beside(c, pc | 1, hw, R[rd], &imm, 0); SUBS(c, a, imm); } break;
         case 2: R[rd] = ADDS(c, R[rd], imm); break;
         default: R[rd] = SUBS(c, R[rd], imm); break;

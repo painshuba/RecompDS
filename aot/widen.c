@@ -24,6 +24,7 @@ static int constant(const Seg *s, const I *q, int n, int t, int r, s32 *v) {
             if ((w >> 11) == 4 && (int)(w >> 8 & 7) == r) { *v = (s32)(w & 255); return 1; }
             if ((w >> 11) == 9 && (int)(w >> 8 & 7) == r) { u32 l = ((q[i].a + 4) & ~3u) + (w & 255) * 4 - s->addr; if (l + 4 > s->len) return 0; *v = (s32)g32(s->data + l); return 1; }
             if ((w >> 11) == 0 && (int)(w & 7) == r) { s32 u; if (!constant(s, q, i, t, (int)(w >> 3 & 7), &u)) return 0; *v = (s32)((u32)u << (w >> 6 & 31)); return 1; }
+            if ((w & 0xFFC7) == (0x43C0u | (u32)r)) { s32 u; if (!constant(s, q, i, t, (int)(w >> 3 & 7), &u)) return 0; *v = ~u; return 1; }      /* mvn */
             if ((w >> 13) <= 1 && (w >> 11) != 5 && (int)((w >> 13) == 1 ? w >> 8 & 7 : w & 7) == r) return 0;
             if ((w >> 10) == 16 && (int)(w & 7) == r && (w >> 6 & 15) != 8 && (w >> 6 & 15) != 10 && (w >> 6 & 15) != 11) return 0;
             if (((w >> 12) == 5 || (w >> 13) == 3 || (w >> 12) == 8) && (w >> 11 & 1) && (int)(w & 7) == r) return 0;
@@ -130,7 +131,8 @@ static int apart(const Seg *s, const I *q, int n, int m, s32 px) {
  *     d = x - [view]; if (d < 0) d = -d;  z = z - [view + 8];  d > a: out;  z > b: out;  z < -c: out
  *
  * A box about a thing or a person, for walking into it, is as deep before as behind, and its z is made positive, too: those are left alone. The compare
- * with a is the one to widen. Is it instruction n? */
+ * with a is the one to widen, and the other two by less: far away, on ground that is round, a house still stands high above the horizon when it is left
+ * out. Is it instruction n? Where the other two are, then. */
 static int loaded(const Seg *s, const I *q, int n, int t, int r, u32 *base, u32 *off) {        /* r was read from a fixed place in memory: base + off */
     for (int i = n - 1; i >= 0 && i >= n - 14; i--) {
         const u32 w = q[i].w; int rb; s32 v;
@@ -158,7 +160,7 @@ static int negated(const I *q, int n, int m, int t, int r) {              /* is 
     for (int i = n + 1; i < m && i <= n + 4; i++) { const u32 w = q[i].w; if (t ? (w & 0xFFC7) == (0x4240u | (u32)r) && (int)(w >> 3 & 7) == r : (w & 0x0FE0FFFF) == (0x02600000u | (u32)r << 12) && (int)(w >> 16 & 15) == r) return 1; }
     return 0;
 }
-static int view_box(const Seg *s, const I *q, int n, int m, int t) {
+static int view_box(const Seg *s, const I *q, int n, int m, int t, int *far, int *near) {
     int rd, rz, dz = -1, cc; u32 at, off, at2, off2, out, to, next; Cmp c, z;
     if (!compare(s, q, n, t, &c) || c.sum || c.reg < 0 || ((cc = branch(q, n, m, t, &out, &next)) != 12 && cc != 10)) return 0;
     int d = n - 1;                              /* the difference in x, made positive */
@@ -166,13 +168,13 @@ static int view_box(const Seg *s, const I *q, int n, int m, int t) {
     if (d < 0 || d < n - 24 || !negated(q, d, m, t, rd)) return 0;
     for (int i = d + 1; i < m && i <= n + 12 && dz < 0; i++) if (minus(s, q, i, t, &rz, &at2, &off2) && at2 == at && off2 == off + 8) dz = i;
     if (dz < 0 || negated(q, dz, m, t, rz)) return 0;
-    int far = 0, near = 0;
+    *far = *near = 0;
     for (int i = dz + 1; i < m && i <= dz + 40; i++) if (compare(s, q, i, t, &z) && !z.sum && z.rn == rz && z.reg >= 0) {
         cc = branch(q, i, m, t, &to, &next);
-        if (((cc == 12 || cc == 10) && to == out) || ((cc == 13 || cc == 11) && next == out)) far = 1;
-        if (((cc == 11 || cc == 13) && to == out) || ((cc == 10 || cc == 12) && next == out)) near = 1;
+        if (((cc == 12 || cc == 10) && to == out) || ((cc == 13 || cc == 11) && next == out)) *far = i;
+        if (((cc == 11 || cc == 13) && to == out) || ((cc == 10 || cc == 12) && next == out)) *near = i;
     }
-    return far && near;
+    return *far && *near;
 }
 
 /* A thing asked about by its middle, with the same room round the screen on all four sides: x <= -m, x >= 256 + m, y <= -m or y >= 192 + m, and it is left out. No picture in
@@ -198,9 +200,57 @@ static int about(const Seg *s, const I *q, int n, int m, int t, int *k) {
     return -1;
 }
 
+/* A world laid out in squares is often drawn square by square about the point the camera looks at: two loops, one in the other, that count down from n to -m
+ * while a place goes down by the size of a square, from n of them beyond that point on. In code, for each of the two:
+ *
+ *     at = view + n * size;  i = n;   do { ... at -= size;  i -= 1; } while (i >= -m)
+ *
+ * The one with as many squares before as behind goes from right to left, and the other from near to far. Both are to begin or end further out: more to each
+ * side for a wide picture, and a quarter more away from the camera, where trees on round ground came up as a whole when they already stood above the
+ * horizon. What is asked inside about the distance of the last square goes with it.
+ * Thumb code that keeps its counters in memory is all that is known to do so. */
+typedef struct { int n, m, size, init, start, step, end; } Loop;
+static int slot(u32 w, u32 op, int *r, u32 *where) { *r = (int)(w & 7); *where = w >> 3 & 255; return w >> 11 == op; }       /* ldr 13, str 12: which register, and base and offset together */
+static int counts(const Seg *s, const I *q, int n, int m, Loop *l) {        /* does the counter of a loop go down at instruction n? */
+    int r, r2; u32 at, at2; s32 v; Cmp c;
+    if (n < 1 || n + 3 >= m || !slot(q[n - 1].w, 13, &r, &at) || !slot(q[n + 1].w, 12, &r2, &at2) || r2 != r || at2 != at || (q[n].w != (0x3801u | (u32)r << 8) && q[n].w != (0x1E40u | (u32)r << 3 | (u32)r))) return 0;
+    l->step = n; l->end = l->init = l->start = -1; l->size = 0;
+    for (int i = n + 2; i < m && i <= n + 10 && l->end < 0; i++) {
+        u32 to, next; int cc;
+        if (!compare(s, q, i, 1, &c) || c.sum || !c.known || c.v >= -1 || c.v < -64) continue;
+        for (int k = i - 1; k > n + 1; k--) if (slot(q[k].w, 13, &r2, &at2) && r2 == c.rn && at2 == at && (cc = branch(q, i, m, 1, &to, &next)) >= 10 && cc <= 13) { l->end = i; l->m = -c.v; break; }
+    }
+    if (l->end < 0) return 0;
+    for (int i = n - 2; i >= 0 && i >= n - 24 && !l->size; i--) if (q[i].w >> 9 == 13 && (q[i].w & 7) == (q[i].w >> 3 & 7) && constant(s, q, i, 1, (int)(q[i].w >> 6 & 7), &v) && v >= 256) l->size = v;
+    if (!l->size) return 0;
+    for (int i = n - 2; i >= 1 && l->init < 0; i--) if (slot(q[i].w, 12, &r, &at2) && at2 == at) {
+        if (q[i - 1].w >> 8 != (0x20u | (u32)r) || (l->n = (int)(q[i - 1].w & 255)) < 2 || l->n > 64) return 0;
+        l->init = i - 1;
+    }
+    for (int i = l->init - 1; i >= 0 && i >= l->init - 120 && l->start < 0; i--) if (q[i].w >> 9 == 12 && (q[i].w & 7) == (q[i].w >> 3 & 7) && constant(s, q, i, 1, (int)(q[i].w >> 6 & 7), &v) && v == l->n * l->size) l->start = i;
+    return l->start >= 0;
+}
+
 static void put(WideSite **o, int *n, int *cap, WideSite s) {
     if (*n == *cap) { *cap = *cap ? *cap * 2 : 64; *o = realloc(*o, (size_t)*cap * sizeof **o); if (!*o) abort(); }
     (*o)[(*n)++] = s;
+}
+
+static void squares(const Seg *s, const I *q, int m, WideSite **o, int *n, int *cap) {
+#define SITE(i, side, by) put(o, n, cap, (WideSite){q[i].a | 1, q[i].w, side, by})
+    Loop in, out = {.step = -1};
+    for (int i = 0; i < m; i++) {
+        if (!counts(s, q, i, m, &in)) continue;
+        /* the one round it comes after it */
+        int found = 0;
+        for (int k = i + 1; k < m && k < i + 80 && !found; k++) found = counts(s, q, k, m, &out) && out.size == in.size && out.init < in.init;
+        const Loop *across = in.n == in.m ? &in : &out, *away = in.n == in.m ? &out : &in;
+        if (!found || across->n != across->m || away->m <= away->n) continue;
+        const int side = across->n / 2 + 1, far = (away->m + 3) / 4;
+        SITE(across->start, 4, side * in.size); SITE(across->init, 4, side); SITE(across->end, 5, side); SITE(away->end, 5, far);
+        for (int k = out.init; k < out.step; k++) { Cmp c; u32 to, next; int cc; if (compare(s, q, k, 1, &c) && c.known && !c.sum && c.v <= -away->m * in.size && c.v > -(away->m + 1) * in.size && (cc = branch(q, k, m, 1, &to, &next)) >= 10 && cc <= 13) SITE(k, 5, far * in.size); }
+    }
+#undef SITE
 }
 
 void widen(Rom *r, int cpu) {
@@ -216,6 +266,15 @@ void widen(Rom *r, int cpu) {
             int j = 1;
             while (j < K->n && g32(s->data + at + (u32)j * 4) == K->w[j]) j++;
             for (int b = 0; j == K->n && b < 4 && K->at[b]; b++) put(&o, &n, &cap, (WideSite){s->addr + at + (u32)K->at[b] * 4, K->w[K->at[b]], 2, 12});
+        }
+        for (u32 at = 0; at + 2 <= s->len;) {       /* a routine with the numbers it reads between its parts */
+            int m = 0;
+            for (u32 gap = 0; at + 2 <= s->len && gap < 256 && m < 1 << 16; at += 2) {
+                if (!(s->mark[at / 2] & M_VISIT_T)) { gap += m > 0; continue; }
+                q[m] = (I){s->addr + at, g16(s->data + at), 2}; gap = 0;
+                if ((q[m++].w >> 11) == 0x1E) at += 2;
+            }
+            squares(s, q, m, &o, &n, &cap);
         }
         for (int t = 0; t < 2; t++) {
             const u8 vis = t ? M_VISIT_T : M_VISIT_A; const u32 step = t ? 2 : 4;
@@ -238,7 +297,12 @@ void widen(Rom *r, int cpu) {
                     }
                     int by; const int left = about(s, q, a, m, t, &by);
                     if (left >= 0) { put(&o, &n, &cap, (WideSite){q[a].a | (u32)t, q[a].w, -1, by}); put(&o, &n, &cap, (WideSite){q[left].a | (u32)t, q[left].w, 1, by}); continue; }
-                    if (view_box(s, q, a, m, t)) { put(&o, &n, &cap, (WideSite){q[a].a | (u32)t, q[a].w, 3, 7}); continue; }
+                    int far, near;
+                    if (view_box(s, q, a, m, t, &far, &near)) {
+                        put(&o, &n, &cap, (WideSite){q[a].a | (u32)t, q[a].w, 3, 7});
+                        put(&o, &n, &cap, (WideSite){q[far].a | (u32)t, q[far].w, 3, 8}); if (near != far) put(&o, &n, &cap, (WideSite){q[near].a | (u32)t, q[near].w, 3, 8});
+                        continue;
+                    }
                     if (sends(s, q, a, m, t, &x, &go) != 1 || !x.known) continue;
                     const int k = scale_of(x.v, 256);
                     if (k < 0) continue;

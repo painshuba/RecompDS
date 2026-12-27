@@ -7,7 +7,7 @@
 #include "aot.h"
 
 #define MAGIC 0x31505754u       /* "TWP1" */
-#define VERSION 6u              /* raise it when the generated code or Cpu's layout changes */
+#define VERSION 7u              /* raise it when the generated code or Cpu's layout changes */
 
 typedef struct {
     u32 magic, version, layout, rom_len, rom_hash;

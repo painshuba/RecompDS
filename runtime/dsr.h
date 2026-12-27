@@ -30,7 +30,8 @@ enum { MODE_USR = 0x10, MODE_FIQ = 0x11, MODE_IRQ = 0x12, MODE_SVC = 0x13, MODE_
 typedef struct Cpu Cpu;
 /* a compare by which a game leaves out what is beside the screen. key: its address, bit 0 for Thumb; w: the instruction; side: 1: the place gets Cpu.beside << shift
  * more, -1: less, 2: more, and what it is compared with twice that: the width of the view; 3: it is a distance to the
- * left or right of the middle, and gets smaller by itself * Cpu.beside >> shift */
+ * left or right of the middle, and gets smaller by itself * Cpu.beside >> shift. 4: no compare, but a number put in a register, or a sum: in a wide picture it is `shift` more;
+ * 5: a compare whose place is `shift` more then */
 typedef struct WideSite { u32 key, w; s32 side, shift; } WideSite;
 typedef u32 (*GuestFn)(Cpu *c, u32 pc);
 

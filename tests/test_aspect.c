@@ -31,6 +31,16 @@ int main(int argc, char **argv) {
         CHECK(aspect_seen(s, r32(cam + 0x34), 128) == 0x1555, "and back");
         CHECK(aspect_seen(s, 0x1234, 171) == 0x1234 && aspect_seen(s, 0x1000, 171) == 0x1000, "other numbers are divided by as they are");
     }
+    /* a camera with planes: they are opened with it, and closed again; made anew by the same call each time, that call gets the wide number */
+    const s32 made[4][3] = {{0, -0xFF1, -0x15F}, {0, 0xFF1, -0x15F}, {0xFE5, 0, -0x1D2}, {-0xFE5, 0, -0x1D2}};
+    #define PLANES() for (int i = 0; i < 4; i++) for (int k = 0; k < 4; k++) w32(cam + 0x40 + (u32)(i * 16 + k * 4), k < 3 ? (u32)made[i][k] : 0)
+    #define OPEN() ((double)-(s32)r32(cam + 0x68) / (s32)r32(cam + 0x60) / (0x15F / 4081.))
+    w32(cam + 0x34, 0x1555); PLANES(); for (int i = 0; i < 12; i++) aspect_seen(s, r32(cam + 0x34), 171);
+    CHECK(OPEN() > 2.2 && OPEN() < 2.4 && r32(cam + 0x60) + r32(cam + 0x70) == 0, "the sides of its view stay narrow: %.2f", OPEN());
+    u32 got = 0; for (int i = 0; i < 6; i++) { s->arm9.r[14] = 0x100; got = aspect_seen(s, r32(cam + 0x34), 171); if (got < 0x2000) PLANES(); s->arm9.r[14] = 0x200; CHECK(aspect_seen(s, r32(cam + 0x34), 171) == 0x1555, "its projection is wide"); }
+    CHECK(got > 0x2000, "who makes the planes is not found");
+    for (int i = 0; i < 12; i++) aspect_seen(s, r32(cam + 0x34), 128);
+    CHECK(OPEN() > 1.3 && OPEN() < 1.36, "and back: %.2f", OPEN());
     if (!bad) printf("ok: a camera sees wider, and its projection stays\n");
     return bad;
 }
