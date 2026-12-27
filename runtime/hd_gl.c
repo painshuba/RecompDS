@@ -784,7 +784,10 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
         float x1 = (float)(q->viewport & 255), y1 = (float)(q->viewport >> 8 & 255), vw = (float)(q->viewport >> 16 & 255) - x1 + 1, vh = (float)(q->viewport >> 24) - y1 + 1;
         put_4(scene, U_VP, vw / 2 / ext3, vh / 192, (x1 + vw / 2 - 128) / ext3, (y1 * 2 + vh) / 192 - 1);
         int part_view = vw < 255 || vh < 191;
-        if (part_view) { glEnable(GL_SCISSOR_TEST); glScissor((int)((x1 - 128 + ext3) / ext3 / 2 * (float)w), (int)(y1 / 192 * (float)h), (int)(vw / ext3 / 2 * (float)w), (int)(vh / 192 * (float)h)); }
+        if (part_view) {            /* one that ends at the screen's side (a room seen through a door that goes on there) goes on to the display's */
+            const int from = x1 < 1 ? 0 : (int)((x1 - 128 + ext3) / ext3 / 2 * (float)w), to = x1 + vw > 255 ? w : (int)((x1 + vw - 128 + ext3) / ext3 / 2 * (float)w);
+            glEnable(GL_SCISSOR_TEST); glScissor(from, (int)(y1 / 192 * (float)h), to - from, (int)(vh / 192 * (float)h));
+        }
         put_i(scene, U_MODE, (int)mode); put_f(scene, U_ALPHA, line && !alpha ? 1 : cast && mode == 3 && q->dark ? five(alpha) * (1 - m.fade) : five(alpha));
         put_i(scene, U_HASTEX, q->tex != 0); put_i(scene, U_CUTOUT, q->tex && q->tex->cutout);
         /* white light with nothing solid in it (the rays round a sun, a flash, sparks) is no surface that a shadow could fall on */
