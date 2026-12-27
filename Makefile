@@ -10,7 +10,7 @@ CASES ?= 300000
 tools: build/compile build/headless
 build/compile: tools/compile.c $(ALL) $(HDR) | build
 	$(CC) $(CFLAGS) -o $@ tools/compile.c $(ALL) -lpthread -lm -ldl $(GL)
-build/play: tools/play.c tests/a64sim.c $(ALL) $(HDR) | build
+build/play: tools/play.c tools/edges.h tests/a64sim.c $(ALL) $(HDR) | build
 	$(CC) $(CFLAGS) -o $@ tools/play.c tests/a64sim.c $(ALL) -lpthread -lm -ldl $(GL)
 build/nullgl/libGLESv2.so.2: tools/nullgl.c
 	mkdir -p build/nullgl && $(CC) -O2 -w -shared -fPIC -o $@ $< -ldl && ln -sf libGLESv2.so.2 build/nullgl/libEGL.so.1

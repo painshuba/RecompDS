@@ -11,6 +11,8 @@
  *                      with what the sun does
  *   audit N PREFIX     N frames with the keys as they are: what looks wrong in either screen, by six measures; the worst of each kept as PREFIX_NAMEk.png (the
  *                      picture before it, this one, the DS's own) with PREFIX_NAMEk.state, from up to 80 frames before it
+ *   edges N PREFIX [P] N frames: 3D shapes that come or go at once anywhere in the picture, far away too, and shadows that come late, with P pixels of 640 x 360 or
+ *                      more (60); the worst three of each kept as PREFIX_born0.png... (tools/edges.h)
  *   look FILE          both screens in one picture
  *   hud                the pieces of the upper screen that may be a HUD, and where each goes
  *   hudlog N           N frames: when one of them changes its place
@@ -36,7 +38,7 @@
 #include "../runtime/state.h"
 #include "../aot/aot.h"
 static u8 *slurp(const char *p, u32 *n) { FILE *f = fopen(p, "rb"); if (!f) return 0; fseek(f, 0, SEEK_END); *n = (u32)ftell(f); rewind(f); u8 *b = calloc(1, *n + 4096); if (fread(b, 1, *n, f) != *n) exit(1); fclose(f); return b; }
-extern const Geo *hires_last_geo(Hires *);
+extern const Geo *hires_last_geo(Hires *); extern u32 hires_last_list(Hires *);
 static u16 keys_of(const char *t) { static const char k[] = "abesEWUDrlxy"; u16 v = 0; for (; *t; t++) { const char *p = strchr(k, *t); if (p) v |= (u16)(1 << (p - k)); } return v; }
 extern u32 mesh_flips; extern int hires_whole;
 static double ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec * 1e-6; }
@@ -278,6 +280,7 @@ static void audit(int frames, const char *prefix) {
     }
     for (int k = 0; k < 2; k++) free(st[k]);
 }
+#include "edges.h"
 int main(int argc, char **argv) {
     u32 n; static Pack pack; char err[200], l[700], a[500], b[500]; int x, y;
     u8 *rom = slurp(argv[1], &n);
@@ -363,6 +366,7 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "seq %d %499s %d", &x, b, &y) == 3) { int k = -1; sscanf(l, "seq %*d %*s %*d %d", &k); for (int i = 0; i < x; i++) { step(); draw(due); if (y && i % y == 0) { snprintf(a, sizeof a, "%s%03d.png", b, i); hd(a, k); } } }
         else if (sscanf(l, "flick %d %499s", &x, b) == 2) flick(x, b);
         else if (sscanf(l, "audit %d %499s", &x, b) == 2) audit(x, b);
+        else if (sscanf(l, "edges %d %499s", &x, b) == 2) { y = 60; sscanf(l, "edges %*d %*s %d", &y); edges(x, b, y); }
         else if (sscanf(l, "look %499s", a) == 1) {             /* both screens in one picture, the upper one left; "look FILE" advances nothing */
             static u32 two[2 * 1024 * 1024]; const int w = o.view[0][0], w1 = o.view[1][0], hh = o.view[0][1] > o.view[1][1] ? o.view[0][1] : o.view[1][1]; draw(due); memset(two, 0, sizeof two);
             if ((w + w1 + 4) * hh <= 2 * 1024 * 1024) { for (int k = 0; k < 2; k++) if (paint(k)) for (int j = 0; j < o.view[k][1]; j++) memcpy(two + j * (w + w1 + 4) + (k ? w + 4 : 0), px + j * o.view[k][0], (size_t)o.view[k][0] * 4); png_write(a, two, (u32)(w + w1 + 4), (u32)hh); }

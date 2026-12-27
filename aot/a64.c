@@ -45,6 +45,7 @@ typedef struct {
     u32 pin, clock;         /* pool slots the current instruction uses */
     u32 hf, df;             /* guest flags valid in NZCV; of those, not in memory yet */
     u32 live;               /* flags read after the current instruction */
+    int inner;              /* alu() is at work for itself */
     Rom *r; u32 now;        /* the instruction being translated: its address, bit 0 for Thumb */
     int in_cond;            /* inside a conditional body: no new register may be loaded */
     u32 thunk[16], prologue, epilogue, call_common, mptr_r, mptr_w;
@@ -344,8 +345,25 @@ static void logic_flags(T *t, int r, int sc, int x64) {
     }
 }
 
+/* w16, which is Cpu.beside, becomes v, or stays nothing. No flag of the host's is touched */
+static void more(T *t, u32 v) {
+    konst(t, 17, v);
+    e(t, 0x34000000u | 2u << 5 | 16u);         /* cbz w16, past the next one */
+    rrr(t, 0x2A000000u, 16, ZR, 17);            /* mov w16, w17 */
+}
+
 /* op: the ARM data-processing opcode; rd: a guest register, or -1 to leave the result in w0 (a write to the PC) */
 static void alu(T *t, u32 op, int rd, int a, Op2 o, int s, int sc) {
+    if ((op == 4 || op == 13) && (t->now & 1) && rd >= 0 && !t->inner) for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].side == 4) {    /* how far a loop goes */
+        u16 w; memcpy(&w, t->s->data + ((t->now & ~1u) - t->s->addr), 2);
+        if (w != t->r->site[i].w || !(w >> 11 == 4 || (w & 0xFA00) == 0x1800)) continue;
+        t->inner = 1; alu(t, op, rd, a, o, s, sc); t->inner = 0;
+        ldrw(t, 16, 19, OFF(beside));
+        more(t, (u32)t->r->site[i].shift);
+        a = get(t, rd);
+        rrr(t, 0x0B000000u, def(t, rd), a, 16);
+        return;
+    }
     if (op == 4 && s && !(t->now & 1)) for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].side < 2) {         /* a sum that is asked whether it is below nothing: only the answer counts them in */
         alu(t, 11, rd, a, o, 1, sc);
         alu(t, 4, rd, a, o, 0, sc);
@@ -355,7 +373,14 @@ static void alu(T *t, u32 op, int rd, int a, Op2 o, int s, int sc) {
         u32 w = 0;
         if (t->r->nsite && t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + ((t->now & ~1u) - t->s->addr), t->now & 1 ? 2 : 4);
         for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].w == w) {
+            if (t->r->site[i].side == 4) continue;
             ldrw(t, 16, 19, OFF(beside));
+            if (t->r->site[i].side == 5) {
+                more(t, (u32)t->r->site[i].shift);
+                rrr(t, 0x0B000000u, 16, a, 16);
+                a = 16;
+                break;
+            }
             if (t->r->site[i].side == 3) {
                 rrr(t, 0x9B207C00, 16, a, 16);                          /* smull x16, a, w16 */
                 e(t, 0x9340FC00u | (u32)t->r->site[i].shift << 16 | 16u << 5 | 16u);     /* asr x16, x16, #shift */
