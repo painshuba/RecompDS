@@ -117,6 +117,17 @@ static u16 edged(int x, int y) { return y > 20 && y < 188 ? (x < 3 || x > 252 ? 
 static u16 ribbon(int x, int y) { (void)x; return y > 90 && y < 120 ? 0xA222 : 0; }
 static u16 marks(int x, int y) { return y > 90 && y < 120 ? (x % 32 < 12 ? 0xFFFF : 0xA222) : 0; }
 /* a sheet of 3D from edge to edge, blue above and light below; tex: its texture's word, s: how many texels of it lie across the screen. How far it reaches to the right, in DS pixels, and the texel there */
+/* a wipe's mask, black with a clear hole in the middle, whose own edges are so many times the DS's half width from the middle: how far black goes on */
+static float masked(float at, int drawn) {
+    static Geo g; static HdTex t; static u32 raw[64 * 64]; GeoVtx *vtx = g.vtx; memset(&g, 0, sizeof g); float most = 0;
+    for (int i = 0; i < 64 * 64; i++) { const int x = i % 64 - 32, y = i / 64 - 32; raw[i] = x * x + y * y < 700 ? 0 : drawn ? 0xFF000000 | (u32)(i / 64 * 9 & 255) : 0xFF000000; }
+    t = (HdTex){.raw = raw, .w = 64, .h = 64, .holes = 1}; g.tex[0] = &t;
+    for (int k = 0; k < 4; k++) { int r = k == 1 || k == 2, d = k > 1; vtx[k] = (GeoVtx){(s32)(4096 * (r ? at : -at)), d ? -5400 : 5400, 0, 4096, r ? 1024 : 0, d ? 1024 : 0, 63, 63, 63, 0}; }
+    g.poly[0] = (GeoPoly){.attr = 31u << 16, .tex = 1u << 30, .viewport = 0xBFFF0000u, .n = 4}; g.npoly = 1; g.nvtx = 4; g.nproj = 1;
+    scene_sheets(&g, 171);
+    for (u32 i = 0; i < g.nvtx; i++) most = fmaxf(most, (float)vtx[i].x / 32);
+    return most;
+}
 /* a tint in one colour that ends so many times the DS's half width from the middle, on the left and on the right: how far it goes now */
 static float tinted(float left, float right) {
     static Geo g; GeoVtx *vtx = g.vtx;
@@ -384,6 +395,8 @@ int main(void) {
     x = sheet(1u << 30 | 3u << 16, 256, 40, &tx); CHECK(x > 171 && fabsf(tx - (128 + x)) < 1, "a pattern goes on to %.0f, with the texel %.0f", (double)x, (double)tx);
     x = sheet(1u << 30, 256, 40, &tx); CHECK(x < 129, "a picture that does not come round was made wider: %.0f", (double)x);
     x = sheet(1u << 30 | 3u << 16, 60, 40, &tx); CHECK(x < 129, "a picture that is there once was made wider: %.0f", (double)x);
+    x = masked(1.1f, 0); CHECK(x > 171, "a wipe's mask leaves the display open from %.0f on", (double)x);
+    x = masked(1.1f, 1); CHECK(x < 142, "a picture with a hole was taken for a wipe's mask: %.0f", (double)x);
     x = tinted(1.06f, 1.06f); CHECK(x > 171, "a tint a little larger than the DS's screen ends at %.0f", (double)x);
     x = tinted(.4f, 1.06f); CHECK(x < 137, "a thing that leaves the screen on one side was made wider: %.0f", (double)x);
     x = sheet(0, 0, 90, &tx); CHECK(x < 129, "a sheet with other colours at its right was made wider: %.0f", (double)x);

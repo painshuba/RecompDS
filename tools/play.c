@@ -28,6 +28,7 @@
  *                      of a side, 12), with the picture before and after as PREFIX_eFRAME.png; both screens every K pictures as PREFIX000.png... (0: none)
  *   minds N            N frames: each time the sides turn plain or open, or the HUD or a piece of it goes to another place, with the frame counted from here; cuts are marked
  *   keep N E FILE      N frames, every E-th picture of both screens into a file; `like N E FILE`: how much of each is otherwise now, in percent of the middle and of the sides
+ *   flats              the 3D shapes that are drawn without a view: a tint, a wipe, a HUD
  *   layers2            what the sides know of each 2D layer
  *   chip N [1]         N frames: what a picture asks of the graphics chip, with the stand-in for one (tools/nullgl.c); 1: each pass as well
  *   warm               the chip is made ready now, as the app does it, not with the first picture
@@ -573,6 +574,11 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "keep %d %d %499s", &x, &y, a) == 3) again(x, y, a, 0);
         else if (sscanf(l, "like %d %d %499s", &x, &y, a) == 3) again(x, y, a, 1);
         else if (!strncmp(l, "layers2", 7)) { for (int e = 0; e < 2; e++) for (int b = 0; b < 4; b++) if (side_layer(e, b, a, sizeof a)) printf("  %s\n", a); }
+        else if (!strncmp(l, "flats", 5)) {
+            const Geo *g = hires_last_geo(h);
+            for (u32 i = 0; g && i < g->npoly; i++) { const GeoPoly *p = &g->poly[i]; const s32 *P = g->proj[p->proj]; if (abs(P[3]) + abs(P[7]) + abs(P[11]) > 2) continue;
+                printf("  flat %u: tex %x attr %08x hidden %d wide %d:", i, p->tex, p->attr, p->hidden, p->wide); for (int k = 0; k < p->n; k++) { const GeoVtx *v = &g->vtx[p->first + k]; printf(" %d,%d/%d,%d/%02x%02x%02x", (int)(128 + (s64)v->x * 128 / (v->w ? v->w : 4096)), (int)(96 - (s64)v->y * 96 / (v->w ? v->w : 4096)), v->s / 16, v->t / 16, v->r, v->g, v->b); } printf("\n"); }
+        }
         else if (sscanf(l, "minds %d", &x) == 1) minds(x);
         else if (sscanf(l, "steady %d %499s", &x, b) == 2) steady(x, b);
         else if (sscanf(l, "audit %d %499s", &x, b) == 2) audit(x, b);

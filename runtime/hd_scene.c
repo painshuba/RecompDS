@@ -144,8 +144,25 @@ static int edges_even(const GeoPoly *p, const GeoVtx *v, const HdTex *t, s32 one
     }
     return 0;
 }
-/* two pieces beside polygon i, right after it, that show nothing but the colours along its left and its right edge */
-static int wings(Geo *g, u32 i, float ext) {
+/* A wipe's mask: a sheet with a hole in it, one and the same colour all along its left and its right edge, that ends beside the DS's screen but inside the display. Its game lays more of that
+ * colour round it only once it is smaller than the screen */
+static int mask(const GeoPoly *p, const GeoVtx *v, const HdTex *t, float ext) {
+    static u8 e[2][96][3]; static s32 from[96][2]; const s32 w = v->w; int near = 0;
+    if (!t || !t->holes || (p->attr >> 16 & 31) < 31) return 0;
+    for (int k = 0; k < 4; k++) {
+        const GeoVtx *a = &v[k], *b = &v[(k + 1) & 3];
+        if (abs(a->x - b->x) > w / 128 && abs(a->y - b->y) > w / 96) return 0;         /* upright, and no other shape */
+        near |= abs(a->x) > w - w / 50 && (float)abs(a->x) < (float)w * ext / 128;
+    }
+    if (!near || (v[0].x > 0) == (v[2].x > 0) || abs(v[0].y - v[2].y) < w * 3 / 2) return 0;
+    for (int k = 0; k < 2; k++) {
+        if (along(p, v, t, k, 0, e[k], from) > 24) return 0;            /* the hole may just touch it */
+        for (int i = 0; i < 96; i++) if (off(e[k][i], e[0][0]) > 24) return 0;
+    }
+    return 1;
+}
+/* two pieces beside polygon i, right after it, that show nothing but the colours along its left and its right edge; solid: the one in its corner */
+static int wings(Geo *g, u32 i, float ext, int solid) {
     if (g->npoly + 2 > GEO_POLYS || g->nvtx + 8 > GEO_VERTS) return 0;
     const GeoVtx *v = &g->vtx[g->poly[i].first]; GeoVtx o[8]; int n = 0;
     for (int k = 0; k < 4 && n < 8; k++) {
@@ -162,7 +179,8 @@ static int wings(Geo *g, u32 i, float ext) {
     memmove(&g->poly[i + 3], &g->poly[i + 1], (g->npoly - i - 1) * sizeof *g->poly); memmove(&g->tex[i + 3], &g->tex[i + 1], (g->npoly - i - 1) * sizeof *g->tex);
     for (u32 k = 1; k < 3; k++) { g->poly[i + k] = g->poly[i]; g->poly[i + k].first = (u16)(g->nvtx + (k - 1) * 4); g->poly[i + k].wide = 2; g->tex[i + k] = g->tex[i]; }
     s32 one[2]; int some;
-    if (g->tex[i] && !edges_even(&g->poly[i], v, g->tex[i], one, &some)) {
+    if (solid) for (int k = 0; k < 8; k++) { const GeoVtx *c = &v[0], *f = &v[2]; o[k].s = c->s + (f->s > c->s ? 8 : -8); o[k].t = c->t + (f->t > c->t ? 8 : -8); }
+    else if (g->tex[i] && !edges_even(&g->poly[i], v, g->tex[i], one, &some)) {
         for (int k = 0; k < 8; k++) { if (some) o[k].s = one[0], o[k].t = one[1]; else o[k].r = o[k].g = o[k].b = 0; }
         for (u32 k = 1; k < 3 && !some; k++) { g->poly[i + k].tex = 0; g->tex[i + k] = 0; }
     }
@@ -240,8 +258,9 @@ void scene_sheets(Geo *g, float ext) {
         for (int k = 0; k < 4 && larger; k++) { const int e = v[k].x > 0; if (v[k].y < top[e]) top[e] = v[k].y; if (v[k].y > low[e]) low[e] = v[k].y; }
         const int l = low[0] > top[0], o = low[1] > top[1];
         if (!bad && l && o && p->n == 4 && goes_round(p, v, g->tex[i], ext)) { p->wide = 1; continue; }
+        if (!bad && p->n == 4 && mask(p, v, g->tex[i], ext)) { if (wings(g, i, ext, 1)) { p->wide = 1; i += 2; } continue; }
         if (bad || !(l || o) || !((view && l && o && p->n == 4) || (plain && even(g->tex[i])))) continue;
-        if (!(plain && even(g->tex[i]))) { if (wings(g, i, ext)) { p->wide = 1; i += 2; } continue; }
+        if (!(plain && even(g->tex[i]))) { if (wings(g, i, ext, 0)) { p->wide = 1; i += 2; } continue; }
         for (int k = 0; k < p->n; k++) if (larger) v[k].x = (s32)((float)(v[k].x > 0 ? w : -w) * (ext + 2) / 128); else if (abs(abs(v[k].x) - w) <= w / 50 + 1) v[k].x = (s32)((float)v[k].x * (ext + 2) / 128);
         p->wide = 1;
     }
