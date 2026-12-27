@@ -104,7 +104,6 @@ UNI(glUniform1f, MIX(a), GLfloat a) UNI(glUniform1i, MIX(a), GLint a) UNI(glUnif
 UNI(glUniform4i, MIX(a, b, d, e), GLint a, GLint b, GLint d, GLint e) UNI(glUniform2i, MIX(a, b), GLint a, GLint b) UNI(glUniform1fv, mix(v, (size_t)n * 4), GLsizei n, const GLfloat *v) UNI(glUniform2fv, mix(v, (size_t)n * 8), GLsizei n, const GLfloat *v) UNI(glUniform3fv, mix(v, (size_t)n * 12), GLsizei n, const GLfloat *v) UNI(glUniform4fv, mix(v, (size_t)n * 16), GLsizei n, const GLfloat *v)
 UNI(glUniform1iv, mix(v, (size_t)n * 4), GLsizei n, const GLint *v) UNI(glUniform4iv, mix(v, (size_t)n * 16), GLsizei n, const GLint *v) UNI(glUniform1ui, MIX(a), GLuint a) UNI(glUniform4ui, MIX(a, b, d, e), GLuint a, GLuint b, GLuint d, GLuint e) UNI(glUniform1uiv, mix(v, (size_t)n * 4), GLsizei n, const GLuint *v) UNI(glUniform4uiv, mix(v, (size_t)n * 16), GLsizei n, const GLuint *v) UNI(glUniformMatrix4fv, mix(v, (size_t)n * 64), GLsizei n, GLboolean t, const GLfloat *v)
 void glColorMaski(GLuint i, GLboolean a, GLboolean b, GLboolean d, GLboolean e) { c.states++; MIX(i, a); }
-void glColorMaski(GLuint i, GLboolean a, GLboolean b, GLboolean d, GLboolean e) { c.states++; MIX(i, a); }
 /* the rest: what sets a state is counted, and nothing else happens */
 #define ST(name, sum, ...) void name(__VA_ARGS__) { c.states++; sum; }
 #define NO(name, ...) void name(__VA_ARGS__) {}
