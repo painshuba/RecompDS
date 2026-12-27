@@ -305,6 +305,12 @@ static void plain_sides(const HdSnap *n, const HdRec (*rec)[SCREEN_W], int scree
     }
 }
 
+/* the colour a note is seen in, white or black where the light is all the way up or down */
+static u16 looks(const HdSnap *n, int e, int y, const HdRec *r) {
+    const HdLine *H = &n->line[e][y]; const int by = (r->fl & 1) && H->bldcnt >> r->id1 & 1 && H->ey > 15 ? H->effect : 0;
+    if (by > 1 || (H->mf > 15 && H->mb)) return (H->mf > 15 && H->mb ? H->mb == 1 : by == 2) ? 0x7FFF : 0;
+    return r->c1;
+}
 float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_H][2 * SIDE]) {
     const HdSide *S = n->beside[e];
     const HdRec (*rec)[SCREEN_W] = n->rec[e];
@@ -315,7 +321,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     for (int y = 0; y < 24; y++) for (int x = 0; x < 32; x++) {
         const HdRec *r = &rec[y * 8 + 4][x * 8 + 4];
         u16 v = r->pos3d || !three ? r->c1 : 0x8000;             /* a 3D layer with nothing in it counts for nothing */
-        one &= r->c1 == rec[4][4].c1 && r->id1 == rec[4][4].id1 && (r->fl | HD_SOLID3D) == (rec[4][4].fl | HD_SOLID3D);
+        one &= looks(n, e, y * 8 + 4, r) == looks(n, e, 4, &rec[4][4]);
         cut += mem[screen].small[y][x] != v; mem[screen].small[y][x] = v;
     }
     fresh |= cut > 460 && mem[screen].busy < 230;               /* more than half of it is new, and it was not so all the time: a pattern that scrolls is no cut */
