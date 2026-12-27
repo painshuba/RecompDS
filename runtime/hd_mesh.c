@@ -408,6 +408,39 @@ static void find_floor(const Geo *g, const HdSettings *set, Mesh *m) {
     }
 }
 
+/* Ground keeps the game's own shape: whoever walks there, and the shadow under him, is placed by it. Faces that look up and hang together are ground when
+ * they reach far, or simply end; the top of a tree goes on down its side. */
+static u32 lies[MAX_TRI];
+static u32 lying(u32 t) { while (lies[t] != t) t = lies[t] = lies[lies[t]]; return t; }
+static void keep_ground(const Geo *g, const u8 *use, u32 nt, u32 ne, const Mesh *m) {      /* use: 1 what stands still; 0 when the ground is wrapped round a cylinder */
+    static struct { float lo[3], hi[3]; int ends, on; } part[MAX_TRI];
+    const V3 up = {m->up[0], m->up[1], m->up[2]};
+    for (u32 t = 0; t < nt; t++) {
+        const GeoPoly *p = &g->poly[tri[t].poly]; const V3 a = pos[tri[t].v[0]];
+        lies[t] = (use ? use[tri[t].poly] == 1 : kind_of[p->mtx] == 2 && p->proj == m->main_proj) && dot3(tri[t].n, use ? up : unit3((V3){0, a.y - m->roll[0], a.z - m->roll[1]})) > .5f ? t : ~0u;
+    }
+    for (u32 e = 0; e < ne; e++) { const Edge *E = &edge[e]; if (E->n == 2 && lies[E->tri[0]] != ~0u && lies[E->tri[1]] != ~0u) lies[lying(E->tri[0])] = lying(E->tri[1]); }
+    for (u32 t = 0; t < nt; t++) if (lies[t] == t) { for (int k = 0; k < 3; k++) { part[t].lo[k] = 1e30f; part[t].hi[k] = -1e30f; } part[t].ends = part[t].on = 0; }
+    for (u32 t = 0; t < nt; t++) if (lies[t] != ~0u) {
+        u32 r = lying(t);
+        for (int c = 0; c < 3; c++) {
+            V3 p = pos[tri[t].v[c]]; p = sub3(p, mul3(up, dot3(p, up)));
+            const float at[3] = {p.x, p.y, p.z};
+            for (int k = 0; k < 3; k++) { part[r].lo[k] = fminf(part[r].lo[k], at[k]); part[r].hi[k] = fmaxf(part[r].hi[k], at[k]); }
+        }
+    }
+    for (u32 e = 0; e < ne; e++) {
+        const Edge *E = &edge[e]; const u32 a = lies[E->tri[0]], b = E->n == 2 ? lies[E->tri[1]] : ~0u;
+        if (E->n == 1 && a != ~0u) part[lying(E->tri[0])].ends++;
+        else if ((a == ~0u) != (b == ~0u) && E->n == 2) part[lying(E->tri[a == ~0u])].on++;
+    }
+    for (u32 e = 0; e < ne; e++) {
+        Edge *E = &edge[e]; if (E->n != 2 || lies[E->tri[0]] == ~0u || lies[E->tri[1]] == ~0u) continue;
+        const u32 r = lying(E->tri[0]); float x = part[r].hi[0] - part[r].lo[0], y = part[r].hi[1] - part[r].lo[1], z = part[r].hi[2] - part[r].lo[2];
+        if (x * x + y * y + z * z < 16 * m->body * m->body && part[r].ends <= part[r].on) continue;
+        for (int k = 0; k < 2; k++) tri[E->tri[k]].soft &= (u8)~(1 << E->side[k]);
+    }
+}
 static int casts_holes(const HdTex *t) { return t->cutout && (t->holes || t->lv[0]); }
 static int by_key(const void *a, const void *b) { u64 x = *(const u64 *)a, y = *(const u64 *)b; return (x > y) - (x < y); }
 
@@ -542,6 +575,7 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
         if (!flat[m->main_proj] && P[0] > 1e-6f && P[5] > 1e-6f) { m->wide_ = -P[11] / P[0]; m->high_ = -P[11] / P[5]; }
         scene_read(g, (const float (*)[3])pos, view[0], use, set, m);
         young = scene_young();
+        if (set->round) keep_ground(g, use, nt, ne, m);
         for (u32 i = 0; i < g->npoly; i++) if (use[i] > 1) level_[i] = use[i] == 2 ? 3 : 2;
         /* clouds and the sun's glare hang in the sky */
         if (m->sky > 0) for (u32 i = 0; i < g->npoly; i++) if (!use[i] && !flat[g->poly[i].proj]) {
@@ -552,6 +586,7 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
         }
     } else {
         m->fade = 1; m->body = 2.2f; m->up[1] = 1;
+        if (set->round) keep_ground(g, 0, nt, ne, m);
         young = set->shadows ? rolled(g, disp, flat, set, m) : 0;
     }
     memset(corner_n, 0, nt * 3 * sizeof *corner_n);
