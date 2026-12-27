@@ -79,9 +79,19 @@ static u32 shift_imm(Cpu *c, u32 kind, u32 n, u32 v, u32 *co, int *chg) {
 
 static void undef(Cpu *c, u32 pc, u32 w, Step *st) { st->next = dsr_undefined(c, pc, w); }
 
+/* is there such a place near this address at all? Two thousand bits answer that for nearly every instruction */
+static int marked(const Cpu *c, u32 key) {
+    static const WideSite *of; static u32 many; static u8 bit[256];
+    if (of != c->sites || many != c->nsites) {
+        memset(bit, 0, sizeof bit); of = c->sites; many = c->nsites;
+        for (u32 i = 0; i < many; i++) bit[of[i].key >> 4 & 255] |= (u8)(1 << (of[i].key >> 1 & 7));
+    }
+    return bit[key >> 4 & 255] >> (key >> 1 & 7) & 1;
+}
+
 /* a compare's left side, with the sides of a wide picture counted in where it is one of those */
 static u32 beside(Cpu *c, u32 key, u32 w, u32 a, u32 *b, int sum) {
-    for (u32 i = 0; i < c->nsites; i++) {
+    if (marked(c, key)) for (u32 i = 0; i < c->nsites; i++) {
         const WideSite *s = &c->sites[i];
         if (s->key != key || s->w != w || s->side == 4 || s->side == 6 || (sum && s->side > 1)) continue;
         if (s->side == 5) return c->beside ? a + (u32)s->shift : a;
@@ -95,13 +105,13 @@ static u32 beside(Cpu *c, u32 key, u32 w, u32 a, u32 *b, int sum) {
 
 /* what a number that says how far a loop goes is more in a wide picture */
 static u32 further(const Cpu *c, u32 key, u32 w) {
-    if (c->beside) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side == 4 && c->sites[i].key == key && c->sites[i].w == w) return (u32)c->sites[i].shift;
+    if (c->beside && marked(c, key)) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side == 4 && c->sites[i].key == key && c->sites[i].w == w) return (u32)c->sites[i].shift;
     return 0;
 }
 
 /* one side of a box about the camera, taken from its place or added to it: longer in a wide picture */
 static u32 limit(const Cpu *c, u32 key, u32 w, u32 b) {
-    if (c->beside) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side == 6 && c->sites[i].key == key && c->sites[i].w == w) return b + (u32)((s64)(s32)b * (s32)c->beside >> c->sites[i].shift);
+    if (c->beside && marked(c, key)) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side == 6 && c->sites[i].key == key && c->sites[i].w == w) return b + (u32)((s64)(s32)b * (s32)c->beside >> c->sites[i].shift);
     return b;
 }
 
