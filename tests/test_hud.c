@@ -68,7 +68,7 @@ static int picture(int scroll, int shown) {
     HiresImage im[2];
     io16(0x18, (u16)scroll); io16(2, 0); { u32 d = 0x11010 | 0x400 | (shown ? 0x200 : 0); memcpy(&s->io[0][0], &d, 4); }
     half(s->oam, 0, shown ? 12 : 0x200); half(s->oam, 2, 16); half(s->oam, 4, 1);
-    due += 16715114; hires_time(h, due); hires_remaster(s, 1); nds_run_frame(s);
+    due += 16715114; hires_time(h, due); hires_remaster(s, 1); hires_all(h); nds_run_frame(s);
     hires_draw(h, due, &o, im);
     if (im[0].gpu != 2) return 0;
     HiresPaint q = {.screen = 0, .remastered = 1, .scale = 4, .size = 4, .fit = 1, .strength = 1, .w = 1366, .h = 768, .out = px, .stride = 1366};
