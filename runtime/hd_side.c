@@ -88,7 +88,7 @@ static int strips(const HdSide *S, const HdRec (*rec)[SCREEN_W], int bg, Lay *L,
     int n = 0, tried = 0;
     memset(rows, 0, SCREEN_H);
     for (int i = 0; i < SCREEN_H; i += 4) {     /* some lines in each picture, until it is known */
-        const int y = (i + (int)(frame & 3)) % SCREEN_H;
+        const int y = (i + (int)(frame % SCREEN_H * 37)) % SCREEN_H;        /* and from another one on in each */
         if (!strip_row(&S[y], rec[y], bg)) continue;
         if (L->period && repeats(rec[y], bg, L->period)) { n = 1; break; }
         if (tried++ >= (fresh ? 24 : 3)) continue;
