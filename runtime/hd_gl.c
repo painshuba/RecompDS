@@ -1102,7 +1102,7 @@ int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) 
         pic[screen].stretch = 0; pic[screen].at = n->frame; pic[screen].mid = n->mid;         /* the picture keeps its shape, always */
     }
     /* stretched, its edges are the display's already */
-    int news = notes(n, e, S, pic[screen].beside, ex > 128 ? (int)((ex - 128 < SIDE ? ex - 128 : SIDE) * (1 - pic[screen].stretch)) : 0);
+    int news = notes(n, e, S, pic[screen].beside, ex > 128 && !side_home[screen] ? (int)((ex - 128 < SIDE ? ex - 128 : SIDE) * (1 - pic[screen].stretch)) : 0);
     /* a screen where nothing has changed keeps its picture */
     if (!news && pic[screen].there && pic[screen].e == e && pic[screen].layer == (t3 ? layers : 0) && pic[screen].ex == ex && pic[screen].soft2 == S->smooth2d && pic[screen].three == (t3 != 0)) { clock_out(); return 1; }
     pic[screen].there = 1; pic[screen].e = e; pic[screen].layer = t3 ? layers : 0; pic[screen].ex = ex; pic[screen].soft2 = S->smooth2d; pic[screen].three = t3 != 0;

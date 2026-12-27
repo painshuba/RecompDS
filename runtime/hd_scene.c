@@ -153,7 +153,7 @@ static int wings(Geo *g, u32 i, float ext) {
     }
     if (n != 8) return 0;
     memmove(&g->poly[i + 3], &g->poly[i + 1], (g->npoly - i - 1) * sizeof *g->poly); memmove(&g->tex[i + 3], &g->tex[i + 1], (g->npoly - i - 1) * sizeof *g->tex);
-    for (u32 k = 1; k < 3; k++) { g->poly[i + k] = g->poly[i]; g->poly[i + k].first = (u16)(g->nvtx + (k - 1) * 4); g->poly[i + k].wide = 1; g->tex[i + k] = g->tex[i]; }
+    for (u32 k = 1; k < 3; k++) { g->poly[i + k] = g->poly[i]; g->poly[i + k].first = (u16)(g->nvtx + (k - 1) * 4); g->poly[i + k].wide = 2; g->tex[i + k] = g->tex[i]; }
     s32 one[2]; int some;
     if (g->tex[i] && !edges_even(&g->poly[i], v, g->tex[i], one, &some)) {
         for (int k = 0; k < 8; k++) { if (some) o[k].s = one[0], o[k].t = one[1]; else o[k].r = o[k].g = o[k].b = 0; }

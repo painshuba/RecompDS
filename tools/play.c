@@ -309,20 +309,22 @@ int main(int argc, char **argv) {
             for (int i = 0; i < 128; i++) { u16 q[3]; memcpy(q, s->oam + x * 0x400 + i * 8, 6); if ((q[0] & 0x300) == 0x200 || q[0] >> 14 == 3) continue; int X = q[1] & 511; printf("  %d: %d %d, %d, tile %x mode %d prio %d\n", i, X >= 304 ? X - 512 : X, q[0] & 255, ow[q[0] >> 14][q[1] >> 14], q[2] & 1023, q[0] >> 10 & 3, q[2] >> 10 & 3); }
         }
         else if (sscanf(l, "hudlog %d", &x) == 1) {         /* N frames: each time a piece that can be seen changes its place, and how many go */
-            static HudPiece old[HUD_PIECES]; int n0 = 0, most = 0, jumps = 0, go = -1;
+            static HudPiece old[HUD_PIECES]; int n0 = 0, most = 0, jumps = 0, go = -1, home = -1;
             for (int f = 0; f < x; f++) {
                 step(); draw(due);
                 int now = 0, twice = 0;
                 for (int i = 0; i < hud_count; i++) { const HudPiece *p = &hud_last[i]; now += p->to != 0;
                     for (int k = 0; k < n0; k++) if (old[k].kind == p->kind && abs(old[k].x - p->x) < 9 && abs(old[k].y - p->y) < 9) { if (old[k].to == p->to) { twice = 0; break; } twice = 1 + i; }
                     if (twice) { printf("  @%u JUMP %d %d, %d x %d, %08x: %d, dark %d closed %d\n", s->frame, p->x, p->y, p->w, p->h, p->kind, p->to, hud_scene.dark, hud_scene.closed); jumps++; twice = 0; } }
+                if (now && go > 0 && home >= 0 && side_home[0] != home) { printf("  @%u JUMP of all: the sides are %s\n", s->frame, side_home[0] ? "plain" : "open"); jumps++; }
+                home = side_home[0];
                 if (now != go) { printf("  @%u %d of %d go, dark %d world %d closed %d\n", s->frame, now, hud_count, hud_scene.dark, hud_scene.world, hud_scene.closed); go = now; }
                 memcpy(old, hud_last, (size_t)(n0 = hud_count) * sizeof *old); if (now > most) most = now;
             }
             printf("  hudlog: %d jumps, at most %d go\n", jumps, most);
         }
         else if (!strncmp(l, "hud", 3)) {                   /* the upper screen's pieces and where each goes */
-            printf("  hud: @%u dark %d world %d moves %d closed %d\n", hud_scene.frame, hud_scene.dark, hud_scene.world, hud_scene.moves, hud_scene.closed);
+            printf("  hud: @%u dark %d world %d moves %d closed %d%s\n", hud_scene.frame, hud_scene.dark, hud_scene.world, hud_scene.moves, hud_scene.closed, side_home[0] ? ": all stay, the sides are plain" : "");
             for (int i = 0; i < hud_count; i++) printf("  %d %d, %d x %d, %08x: %s\n", hud_last[i].x, hud_last[i].y, hud_last[i].w, hud_last[i].h, hud_last[i].kind, hud_last[i].to < 0 ? "left" : hud_last[i].to ? "right" : "stays");
         }
         else if (sscanf(l, "polys %d", &x) == 1) {          /* 3D shapes that lie to the right or left of the DS's screen, or just inside, by where they are in its pixels */

@@ -134,7 +134,7 @@ static int framed_edge(int streaks, int *one) {
     scene_sheets(&g, 171);
     const GeoVtx *v = &g.vtx[g.poly[3].first]; *one = 1;
     for (int k = 1; k < 4; k++) *one &= v[k].t == v[0].t;
-    return g.npoly == 11 && g.tex[2] && g.tex[3];
+    return g.npoly == 11 && g.tex[2] && g.tex[3] && g.poly[2].wide == 2 && g.poly[3].wide == 2;
 }
 /* a disc of strips before everything, r of the screen's half width: does any of it reach further than it did? */
 /* a black sheet with a hole in it, over the DS's screen alone or far beyond: is it there at the display's edges? The lines of both sides on which it is */
@@ -250,6 +250,14 @@ int main(void) {
     int off_ = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) off_ += out[y][x].c1 != (y < 40 ? 0x7C1F : 0x1234); CHECK(!off_, "the even edge of a picture goes on: %d are other", off_);
     /* one colour everywhere, with the 3D on and nothing in it, after a page with black sides: between two scenes the sides have that colour, too */
     scene(); show(screenful, 0, 0, 0, 0, 0); show(0, 0, 0, 0, 0, 1); { int c = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) c += out[y][x].c1 != 0x1111; CHECK(!c, "a picture of one colour has other sides: %d", c); }
+    /* a HUD before a page with plain sides: it stays where the DS has it, and does not jump when the sides open while it is there */
+    { static HdHud u; const int cut[3] = {1, 0, 0}; int is[3];
+      for (int i = 0; i < 3; i++) {
+          if (cut[i]) { scene(); show(0, 0, 0, 0, 0, 0); now += 100; }
+          for (int f = 0; f < 60; f++) { show(i ? 0 : screenful, i ? dots : 0, 0, 0, i ? f : 0, 0); memset(u.on, i < 2, sizeof u.on); now++; HdSnap n = {.frame = now, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}, .hud = &u}; side_read(&n, 0, 0, 0, out); }
+          is[i] = side_home[0];
+      }
+      CHECK(is[0] && !is[2], "a HUD before plain sides, open ones, and open ones after it was away: %d %d %d", is[0], is[1], is[2]); }
     /* bars above and below made of sprites */
     scene(); show(0, dots, 0, 0, 0, 0); now++;
     for (int y = 0; y < SCREEN_H; y++) if (y < 16 || y > 175) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){y > 4 && y < 12 && x > 60 && x < 190 && x % 7 < 4 ? 0x7FFF : 0, 0, 4, 5, 3, 0};

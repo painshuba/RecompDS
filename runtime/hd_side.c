@@ -12,10 +12,11 @@
 typedef struct {
     u16 cnt; s16 at, down, way; u8 seen, moved, still, slid /* 1, and 3 when sideways */, brim, slant, goes, fills, last, ok[2], turn[2], period; u8 start, begins;     /* goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise; period: a strip of it repeats after so many columns; begins: the scene began at the left end of its map, at column start, and has not been further left */
 } Lay;
-static struct { u32 frame; int known, shut, turn, engine, young, busy, uneven, old; float to; u16 paint[2]; u8 pturn[2]; u16 small[24][32]; } mem[2];
+static struct { u32 frame; int known, shut, turn, engine, young, busy, uneven, old, box; float to; u16 paint[2]; u8 pturn[2]; u16 small[24][32]; } mem[2];
 static u32 drifts[16]; static int ndrifts;      /* layers that were seen drifting: engine, number and BGxCNT; they are known when they come again */
 #define GOES (1u << 30)         /* on and on, so that it must fit itself where its map begins again */
 u8 side_sheet[2][2][SCREEN_H];
+u8 side_home[2];                                /* the HUD is left where the DS has it: beside it is nothing but black or a colour */
 float hd_side_to[2];                             /* how far each screen's sides are plain, 0 to 1, for tools */
 static Lay lays[2][4];          /* by engine: a game that swaps its screens takes its layers along */
 
@@ -588,6 +589,12 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     plain_sides(n, rec, screen, fresh, out);
     /* nothing but one colour, between two scenes: so are the sides */
     if (one && !(n->has3d && n->geo && n->geo->npoly)) for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) out[y][x] = rec[y][x < SIDE ? 4 : 251];
+    /* plain sides are no place for a HUD: it stays at the DS's own corners. That is settled while none of it can be seen, or with a cut to another scene, and then holds */
+    int there = 0, box = 0; const int three_ = n->has3d && n->geo && n->geo->npoly;
+    for (u32 i = 0; three_ && i < n->geo->npoly; i++) box |= n->geo->poly[i].wide == 2 && !n->geo->poly[i].hidden;           /* a frame in 3D that has such sides: it comes and goes with a cut */
+    for (int y = 0; n->hud && y < SCREEN_H; y++) there |= n->hud->on[y] == e + 1;
+    if (!there || cut_ || box != mem[screen].box || (one && !three_)) side_home[screen] = (u8)(mem[screen].shut || box);
+    mem[screen].box = box;
     mem[screen].known = 1; mem[screen].frame = n->frame; mem[screen].engine = e;
     return hd_side_to[screen] = mem[screen].to;
 }

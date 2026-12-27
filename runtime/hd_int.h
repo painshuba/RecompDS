@@ -34,7 +34,7 @@ typedef struct HdTex {
 #define GEO_PROJ 32
 #define GEO_MTX 2048
 typedef struct { s32 x, y, z, w, s, t; u8 r, g, b, pad; } GeoVtx;       /* clip space, before anything is cut off */
-typedef struct { u32 attr, tex, pltt, viewport; u16 first, mtx; u8 n, proj, hidden, wide; } GeoPoly;       /* wide: scene_sheets took it to the edges of the display */
+typedef struct { u32 attr, tex, pltt, viewport; u16 first, mtx; u8 n, proj, hidden, wide; } GeoPoly;       /* wide: scene_sheets took it to the edges of the display; 2: a plain piece beside a picture */
 typedef struct {
     u32 npoly, nvtx, nproj, nmtx, swap;
     GeoPoly poly[GEO_POLYS];
@@ -107,6 +107,7 @@ void mesh_build(const Geo *g, u32 disp3dcnt, const HdSettings *set, Mesh *m);
 
 /* hd_side.c: what a screen shows beside the DS's own columns. three: whether its 3D goes on there, bit 0 as it has been, bit 1 in this picture. Fills the notes for them (left, right), and
  * gives how far they are plain, for want of anything to show there: 0 not at all, 1 up to the DS's screen. */
+extern u8 side_home[2];                 /* by screen: its sides are plain, and the HUD stays where the DS has it */
 extern u8 side_sheet[2][2][SCREEN_H];       /* by screen, side and line: where a picture made of polygons, without a view, reaches the screen's edge */
 float side_read(const HdSnap *n, int engine, int screen, int three, HdRec out[SCREEN_H][2 * SIDE]);
 
