@@ -5,7 +5,9 @@
  * most of what is seen stands still: the motion that most of the scene agrees on is the camera's. With it the sun, and the grid of its shadow map, stay
  * with the world. When nothing agrees, shadows fade out rather than swing about. */
 #include <math.h>
+#include <stddef.h>
 #include "hd_int.h"
+#include "learnt.h"
 
 static int even(HdTex *t) {
     if (!t) return 1;
@@ -318,11 +320,31 @@ static float step_ = 1;                 /* pictures may come at 20 or at 120 a s
 void scene_step(float f) { step_ = f < .1f ? .1f : f > 4 ? 4 : f; }
 
 void scene_forget(void) { memset(seen, 0, sizeof seen); keep_forget(0); keep_forget(1); }
+static u32 used_[2], ids;
+/* So many of the things in a scene go with a state, first those that the last picture had. */
+#define THINGS_KEPT 768
+void scene_learnt(Learnt *L) {
+    if (L->way == LEARNT_FORGET) scene_forget();
+    learnt(L, &now_, sizeof now_); learnt(L, &k_, sizeof k_); learnt(L, used_, sizeof used_); learnt(L, &ids, sizeof ids);
+    for (int k = 0; k < 2; k++) {
+        struct Seen *S = &seen[k]; static const Thing none; u32 n = 0, at = 0;
+        const size_t rest = sizeof *S - offsetof(struct Seen, nthing); const u32 many = S->nthing;
+        if (L->way == LEARNT_WRITE && many > THINGS_KEPT) S->nthing = THINGS_KEPT;
+        learnt(L, &S->nthing, rest);
+        if (L->way == LEARNT_WRITE) S->nthing = many;
+        for (int old = 0; old < 2 && L->way == LEARNT_WRITE; old++) for (u32 i = 0; i < many && n < THINGS_KEPT; i++) if ((now_ != S->thing[i].seen) == old) { learnt(L, &S->thing[i], sizeof *S->thing); n++; }
+        for (; n < THINGS_KEPT; n++) { if (L->way == LEARNT_WRITE) { Thing t = none; learnt(L, &t, sizeof t); } else { Thing t; learnt(L, L->way == LEARNT_COUNT ? &t : &S->thing[n], sizeof t); } }
+        if (L->way != LEARNT_READ) continue;
+        int ok = S->nthing <= THINGS_KEPT && learnt_ok(&S->up_age, 1, 1e6f) && learnt_ok(S->cam.r, 9, 1e3f) && learnt_ok(S->cam.t, 3, 1e7f) && learnt_ok(&S->walls, 1, 1e3f) && learnt_ok(S->up_w, 6, 2) && learnt_ok(&S->fade, 4, 1e6f) && learnt_ok(&S->body, 3, 1e9f);
+        for (at = 0; ok && at < S->nthing; at++) { const Thing *t = &S->thing[at]; ok = learnt_ok(t->w.r, 9, 1e3f) && learnt_ok(t->w.t, 3, 1e7f) && learnt_ok(&t->age, 1, 1e9f) && learnt_ok(&t->size, 1, 1e7f); }
+        if (!ok) memset(S, 0, sizeof *S), used_[k] = 0;
+    }
+    for (int k = 0; k < 2; k++) keep_learnt(L, k);
+}
 void scene_view(int k) {                /* one for each screen; what one had long ago is of another place */
-    static u32 used[2];
     C = &seen[k & 1]; which_ = k & 1;
-    if (now_ - used[k & 1] > 40 || !used[k & 1]) { memset(C, 0, sizeof *C); C->first = 1; keep_forget(k); }
-    used[k & 1] = now_;
+    if (now_ - used_[k & 1] > 40 || !used_[k & 1]) { memset(C, 0, sizeof *C); C->first = 1; keep_forget(k); }
+    used_[k & 1] = now_;
 }
 
 typedef struct { Pose a; u32 sig, n; float size; s32 thing; u8 still, more; float age; u32 id; } Part;       /* what one matrix placed in this picture */
@@ -404,7 +426,6 @@ anew:
     }
     for (u32 i = 0; i < np; i++) if (part[i].n) {
         Thing *t = part[i].thing >= 0 ? &C->thing[part[i].thing] : 0;
-        static u32 ids;
         if (t && ok) {      /* it looks like that one, but nothing goes so far at once: that one was left out, and this one is new. Else it, and its shadow with it, would be gone from there */
             const Pose w = then(&part[i].a, &back); const float d[3] = {t->w.t[0] - w.t[0], t->w.t[1] - w.t[1], t->w.t[2] - w.t[2]}, far = 2 * fmaxf(part[i].size, C->body);
             if (dot(d, d) > far * far) t = 0, part[i].thing = -1;

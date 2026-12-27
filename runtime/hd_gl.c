@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <time.h>
 #include "hd_int.h"
+#include "learnt.h"
 #include "hd_gles.h"
 
 static EGLDisplay dpy;
@@ -943,6 +944,7 @@ static int engine_of(const HdSnap *n, int screen, int *is3d) {
 /* Whether a screen's 3D goes on at its sides: not where it does not reach the edge itself (a level drawn in 2D with figures in 3D, a small window). What
  * lies before it does not matter: a menu that opens must not change the picture round it. */
 static struct { u32 at, since; int wide, known, now; } was[2];
+void hdgl_learnt(Learnt *L) { for (int k = 0; k < 2; k++) { learnt_frame(L, &was[k].at); learnt_frame(L, &was[k].since); learnt(L, &was[k].wide, sizeof was[k].wide); learnt(L, &was[k].known, sizeof was[k].known); learnt(L, &was[k].now, sizeof was[k].now); } }
 static int sides(const HdSnap *n, int e, int screen, int is3d, float ex) {
     if (was[screen].known && n->frame == was[screen].at) return was[screen].wide;
     int flat = 0;

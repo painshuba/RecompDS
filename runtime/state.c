@@ -6,6 +6,7 @@
 #include <string.h>
 #include "nds.h"
 #include "state.h"
+#include "learnt.h"
 
 #define STATE_VERSION 1u                /* raise it when a struct changes its meaning but not its size */
 
@@ -57,10 +58,10 @@ static u32 game_of(Nds *s) { u32 v = 0; if (s->rom_size >= 0x160) memcpy(&v, s->
 u32 state_size(Nds *s) {
     Seg g[32]; u32 l;
     int n = segments(s, g);
-    return (u32)sizeof(Head) + total(g, n, &l) + (s->save.ready ? s->save.size : 0);
+    return (u32)sizeof(Head) + total(g, n, &l) + (s->save.ready ? s->save.size : 0) + learnt_size();
 }
 
-u32 state_write(Nds *s, u8 *out) {
+static u32 put(Nds *s, u8 *out, int wait) {
     Seg g[32];
     int n = segments(s, g);
     Save *v = &s->save;
@@ -69,15 +70,17 @@ u32 state_write(Nds *s, u8 *out) {
     memcpy(h.magic, "TwinStat", 8);
     h.version = STATE_VERSION;
     total(g, n, &h.layout);
-    h.len = state_size(s); h.game = game_of(s);
+    h.len = state_size(s) - learnt_size(); h.game = game_of(s);
     h.save_ready = v->ready != 0; h.save_size = v->ready ? v->size : 0;
     h.save_type = v->type; h.save_guessed = v->guessed; h.save_ir = v->ir; h.save_sniff = v->sniff;
     u8 *p = out;
     memcpy(p, &h, sizeof h); p += sizeof h;
     for (int i = 0; i < n; i++) { memcpy(p, g[i].p, g[i].n); p += g[i].n; }
     if (h.save_size) memcpy(p, v->mem, h.save_size);
-    return h.len;
+    learnt_write(s, out + h.len, wait);                         /* behind the machine, and no part of it: older states end here */
+    return h.len + learnt_size();
 }
+u32 state_write(Nds *s, u8 *out) { return put(s, out, 1); }
 
 int state_read(Nds *s, const u8 *in, u32 len, int keep_save) {
     Seg g[32];
@@ -87,8 +90,8 @@ int state_read(Nds *s, const u8 *in, u32 len, int keep_save) {
     if (len < sizeof h) return -1;
     memcpy(&h, in, sizeof h);
     u32 body = total(g, n, &layout);
-    if (memcmp(h.magic, "TwinStat", 8) || h.version != STATE_VERSION || h.layout != layout || h.len != len ||
-        h.save_size > 0x1000000 || h.save_type < 0 || h.save_type >= SAVE_TYPES || (u64)sizeof h + body + h.save_size != len) return -1;
+    if (memcmp(h.magic, "TwinStat", 8) || h.version != STATE_VERSION || h.layout != layout || h.len > len ||
+        h.save_size > 0x1000000 || h.save_type < 0 || h.save_type >= SAVE_TYPES || (u64)sizeof h + body + h.save_size != h.len) return -1;
     if (h.game != game_of(s)) return -2;
     Save *v = &s->save;
     u8 *mem = 0;
@@ -111,6 +114,7 @@ int state_read(Nds *s, const u8 *in, u32 len, int keep_save) {
     s->sound.ring_head = s->sound.ring_count = 0;
     nds_remap(s);
     dsr_flush_cache(&s->arm9); dsr_flush_cache(&s->arm7);
+    learnt_read(s, len > h.len ? in + h.len : 0, len - h.len);
     return 0;
 }
 
@@ -157,7 +161,7 @@ void rewind_push(Rewind *r, Nds *s) {
         if (!r->cap) { free(r->now); free(r->next); r->now = r->next = 0; r->len = 0; return; }
     }
     r->len = len;
-    state_write(s, r->next);
+    put(s, r->next, 0);
     if (r->have) {
         u32 n = 0, blocks = pad / BLOCK;
         for (u32 b = 0; b < blocks; b++) n += memcmp(r->now + b * BLOCK, r->next + b * BLOCK, BLOCK) != 0;

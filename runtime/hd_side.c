@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "hd_int.h"
+#include "learnt.h"
 
 typedef struct {
     u16 cnt; s16 at, down, way; u8 seen, moved, still, slid /* 1, and 3 when sideways */, glide, brim, slant, goes, fills, last, ok[2], turn[2], calm[2], period, old, begins; s32 pos, start;     /* glide: for how many pictures on end it went sideways a little; goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise; calm: for how many it has been so; period: a strip of it repeats after so many columns; begins: the scene began at the left end of its map, at column start, and has not been further left; old: what lies beyond that side was not written with the rest */
@@ -20,6 +21,7 @@ u8 side_sheet[2][2][SCREEN_H];
 u8 side_home[2];                                /* the HUD is left where the DS has it: beside it is nothing but black or a colour */
 float hd_side_to[2];                             /* how far each screen's sides are plain, 0 to 1, for tools */
 u8 hd_side_why[2];                              /* and what speaks for it: 1 old things in the map, 2 lines that do not go on, 4 nothing there, 8 a frame before the 3D; 16: a world in 3D is seen at both edges; 32: no 3D beside it; 64: a layer is a box */
+u32 hd_cuts[2];                                 /* how many cuts each screen had, for tools */
 u8 hd_three_why[2];                             /* why the 3D does not go on: 1 there is none, 2 it does not reach the edges, 4 a sheet lies over it, 8 its shapes end at both edges */
 static Lay lays[2][4];          /* by engine: a game that swaps its screens takes its layers along */
 
@@ -392,12 +394,34 @@ static int scrolls(const HdSide *D, const Lay *l) {
     }
     return moved != 0;
 }
+static u8 begin[2][4][SCREEN_H], crossed[2][2][SCREEN_H + 1]; static int left[2][2];
+
+void side_learnt(Learnt *L) {
+    const int back = L->way >= LEARNT_READ;
+    if (L->way != LEARNT_FORGET) { learnt(L, drifts, sizeof drifts); learnt(L, &ndrifts, sizeof ndrifts); learnt(L, fills, sizeof fills); learnt(L, &nfills, sizeof nfills); }          /* these hold for the whole game */
+    learnt(L, lays, sizeof lays); learnt(L, begin, sizeof begin); learnt(L, crossed, sizeof crossed); learnt(L, left, sizeof left);
+    learnt(L, side_home, sizeof side_home); learnt(L, hd_side_to, sizeof hd_side_to);
+    for (int k = 0; k < 2; k++) {
+        learnt_frame(L, &mem[k].frame); u32 f = mem[k].frame; learnt(L, &mem[k], sizeof mem[k]);
+        if (back) { mem[k].frame = f; mem[k].engine &= 1; if (!(mem[k].to >= 0 && mem[k].to <= 1)) mem[k].to = 0; if (!(hd_side_to[k] >= 0 && hd_side_to[k] <= 1)) hd_side_to[k] = 0; side_home[k] = side_home[k] != 0; }
+        for (int bg = 0; bg < 4; bg++) {
+            learnt(L, tiles[k][bg].v, sizeof tiles[k][bg].v); for (int c = 0; c < 64; c++) learnt_frame(L, &tiles[k][bg].at[c]);
+            if (back && (lays[k][bg].period < 5 || lays[k][bg].period > 64)) lays[k][bg].period = 0;
+        }
+        for (int w = 0; w < 2; w++) {
+            Win *W = &wins[k][w]; learnt_frame(L, &W->frame); f = W->frame; learnt(L, W, sizeof *W);
+            if (back) { W->frame = f; if (!learnt_ok(W->x[0], 2 * SCREEN_H, FAR) || !learnt_ok(W->v, 2, 1e4f) || !learnt_ok(&W->cx, 4, 1e4f)) W->known = 0, W->cx = 128; }
+        }
+        if (back) for (int i = 0; i < 2; i++) if (left[k][i] < 0 || left[k][i] > SIDE + 4) left[k][i] = 0;
+    }
+}
 float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_H][2 * SIDE]) {
     const HdSide *S = n->beside[e];
     const HdRec (*rec)[SCREEN_W] = n->rec[e];
     static u16 flat[4][2][SCREEN_H];            /* lines of a layer that does not go on, but is plain at the edge: that colour does */
     for (int w = 0; w < 2; w++) edges(S, n->frame, w, &wins[e][w]);
-    if (!S[0].on || !S[SCREEN_H - 1].on) { mem[screen].known = 0; memset(out, 0, sizeof(HdRec) * SCREEN_H * 2 * SIDE); return 0; }
+    if (!S[0].on || !S[SCREEN_H - 1].on) {           /* not noted, as in the first picture of all: that says nothing about the scene */
+        memset(out, 0, sizeof(HdRec) * SCREEN_H * 2 * SIDE); return 0; }
     int cut = 0, one = 1, fresh = !mem[screen].known || mem[screen].engine != e || n->frame - mem[screen].frame > 30;
     for (int y = 0; y < 24; y++) for (int x = 0; x < 32; x++) {
         const HdRec *r = &rec[y * 8 + 4][x * 8 + 4];
@@ -408,13 +432,13 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     }
     fresh |= cut > 460 && mem[screen].busy < 230 && !scrolls(&S[96], lays[e]);               /* more than half of it is new, and it was not so all the time: a pattern that scrolls is no cut */
     mem[screen].busy = (mem[screen].busy * 3 + cut) / 4;
-    const int cut_ = fresh;
+    const int cut_ = fresh; hd_cuts[screen] += (u32)cut_;
     if (fresh) for (int bg = 0; bg < 4; bg++) lays[e][bg].slid = 0;
     if (fresh) mem[screen].young = 20;          /* a new scene comes together over some pictures */
     else if (mem[screen].young) { mem[screen].young--; fresh = 1; }
     memset(flat, 0, sizeof flat);
     static u8 strip[4][SCREEN_H]; memset(strip, 0, sizeof strip);
-    static u8 begin[2][4][SCREEN_H];            /* by engine: lines of a level's ground at its beginning; they stay when a gap comes into sight at the other side */
+    /* begin: by engine: lines of a level's ground at its beginning; they stay when a gap comes into sight at the other side */
     int rim[4][2]; memset(rim, -1, sizeof rim);
     int written_now = 0, page = 0;
     int boxes = 0, before = 0;                  /* the layers in front of the 3D */
@@ -532,8 +556,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         comb = by[odd] >= 40 && by[!odd] < 3 && bare < 4;
         if (comb) for (int y = !odd; y < SCREEN_H; y += 2) lined[y] = 0;
     }
-    /* where a sprite lay across the edge before the tint: what is left of it beside the screen lies before it, too. Games stop it there, just out of sight: it goes on, left columns further by now */
-    static u8 crossed[2][2][SCREEN_H + 1]; static int left[2][2];
+    /* where a sprite lay across the edge before the tint (crossed): what is left of it beside the screen lies before it, too. Games stop it there, just out of sight: it goes on, left columns further by now */
     if (!comb) memset(crossed[screen], 0, sizeof crossed[screen]), left[screen][0] = left[screen][1] = 0;
     else for (int k = 0; k < 2; k++) {
         int now = 0, was = 0;

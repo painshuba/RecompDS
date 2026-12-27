@@ -19,6 +19,7 @@
 #define Geo HdGeo              /* the scene as hd_mesh.c takes it; the lists here have it by polygon */
 #include "hd_int.h"
 #include "hd_hud.h"
+#include "learnt.h"
 #undef Geo
 
 extern u8 *vram_texslot[4], *vram_texpal[8];
@@ -48,6 +49,7 @@ typedef struct {
 
 typedef struct {
     u32 frame;          /* 0: empty */
+    u32 loads;          /* learnt_: since which load */
     s64 time;
     u32 geo;            /* the 3D layer's polygon list */
     int has3d;
@@ -101,7 +103,7 @@ struct Hires {
     u32 rd_frame, rd_geo;           /* what hires_draw reads now: that frame, and lists from rd_geo to rd_geo + 1; 0: nothing */
     /* the machine's thread only */
     Shot *cur; Geo *build;
-    u32 cur_frame, build_seq, ver;
+    u32 cur_frame, build_seq, ver, loads, before, held;     /* loads: as learnt_ had it; before: lists up to here are of the time before a state was loaded, held: frames kept back since */
     int building;
     s64 due;
     u32 texver[TEXPG], palver[PALPG];
@@ -137,6 +139,53 @@ struct Hires {
     atomic_int hd;                  /* the remastered picture: 0 not tried, 1 works, -1 does not */
     HdGeo *hg; u32 hg_list, hg_frame; double hd_at, hd_next; int hd_side, hd_there[2]; double hd_ms;     /* the scene put together last; when it was; the screen it was on */
 };
+
+/* ---- what was learnt, and save states (learnt.h) ----------------------------------------------- */
+#define LEARNT_VERSION 1u               /* raise it when something in it changes its meaning but not its size */
+typedef struct { char magic[8]; u32 version, layout, len, sum, machine; } LearntHead;    /* machine: how much of it is the machine's thread's */
+/* mu: held while a picture is made. drawn: the last picture's frame; loads: how many states were loaded; got: the drawing thread's part of the last one, until the first picture after it */
+static struct { pthread_mutex_t mu; u32 drawn, loads, size[2], layout; u8 *got, *last; int fresh, waits, had; } learnt_ = {.mu = PTHREAD_MUTEX_INITIALIZER, .fresh = 1};
+static void learnt_all(Learnt *L, int part) { if (!part) { hud_learnt(L); gpu2d_learnt(L); } else { side_learnt(L); hdgl_learnt(L); mesh_learnt(L); scene_learnt(L); } }
+u32 learnt_size(void) {
+    if (!learnt_.size[0]) { learnt_.layout = 2166136261u; for (int k = 0; k < 2; k++) { Learnt L = {.layout = learnt_.layout, .way = LEARNT_COUNT}; learnt_all(&L, k); learnt_.size[k] = L.n; learnt_.layout = L.layout; } }
+    return (u32)sizeof(LearntHead) + learnt_.size[0] + learnt_.size[1];
+}
+static u32 sum_of(const u8 *p, u32 n) { u32 h = 2166136261u; for (; n >= 4; n -= 4, p += 4) { u32 v; memcpy(&v, p, 4); h = (h ^ v) * 16777619u; h ^= h >> 15; } while (n--) h = (h ^ *p++) * 16777619u; return h; }
+void learnt_write(Nds *s, u8 *out, int wait) {
+    const u32 all = learnt_size(), a = learnt_.size[0], b = learnt_.size[1];
+    LearntHead Z = {"TwinSeen", LEARNT_VERSION, learnt_.layout, a + b, 0, a};
+    u8 *p = out + sizeof Z;
+    Learnt L = {.at = p, .now = s->frame, .way = LEARNT_WRITE}; learnt_all(&L, 0);
+    if (wait) pthread_mutex_lock(&learnt_.mu);
+    if (wait || !pthread_mutex_trylock(&learnt_.mu)) {
+        if (learnt_.fresh && learnt_.got) memcpy(p + a, learnt_.got, b);        /* loaded, and nothing drawn since */
+        else if (learnt_.fresh) memset(p + a, 0, b), Z.len = 0;
+        else { L = (Learnt){.at = p + a, .now = learnt_.drawn, .way = LEARNT_WRITE}; learnt_all(&L, 1); }
+        if (!wait && (learnt_.last || (learnt_.last = malloc(b)))) memcpy(learnt_.last, p + a, b), learnt_.had = Z.len != 0;
+        pthread_mutex_unlock(&learnt_.mu);
+    } else if (learnt_.last && learnt_.had) memcpy(p + a, learnt_.last, b);
+    else memset(p + a, 0, b), Z.len = 0;
+    Z.sum = sum_of(p, a + b);
+    memcpy(out, &Z, sizeof Z); (void)all;
+}
+void learnt_read(Nds *s, const u8 *in, u32 len) {
+    LearntHead Z; const u32 all = learnt_size(), a = learnt_.size[0], b = learnt_.size[1]; int ok = 0;
+    if (in && len == all) {
+        memcpy(&Z, in, sizeof Z); in += sizeof Z;
+        ok = !memcmp(Z.magic, "TwinSeen", 8) && Z.version == LEARNT_VERSION && Z.layout == learnt_.layout && Z.machine == a && (Z.len == a + b || !Z.len) && Z.sum == sum_of(in, a + b);
+    }
+    Learnt L = {.at = (u8 *)in, .now = s->frame, .way = ok ? LEARNT_READ : LEARNT_FORGET}; learnt_all(&L, 0);
+    pthread_mutex_lock(&learnt_.mu);
+    free(learnt_.got); learnt_.got = 0;
+    if (ok && Z.len && (learnt_.got = malloc(b))) memcpy(learnt_.got, in + a, b);
+    learnt_.fresh = 1; learnt_.loads++; learnt_.had = 0;
+    pthread_mutex_unlock(&learnt_.mu);
+}
+/* the first picture of a frame that came after the state */
+static void learnt_take(u32 frame) {
+    Learnt L = {.at = learnt_.got, .now = frame - 1, .way = learnt_.got ? LEARNT_READ : LEARNT_FORGET}; learnt_all(&L, 1);
+    free(learnt_.got); learnt_.got = 0; learnt_.fresh = 0;
+}
 
 /* ---- the machine's side ---------------------------------------------------------------------- */
 Hires *hires_create(int threads) {
@@ -243,7 +292,9 @@ void hires_shown(Nds *s) {
         c->has3d = scr >= 0 && c->geo;
         if (!c->hd && __builtin_popcount(h->flips & 0xFF) >= 2) { memset(c->lines, 0, sizeof c->lines); c->has3d = 0; }
     }
-    if (c && c->hd && atomic_load(&h->moving)) for (int e = 0; e < 2; e++) moves_end(&h->moves[e]);
+    /* just after a state was loaded there is no 3D until the game has made its next scene: for so long the last picture stays */
+    if (c && c->hd && c->side >= 0 && h->loads && h->held < 8) { if (c->geo) h->held = 8; else h->held++, c = 0; }
+    if (h->cur && h->cur->hd && atomic_load(&h->moving)) for (int e = 0; e < 2; e++) moves_end(&h->moves[e]);
     pthread_mutex_lock(&h->mu);
     h->ahead = 0; h->cur = 0;
     for (int e = 0; e < 2; e++) if (h->mid_now[e]) { if (c && h->mid_now[e]->lines == H) h->mid_now[e]->at = h->cur_frame - h->mid_now[e]->after; h->mid_now[e] = 0; }
@@ -253,6 +304,7 @@ void hires_shown(Nds *s) {
 void hires_frame(Nds *s, int drawn) {
     Hires *h = s->hi;
     Gpu3d *G = &s->g3d;
+    if (h->loads != learnt_.loads) { h->loads = learnt_.loads; h->before = h->build_seq; h->held = 0; }        /* the list being made now is half the old game's, or lacks what was sent before */
     pthread_mutex_lock(&h->mu);
     u32 next = ++h->cur_frame;
     Shot *n = h->shot[next % NSHOT];
@@ -262,7 +314,7 @@ void hires_frame(Nds *s, int drawn) {
     if (h->cur) n->frame = 0;
     n = h->cur;
     if (n) {
-        n->geo = drawn ? h->seq : 0;
+        n->geo = drawn && h->seq > h->before ? h->seq : 0; n->loads = h->loads;
         if (n->geo && h->geo[n->geo % NGEO]->seq == n->geo && !h->geo[n->geo % NGEO]->first) h->geo[n->geo % NGEO]->first = next;
     }
     pthread_mutex_unlock(&h->mu);
@@ -1298,7 +1350,8 @@ static int hd_layer(Hires *h, HdSnap *n, const HiresOptions *o, int screen, int 
 }
 static void hd_failed(Hires *h) { fprintf(stderr, "remastered picture: given up\n"); atomic_store(&h->hd, -1); }
 
-static int remastered(Hires *h, const Shot *S, const Way *const mid[2], const Geo *a, const Geo *b, float t, const HiresOptions *o, HiresImage out[2]) {
+/* what is to be noted beside the screens, from the next frame on. Which of them are wider */
+static int shape(Hires *h, const HiresOptions *o) {
     int reach = 128, wider = 0;
     for (int i = 0; i < 2 && o->hd.wide; i++) {
         int x = o->view[i][1] > 0 ? 96 * o->view[i][0] / o->view[i][1] + 1 : 0;
@@ -1307,7 +1360,13 @@ static int remastered(Hires *h, const Shot *S, const Way *const mid[2], const Ge
     }
     atomic_store(&h->wider, wider); atomic_store(&h->hud, o->hd.hud);
     atomic_store(&h->wide, reach > 220 ? 220 : reach < 131 ? 128 : reach);
+    return wider;
+}
+static int remastered(Hires *h, const Shot *S, const Way *const mid[2], const Geo *a, const Geo *b, float t, const HiresOptions *o, HiresImage out[2]) {
+    const int wider = shape(h, o);
     HdSnap n = snap_of(h, S, mid, a, b, t);
+    pthread_mutex_lock(&learnt_.mu);
+    if (learnt_.fresh && S->loads == learnt_.loads) learnt_take(n.frame);
     int ok = !n.has3d || hd_layer(h, &n, o, S->side, 0) >= 0;
     for (int i = 0; ok && i < 2; i++) {
         int mine = n.has3d && S->side == i, w = o->view[i][0], hh = o->view[i][1];
@@ -1322,6 +1381,8 @@ static int remastered(Hires *h, const Shot *S, const Way *const mid[2], const Ge
             out[i] = (HiresImage){0, 4, 2};
         } else { const u32 *fb = S->fb[i]; for (int e = 0; e < 2; e++) if (mid[e] && mid[e]->line[H / 2].screen == i && mid[e]->line[H / 2].unnoted) fb = mid[e]->fb; memcpy(h->out[i], fb, sizeof S->fb[i]); out[i] = (HiresImage){h->out[i], 1, 0}; h->hd_there[i] = 0; atomic_store(&h->across[i], 1000); }
     }
+    learnt_.drawn = n.frame;
+    pthread_mutex_unlock(&learnt_.mu);
     if (S->side >= 0) h->hd_side = S->side;
     pthread_mutex_lock(&h->mu);
     h->told_out = wider == 2 ? hdgl_hud_out(1) : 0; h->told = S->hud.goes; memcpy(h->go, S->hud.go, (size_t)S->hud.goes * sizeof *h->go);
@@ -1365,6 +1426,7 @@ static void picture(Hires *h, const Shot *S, const Way *const mid[2], const Geo 
 
 int hires_draw(Hires *h, s64 now, const HiresOptions *o, HiresImage out[2]) {
     atomic_store(&h->moving, o->smooth && o->remaster);
+    if (o->remaster && atomic_load(&h->hd) >= 0) shape(h, o);           /* before the first picture, which is to have its sides */
     pthread_mutex_lock(&h->mu);
     u32 last = h->frame;
     const Shot *L = 0;
@@ -1458,7 +1520,10 @@ int hires_ahead(Hires *h, const HiresOptions *o) {
             HdSnap m = snap_of(h, S, 0, a, 0, 0);
             m.has3d = 1;
             m.turns = h->shot[(h->rd_frame - 1) % NSHOT]->turns;
+            pthread_mutex_lock(&learnt_.mu);
+            if (learnt_.fresh && S->loads == learnt_.loads) learnt_take(m.frame);
             drew = m.turns ? 0 : hd_layer(h, &m, o, h->hd_side, 1);
+            pthread_mutex_unlock(&learnt_.mu);
             gl_current(h->gl);
             if (drew < 0) hd_failed(h);
         }
