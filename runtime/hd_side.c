@@ -10,7 +10,7 @@
 #include "hd_int.h"
 
 typedef struct {
-    u16 cnt; s16 at, down, way; u8 seen, moved, still, slid /* 1, and 3 when sideways */, brim, slant, goes, fills, last, ok[2], turn[2], period; u8 start, begins;     /* goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise; period: a strip of it repeats after so many columns; begins: the scene began at the left end of its map, at column start, and has not been further left */
+    u16 cnt; s16 at, down, way; u8 seen, moved, still, slid /* 1, and 3 when sideways */, brim, slant, goes, fills, last, ok[2], turn[2], period, old; u8 start, begins;     /* goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise; period: a strip of it repeats after so many columns; begins: the scene began at the left end of its map, at column start, and has not been further left; old: what lies beyond that side was not written with the rest */
 } Lay;
 static struct { u32 frame; int known, shut, turn, engine, young, busy, uneven, old, box; float to; u16 paint[2]; u8 pturn[2]; u16 small[24][32]; } mem[2];
 static u32 drifts[16]; static int ndrifts;      /* layers that were seen drifting: engine, number and BGxCNT; they are known when they come again */
@@ -379,19 +379,20 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         for (int k = 0; k < (clear > 8 ? 3 : 5); k++) pattern |= lines > 7 && again[k] * 10 >= lines * 9;
         if (before >> bg & 1 && !D->round[bg]) for (int k = 0; k < 2; k++) { rim[bg][k] = brim(S, bg, k, L->brim >> k & 1); if (rim[bg][k] > 0) L->brim |= (u8)(1 << k); }
         const int seam = D->round[bg] && !pattern && (across_seam(S, bg) || curved(S, bg));
+        const int old_there = L->old = before >> bg & 1 ? 0 : S[0].alone[bg] & (u8)((anything(S, bg, 0) != 0) | (anything(S, bg, 1) != 0) << 1);
         for (int k = 0; k < 2; k++) {
             int clash, go = goes_on(S, bg, k, &clash), ok;
             if (D->round[bg]) ok = pattern || seam || L->goes > 1 || (moved && (go > 0 || (go < 0 && L->moved != 99))) || (go > 0 && stripes(S, bg, k));
             /* a larger map: what has been scrolled is a place, and goes on. What has not may be another page, or not filled in there. That an object begins or
              * ends just at the edge says nothing. */
             else if (L->fills > 1) { ok = 0; written_now = 1; }
-            else if (S[0].alone[bg] >> k & 1) ok = go < 0 && !anything(S, bg, k);           /* the game leaves out what is there */
+            else if (old_there >> k & 1) ok = 0;            /* the game leaves out what is there */
             else if (slid) ok = 1;
             else ok = go < 0 ? !anything(S, bg, k) : clash < 20 && !ends(S, bg, k);
-            if (!L->seen || fresh || L->fills > 1 || S[0].alone[bg] >> k & 1) L->ok[k] = (u8)ok, L->turn[k] = 0;
+            if (!L->seen || fresh || L->fills > 1 || old_there >> k & 1) L->ok[k] = (u8)ok, L->turn[k] = 0;
             else if (ok == L->ok[k]) L->turn[k] = 0;
             else if (++L->turn[k] > 8) L->ok[k] = (u8)ok, L->turn[k] = 0;
-            if (L->ok[k] || S[0].alone[bg] >> k & 1) continue;
+            if (L->ok[k] || old_there >> k & 1) continue;
             int some = 0, even = 0, steps = 0, bands = 0; static u8 whole[SCREEN_H];  /* a bar or a box; a drawing would leave stripes */
             for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg] && (whole[y] = 0, S[y].in[bg][k][k ? SIDE_IN - 1 : 0] & 0x8000)) { some++; even += plain(S[y].in[bg][k], k);
                 int all = 1; for (int x = 1; x < SIDE_IN; x++) all &= S[y].in[bg][k][x] == S[y].in[bg][k][0];
@@ -542,7 +543,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             const int b = edge->id1;             /* a level that ends at the edge for want of its next tiles */
             const int film = !three && D->is3d && !edge->pos3d && (edge->fl & HD_SOLID3D) && side_sheet[screen][k][y];           /* a film, or a picture, that the 3D shows */
             const int late = b < 4 && (edge->pos3d || !(three && (edge->fl & HD_SOLID3D))) && !lays[e][b].ok[k] && rim[b][k] < 0 && !flat[b][k][y] && !strip[b][y] && !D->round[b];
-            old[k] += late && (lays[e][b].fills > 1 || S[0].alone[b] >> k & 1);
+            old[k] += late && (lays[e][b].fills > 1 || lays[e][b].old >> k & 1);
             bad[k] += film || late || (hole * 2 > SIDE && (written_now || bare || (mosaic && edge->id1 == 4)));
         }
     }
