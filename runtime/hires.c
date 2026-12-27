@@ -1383,7 +1383,10 @@ int hires_draw(Hires *h, s64 now, const HiresOptions *o, HiresImage out[2]) {
     if (L->turns && L->side == h->hd_side) {        /* never only the frames of one of two screens */
         for (int i = 0; i < NSHOT; i++) { const Shot *s = h->shot[i]; if (s->frame && s->frame == last - 1 && s->frame > h->last_frame && s->hd && s->side != L->side) { L = s; break; } }
     }
-    int smooth = o->smooth && L->has3d && !L->turns && period && !(period == 1 && o->smooth <= 60);
+    /* where the 3D ends, what was still to be seen of it is seen, and only then comes what follows */
+    int still = L->has3d;
+    if (!still && o->remaster) for (int i = 0; i < NSHOT; i++) { const Shot *s = h->shot[i]; still |= s->frame > h->last_frame && s->frame < L->frame && s->has3d && s->hd; }
+    int smooth = o->smooth && still && !L->turns && period && !(period == 1 && o->smooth <= 60);
     const Shot *S = L;
     double v = (double)L->frame;
     if (o->smooth) {
@@ -1401,6 +1404,11 @@ int hires_draw(Hires *h, s64 now, const HiresOptions *o, HiresImage out[2]) {
         const Shot *B = 0;
         for (int i = 0; i < NSHOT; i++) { const Shot *s = h->shot[i]; if (s->frame && s->frame <= want && (!B || s->frame > B->frame)) B = s; }
         if (B) S = B;
+    }
+    /* a picture that the game took a copy of is not left out: the copy is known by it when it is shown (hd_gl.c, keep) */
+    for (int i = 0; i < NSHOT && o->remaster && h->last_frame; i++) {
+        const Shot *s = h->shot[i], *q = h->shot[(s->frame - 1) % NSHOT];
+        if (s->frame > h->last_frame && s->frame < S->frame && s->hd && s->has3d && s->line[0][96].taken && !(q->frame == s->frame - 1 && q->line[0][96].taken)) S = s;
     }
     const Way *mid[2] = {0, 0};
     if (smooth && o->remaster && S->hd) {
