@@ -10,7 +10,7 @@
 #include "hd_int.h"
 
 typedef struct {
-    u16 cnt; s16 at, down, way; u8 seen, moved, still, slid /* 1, and 3 when sideways */, brim, slant, goes, fills, last, ok[2], turn[2], period, old; u8 start, begins;     /* goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise; period: a strip of it repeats after so many columns; begins: the scene began at the left end of its map, at column start, and has not been further left; old: what lies beyond that side was not written with the rest */
+    u16 cnt; s16 at, down, way; u8 seen, moved, still, slid /* 1, and 3 when sideways */, brim, slant, goes, fills, last, ok[2], turn[2], period, old, begins; s32 pos, start;     /* goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise; period: a strip of it repeats after so many columns; begins: the scene began at the left end of its map, at column start, and has not been further left; old: what lies beyond that side was not written with the rest */
 } Lay;
 static struct { u32 frame; int known, shut, turn, engine, young, busy, uneven, old, box; float to; u16 paint[2]; u8 pturn[2]; u16 small[24][32]; } mem[2];
 static u32 drifts[16]; static int ndrifts;      /* layers that were seen drifting: engine, number and BGxCNT; they are known when they come again */
@@ -370,8 +370,9 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         } else if (L->still < 250) L->still++;
         L->at = D->at[bg]; L->down = D->down[bg];
         /* A level begins some way inside its map, and what lies before that no one was to see: often its ground does not reach there */
-        if (!L->seen || fresh) { L->start = (u8)D->at[bg]; L->begins = !D->round[bg] && D->at[bg] > 0 && D->at[bg] <= 64; }
-        else if (D->at[bg] < L->start || D->at[bg] >= L->start + SIDE) L->begins = 0;
+        if (!L->seen || fresh) L->pos = L->start = D->at[bg]; else L->pos += ax;
+        if (L->pos < L->start) L->start = L->pos;           /* the furthest left it has been: the view may come from the right, and come back later */
+        L->begins = !D->round[bg] && L->start > 0 && L->start <= 64 && L->pos < L->start + SIDE;
         int moved = L->moved > 2, slid = L->slid, lines = 0, again[5] = {0}, pattern = 0, clear = 0;
         for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg] && !(S[y].again[bg] >> 7)) { lines++; for (int k = 0; k < 5; k++) again[k] += S[y].again[bg] >> k & 1; }
         /* two or four alike with nothing round them are a menu's buttons, not a pattern */
