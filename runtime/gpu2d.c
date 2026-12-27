@@ -737,7 +737,9 @@ static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_p
     /* windows: per pixel, which layers (bits 0-3 BG, 4 OBJ) and whether effects (5) are on there */
     u8 wmask[SCREEN_W], hdmask[SCREEN_W];
     HdSide *D = H ? hires_side(s->hi, engine, line) : 0;
-    if (D) D->won = 0;
+    if (D) { const u8 m = io[0x4C]; D->won = 0; D->grain[0] = (u8)((m & 15) + 1); D->grain[1] = (u8)((m >> 4) + 1);
+        for (int k = 0; k < 2; k++) { for (int i = 0; i < 4; i++) D->lies[k][i] = (s16)rd16v(io + 0x20 + 16 * k + 2 * i); for (int i = 0; i < 2; i++) D->lies[k][4 + i] = (s32)(rd32v(io + 0x28 + 16 * k + 4 * i) << 4) >> 4; }
+    }
     u32 winen = (dispcnt >> 13) & 7;
     if (!winen) { memset(wmask, 0x3F, sizeof wmask); if (D) D->wm[0] = D->wm[1] = 0x3F; }
     else {

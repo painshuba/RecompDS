@@ -38,6 +38,8 @@ typedef struct {
     u8 round[4];                /* its map is as wide as the screen: what is beside it is its other edge again */
     u8 again[4];                /* bit k: this line repeats every 8 << k pixels; bit 7: it has one colour only */
     u16 cnt[4]; s16 at[4], down[4];     /* BGxCNT, and how far it is scrolled */
+    u8 grain[2];                /* how many pixels across and down show one, in layers that dissolve (a mosaic, BGxCNT bit 6) */
+    s32 lies[2][6];             /* how layers 2 and 3 lie when they are of kind 2: BGxPA to PD, X and Y */
     u8 alone[4];                /* line 0 only. Bit k: a game that writes its place into the map as it goes leaves out what lies beyond side k of the screen: old things are there */
     u16 backdrop;
     u16 bg[4][2][SIDE], in[4][2][SIDE_IN];      /* left, right, each from left to right; colour | 0x8000 */

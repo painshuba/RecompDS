@@ -195,9 +195,25 @@ static void histories(int runs) {
     CHECK(!stuck, "a plain world in 3D is left without its sides after %d of %d histories, the first is %d", stuck, runs, first);
     other_ = 0;
 }
+/* a picture that the game took a copy of and shows as a bitmap: larger by `zoom` in 256, or another one. Is it known, and what is beside it? */
+static int copied(int zoom, int other, int *beside) {
+    static u16 px[SCREEN_H][SCREEN_W];
+    for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) px[y][x] = (u16)(0x8000 | (x * 7 + y * 131 + x * y / 9) % 0x7000);
+    now++;
+    for (int y = 0; y < SCREEN_H; y++) {
+        HdSide *D = &side[0][y]; memset(D, 0, sizeof *D); D->on = 1; D->wm[0] = D->wm[1] = 0x3F; D->kind[2] = 2; D->cnt[2] = 0x4085; D->nseq = 1; D->id[0] = 2; D->grain[0] = D->grain[1] = 1;
+        const s32 A[6] = {zoom, 0, 0, zoom, (256 - zoom) * 128, (256 - zoom) * 96}; memcpy(D->lies[0], A, sizeof A);
+        for (int x = 0; x < SCREEN_W; x++) { const u16 v = px[(A[5] + zoom * y) >> 8][(A[4] + zoom * x) >> 8] ^ (other && y > 90 ? 9 : 0); rec[0][y][x] = (HdRec){v & 0x7FFF, 0, 2, 5, 3, 0};
+            if (x < SIDE_IN) D->in[2][0][x] = v; if (x >= SCREEN_W - SIDE_IN) D->in[2][1][x - SCREEN_W + SIDE_IN] = v; }
+    }
+    HdSnap n = {.frame = now, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}, .taken = px};
+    side_took(&n); const int bg = side_copy(&n, 0); side_read(&n, 0, 0, 0, out); *beside = count(2); side_copy(0, 0); return bg;
+}
 int main(void) {
     const int all = SCREEN_H * 2 * SIDE;
     histories(120);
+    { int b; scene(); CHECK(copied(256, 0, &b) == 2 && b == all, "a copy of the picture has its sides: %d", b); CHECK(copied(200, 0, &b) == 2 && b == all, "and as it comes nearer: %d", b);
+      scene(); CHECK(!copied(256, 1, &b), "a bitmap that is no copy is taken for one"); }
     scene(); CHECK(show(panel, dots, 0, 0, 0, 0) == 0 && count(2) == all, "a menu on a pattern: the pattern goes on, %d of %d", count(2), all);
     int off = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SIDE; x++) off += (out[y][x].c1 | 0x8000) != dots((x - SIDE) & 255, y);
     CHECK(!off, "%d pixels of the pattern are out of step", off);

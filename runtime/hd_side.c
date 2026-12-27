@@ -328,13 +328,17 @@ static u16 took[SCREEN_H][SCREEN_W]; static int copy[2];         /* copy: by eng
 void side_took(const HdSnap *n) { memcpy(took, n->taken, sizeof took); }
 int side_copy(const HdSnap *n, int e) {              /* n NULL: none is kept */
     if (!n) return copy[e] = 0;
-    const HdSide *S = n->beside[e]; int bg = 1, all = 0, off = 0, plain_ = 0;
+    const HdSide *S = n->beside[e]; int bg = 2, all = 0, off = 0, plain_ = 0;
     while (bg < 4 && (S[96].on != 1 || S[96].kind[bg] != 2 || S[96].round[bg])) bg++;
     for (int y = 0; bg < 4 && y < SCREEN_H; y += 3) {
         if (S[y].on != 1 || S[y].kind[bg] != 2) return copy[e] = 0;
+        const int mos = S[y].cnt[bg] >> 6 & 1, gx = mos ? S[y].grain[0] : 1, gy = mos ? S[y].grain[1] : 1; const s32 *A = S[y].lies[bg > 2];
         for (int x = y & 3; x < SCREEN_W; x += 4) {
+            const int u = x - x % gx, v = y - y % gy, tx = (A[4] + A[0] * u + A[1] * v) >> 8, ty = (A[5] + A[2] * u + A[3] * v) >> 8;
+            if (tx < 0 || ty < 0 || tx >= SCREEN_W || ty >= SCREEN_H) continue;
+            const u16 was = took[ty][tx];
             const HdRec *r = &n->rec[e][y][x]; const int two = r->id1 != bg; if (two && r->id2 != bg) continue;
-            all++; off += ((two ? r->c2 : r->c1) ^ took[y][x]) & 0x7FFF ? 1 : 0; plain_ += !((took[y][x] ^ took[96][128]) & 0x7FFF);
+            all++; off += ((two ? r->c2 : r->c1) ^ was) & 0x7FFF ? 1 : 0; plain_ += !((was ^ took[96][128]) & 0x7FFF);
         }
     }
     return copy[e] = bg < 4 && all > 400 && off * 50 <= all && plain_ * 10 < all * 9 ? bg : 0;

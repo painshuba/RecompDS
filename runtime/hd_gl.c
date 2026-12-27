@@ -155,10 +155,10 @@ static const char fs_grow[] = HEAD
 " uint kh=key(H),kv=key(V);o=(kh==kv&&kv!=key(V2)&&kh!=key(H2))?H:e;}";
 
 static const char fs_screen[] = HEAD
-"out vec4 o;uniform usampler2D rec,line,idx;uniform sampler2D c3;uniform vec4 v;uniform vec2 ext;uniform int smooth2,has3,kept;uniform sampler2D was;\n"
+"out vec4 o;uniform usampler2D rec,line,idx;uniform sampler2D c3;uniform vec4 v;uniform vec2 ext;uniform int smooth2,has3,kept;uniform sampler2D was;uniform vec2 grain,to;uniform vec4 lies;vec2 W;\n"
 "vec3 c5(uint c){vec3 k=vec3(float(c&31u),float((c>>5)&31u),float((c>>10)&31u));return floor(k*8.+k/4.)/255.;}\n"
 "vec3 show(uvec2 r,uvec4 H,vec4 t){if((has3&4)!=0)return t.rgb/max(t.a,.01);\n"
-" uint id1=r.y&255u,id2=(r.y>>8)&255u,ps=(r.y>>16)&255u,fl=r.y>>24;vec3 c1=c5(r.x),c2=c5(r.x>>16);if(int(id1)==kept)c1=texelFetch(was,ivec2(gl_FragCoord.xy),0).rgb;if(int(id2)==kept)c2=texelFetch(was,ivec2(gl_FragCoord.xy),0).rgb;bool d3=false;float a=t.a;\n"
+" uint id1=r.y&255u,id2=(r.y>>8)&255u,ps=(r.y>>16)&255u,fl=r.y>>24;vec3 c1=c5(r.x),c2=c5(r.x>>16);if(int(id1)==kept)c1=texture(was,W).rgb;if(int(id2)==kept)c2=texture(was,W).rgb;bool d3=false;float a=t.a;\n"
 " vec3 c0=c1;\n"
 " if((H.y&1u)!=0u&&(has3&1)!=0&&ps<2u&&a>.01){vec3 k=t.rgb/a;if(ps==0u){c2=c1;id2=id1;c1=k;id1=0u;d3=true;}else{c2=k;id2=0u;}}\n"
 " uint B=H.x&0xFFFFu;float ea=float((H.y>>8)&31u)/16.,eb=float((H.y>>16)&31u)/16.,ey=float((H.y>>24)&31u)/16.;uint ef=(H.y>>1)&3u;\n"
@@ -176,6 +176,7 @@ static const char fs_screen[] = HEAD
 /* v: the picture's middle, and its pixels to one of the DS's, down and (w) across; d: the place on the DS's screen, which goes on beyond its edges */
 "void main(){vec2 d=vec2((gl_FragCoord.x-v.x)/v.w,(gl_FragCoord.y-v.y)/v.z)+vec2(128.,96.);\n"
 " if(abs(d.y-96.)>96.){o=vec4(0.,0.,0.,1.);return;}\n"
+" W=grain.x*grain.y>1.?floor(d/grain)*grain+.5:d;W=vec2(dot(lies.xy,W),dot(lies.zw,W))+to;W=((W-vec2(128.,96.))*v.wz+v.xy)/vec2(textureSize(was,0));\n"
 " float q=smooth2==1?4.:1.;vec2 g=vec2(d.x+48.,d.y)*q-.5,b=floor(g),f=clamp((g-b-.5)*max(v.wz/q,1.)+.5,0.,1.);vec3 s=vec3(0.);\n"
 " int ly=clamp(int(d.y),0,191);uvec4 H=texelFetch(line,ivec2(0,ly),0);vec4 t=vec4(0.);\n"
 " if((has3&1)!=0&&(H.y&1u)!=0u){float ho=float((H.x>>16)&511u);if(ho>=256.)ho-=512.;vec2 u=vec2((d.x+ho-128.)/(2.*ext.y)+.5,1.-d.y/192.);if(u.x>=0.&&u.x<=1.)t=texture(c3,u);}\n"
@@ -1106,7 +1107,7 @@ static void keep(const HdSnap *n, int e, int screen, float ex, int pw, int ph, G
     if (!all) return;
     if (kept.w != pw || kept.h != ph) {
         if (kept.t) glDeleteTextures(1, &kept.t);
-        kept.t = tex2d(GL_RGBA8, pw, ph, GL_RGBA, GL_UNSIGNED_BYTE, 0, GL_NEAREST); kept.f = target(kept.f, kept.t, 0, 0, 0, &bad); kept.w = pw; kept.h = ph; kept.there = 0;
+        kept.t = tex2d(GL_RGBA8, pw, ph, GL_RGBA, GL_UNSIGNED_BYTE, 0, GL_LINEAR); kept.f = target(kept.f, kept.t, 0, 0, 0, &bad); kept.w = pw; kept.h = ph; kept.there = 0;
         if (bad) { kept.w = 0; return; }
     }
     fresh(kept.f, pw, ph, p_screen);
@@ -1151,6 +1152,11 @@ int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) 
     glUniform4f(uni(p_screen, "v"), (float)pw / 2, (float)ph / 2, down, down * (1 + (ex / 128 - 1) * pic[screen].stretch)); glUniform2f(uni(p_screen, "ext"), ex, ext3 > 0 ? ext3 : 128);
     glUniform1i(uni(p_screen, "smooth2"), S->smooth2d); glUniform1i(uni(p_screen, "has3"), t3 != 0);
     glUniform1i(uni(p_screen, "kept"), pic[screen].copy ? pic[screen].copy : 9); bind(4, pic[screen].copy ? kept.t : t_white);
+    {   /* it may lie another way than it was taken: larger, as a view that goes in at a door, or in coarse pieces */
+        const HdSide *D = &n->beside[e][96]; const int c = pic[screen].copy, mos = c && D->cnt[c] & 0x40; const s32 *A = D->lies[c > 2];
+        glUniform2f(uni(p_screen, "grain"), mos ? D->grain[0] : 1, mos ? D->grain[1] : 1);
+        if (c) { glUniform4f(uni(p_screen, "lies"), (float)A[0] / 256, (float)A[1] / 256, (float)A[2] / 256, (float)A[3] / 256); glUniform2f(uni(p_screen, "to"), (float)A[4] / 256, (float)A[5] / 256); }
+    }
     glDrawArrays(GL_TRIANGLES, 0, 3);
     keep(n, e, screen, ex, pw, ph, t3);
     clock_out();
