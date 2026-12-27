@@ -83,7 +83,7 @@ static void undef(Cpu *c, u32 pc, u32 w, Step *st) { st->next = dsr_undefined(c,
 static u32 beside(Cpu *c, u32 key, u32 w, u32 a, u32 *b, int sum) {
     for (u32 i = 0; i < c->nsites; i++) {
         const WideSite *s = &c->sites[i];
-        if (s->key != key || s->w != w || s->side == 4 || (sum && s->side > 1)) continue;
+        if (s->key != key || s->w != w || s->side == 4 || s->side == 6 || (sum && s->side > 1)) continue;
         if (s->side == 5) return c->beside ? a + (u32)s->shift : a;
         if (s->side == 3) return a - (u32)((s64)(s32)a * (s32)c->beside >> s->shift);
         u32 by = c->beside << s->shift;
@@ -97,6 +97,12 @@ static u32 beside(Cpu *c, u32 key, u32 w, u32 a, u32 *b, int sum) {
 static u32 further(const Cpu *c, u32 key, u32 w) {
     if (c->beside) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side == 4 && c->sites[i].key == key && c->sites[i].w == w) return (u32)c->sites[i].shift;
     return 0;
+}
+
+/* one side of a box about the camera, taken from its place or added to it: longer in a wide picture */
+static u32 limit(const Cpu *c, u32 key, u32 w, u32 b) {
+    if (c->beside) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side == 6 && c->sites[i].key == key && c->sites[i].w == w) return b + (u32)((s64)(s32)b * (s32)c->beside >> c->sites[i].shift);
+    return b;
 }
 
 /* ---- ARM -------------------------------------------------------------------------------- */
@@ -130,9 +136,9 @@ static void arm_dataproc(Cpu *c, u32 pc, u32 w, Step *st) {
     case 13: res = op2; break;
     case 14: res = a & ~op2; break;
     case 15: res = ~op2; break;
-    case 2: res = flags ? SUBS(c, a, op2) : a - op2; break;
+    case 2: op2 = limit(c, pc, w, op2); res = flags ? SUBS(c, a, op2) : a - op2; break;
     case 3: res = flags ? SUBS(c, op2, a) : op2 - a; break;
-    case 4: res = a + op2; if (flags) { u32 b = op2, l = beside(c, pc, w, a, &b, 1); if (b == op2) a = l; ADDS(c, a, op2); } break;
+    case 4: op2 = limit(c, pc, w, op2); res = a + op2; if (flags) { u32 b = op2, l = beside(c, pc, w, a, &b, 1); if (b == op2) a = l; ADDS(c, a, op2); } break;
     case 5: res = flags ? ADCS(c, a, op2) : a + op2 + c->fc; break;
     case 6: res = flags ? SBCS(c, a, op2) : a - op2 - !c->fc; break;
     case 7: res = flags ? SBCS(c, op2, a) : op2 - a - !c->fc; break;
@@ -450,6 +456,7 @@ static void thumb_step(Cpu *c, u32 pc, u32 hw, Step *st) {
         } else {                            /* format 2: add/subtract */
             u32 b = ((hw >> 10) & 1) ? (hw >> 6) & 7 : R[(hw >> 6) & 7];
             u32 rs = R[(hw >> 3) & 7];
+            b = limit(c, pc | 1, hw, b);
             R[hw & 7] = ((hw >> 9) & 1) ? SUBS(c, rs, b) : ADDS(c, rs, b) + further(c, pc | 1, hw);
         }
         return;

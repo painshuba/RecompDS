@@ -8,6 +8,7 @@
  * is different then. The game's own code and memory stay as they are. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "aot.h"
 
 typedef struct { u32 a, w; int len; } I;
@@ -253,6 +254,80 @@ static void squares(const Seg *s, const I *q, int m, WideSite **o, int *n, int *
 #undef SITE
 }
 
+/* The same box asked about with the two places handed over by where they are in memory, and each edge of it worked out for itself:
+ *
+ *     x = [thing], X = [view];  x <= X - l: out;  x >= X + r: out;   z = [thing + 8], Z = [view + 8];  z <= Z - far: out;  z >= Z + near: out
+ *
+ * It is one about the camera and not about a thing when its four sides are numbers, as many to the left as to the right and more away than towards the player
+ * (then the four edges are enough, wherever they are asked about), or when they are kept one after the other in memory. Each side is made longer where it is
+ * taken from the place or added to it. The values in the registers are followed through the routine, whatever branches lie between. */
+typedef struct { enum { SOME, AT, NUMBER, EDGE } is; int id, off, by, lid, loff, sign; s32 v; } Val;      /* AT: read from off behind address id; EDGE: that, and a limit (lid, loff, or v) added or taken away at instruction by */
+typedef struct { Val a, e; int cc; } Asked;
+static Val from(Val base, int off) { return base.is == SOME ? (Val){.is = AT, .id = base.id, .off = off} : base.is == NUMBER ? (Val){.is = AT, .id = ~base.v, .off = off} : (Val){.is = SOME}; }
+static int four(const Val *e, int *across) {            /* the edges just worked out: do they make such a box? */
+    s32 x[2] = {0, 0}, z[2] = {0, 0}; const int o = e[0].off < e[1].off ? e[0].off : e[1].off < e[2].off ? e[1].off : e[2].off;
+    for (int k = 0; k < 4; k++) { if (e[k].id != e[0].id || e[k].v <= 0 || (e[k].off != o && e[k].off != o + 8)) return 0; (e[k].off == o ? x : z)[e[k].sign > 0] = e[k].v; }
+    *across = o;
+    return x[0] && x[0] == x[1] && z[1] && z[0] > z[1];
+}
+static void given(const Seg *s, const I *q, int m, int t, WideSite **o, int *n, int *cap) {
+    Val r[16], e[4]; Asked had[4]; int ids = 1, nh = 0, ne = 0;
+    for (int k = 0; k < 16; k++) r[k] = (Val){.is = SOME, .id = ids++};
+    for (int i = 0; i < m; i++) {
+        const u32 w = q[i].w; int rd = -1, a = -1, b = -1, sign = 0; Val v = {.is = SOME}; s32 num; Cmp c; u32 to, next;
+        if (t ? (w & 0xFF00) == 0xB500 : (w & 0x0FFF4000) == 0x092D4000 || w == 0xE52DE004) { for (int k = 0; k < 16; k++) r[k] = (Val){.is = SOME, .id = ids++}; nh = ne = 0; continue; }
+        if (t ? (w >> 11) == 0x1E : (w & 0x0F000000) == 0x0B000000) { for (int k = 0; k < 4; k++) r[k] = (Val){.is = SOME, .id = ids++}; continue; }
+        if (t ? (w >> 11) == 0x1C : (w >> 24) == 0xEA) ne = 0;                     /* what follows is another case */
+        if (compare(s, q, i, t, &c) && !c.sum && c.reg >= 0) {
+            const int cc = branch(q, i, m, t, &to, &next);
+            if (cc < 10 || cc > 13 || r[c.rn].is != AT || r[c.reg].is != EDGE) continue;
+            if (nh == 4) { memmove(had, had + 1, sizeof *had * 3); nh--; }
+            had[nh++] = (Asked){r[c.rn], r[c.reg], cc};
+            int ok = nh == 4;
+            for (int k = 0; k < 4 && ok; k++) ok = had[k].e.sign == (k & 1 ? 1 : -1) && (had[k].cc == 10 || had[k].cc == 12) == (k & 1) && had[k].a.id == had[0].a.id && had[k].e.id == had[0].e.id && had[k].a.off == had[0].a.off + (k > 1) * 8 && had[k].e.off == had[0].e.off + (k > 1) * 8 && had[k].e.lid && had[k].e.lid == had[0].e.lid && had[k].e.loff == had[0].e.loff + k * 4;
+            if (ok && had[0].a.id != had[0].e.id) { for (int k = 0; k < 4; k++) put(o, n, cap, (WideSite){q[had[k].e.by].a | (u32)t, q[had[k].e.by].w, 6, k < 2 ? 7 : 8}); nh = 0; }
+            continue;
+        }
+        if (t) {
+            if ((w >> 11) == 13) { rd = (int)(w & 7); a = (int)(w >> 3 & 7); v = from(r[a], (int)(w >> 6 & 31) * 4); }
+            else if ((w >> 11) == 9 || (w >> 11) == 4) { rd = (int)(w >> 8 & 7); if (constant(s, q, i + 1, t, rd, &num)) v = (Val){.is = NUMBER, .v = num}; }
+            else if ((w >> 9) == 14 && !(w >> 6 & 7)) { rd = (int)(w & 7); v = r[w >> 3 & 7]; }
+            else if ((w >> 9) == 12 || (w >> 9) == 13) { rd = (int)(w & 7); a = (int)(w >> 3 & 7); b = (int)(w >> 6 & 7); sign = (w >> 9) == 13 ? -1 : 1; }
+            else if ((w >> 13) <= 1 && (w >> 11) != 5) rd = (int)((w >> 13) == 1 ? w >> 8 & 7 : w & 7);
+            else if ((w >> 10) == 16) rd = (int)(w & 7);
+            else if ((w >> 10) == 17 && (w >> 8 & 3) != 1 && (w >> 8 & 3) != 3) { rd = (int)((w & 7) | (w >> 4 & 8)); if ((w >> 8 & 3) == 2) v = r[w >> 3 & 15]; }
+            else if (((w >> 13) == 3 || (w >> 12) == 8 || (w >> 12) == 9) && (w >> 11 & 1)) rd = (int)((w >> 12) == 9 ? w >> 8 & 7 : w & 7);
+            else if ((w >> 12) == 5 && (w >> 9 & 7) >= 3) rd = (int)(w & 7);
+            else if ((w >> 12) == 10) rd = (int)(w >> 8 & 7);
+            else if ((w >> 11) == 0x19 || (w >> 9) == 0x5E) { for (int k = 0; k < 8; k++) if (w >> k & 1) r[k] = (Val){.is = SOME, .id = ids++}; continue; }
+        } else {
+            if ((w >> 28) == 15 || ((w >> 26 & 3) == 0 && (w >> 23 & 3) == 2 && !(w >> 20 & 1) && !(w >> 25 & 1))) continue;
+            if ((w >> 25 & 7) == 4) { if (w >> 20 & 1) for (int k = 0; k < 16; k++) if (w >> k & 1) r[k] = (Val){.is = SOME, .id = ids++}; continue; }
+            if ((w >> 25 & 7) > 3 || ((w >> 26 & 3) == 1 && !(w >> 20 & 1)) || ((w >> 26 & 3) == 0 && (w >> 23 & 3) == 2)) continue;
+            rd = (int)(w >> 12 & 15); a = (int)(w >> 16 & 15);
+            if ((w & 0x0FF00000) == 0x05900000 && a != 15) v = from(r[a], (int)(w & 0xFFF));
+            else if (constant(s, q, i + 1, t, rd, &num) && (w >> 28) == 14) v = (Val){.is = NUMBER, .v = num};
+            else if ((w & 0x0FFF0FF0) == 0x01A00000) v = r[w & 15];
+            else if ((w & 0x0FE00FF0) == 0x00400000 || (w & 0x0FE00FF0) == 0x00800000) { b = (int)(w & 15); sign = (w & 0x00800000) ? 1 : -1; }
+            else if ((w & 0x0FE00000) == 0x02400000 || (w & 0x0FE00000) == 0x02800000) { if (r[a].is == AT) v = (Val){.is = EDGE, .id = r[a].id, .off = r[a].off, .by = i, .v = (s32)ror32(w & 255, (w >> 8 & 15) * 2), .sign = (w & 0x00800000) ? 1 : -1}; }
+            if ((w >> 28) != 14) v = (Val){.is = SOME};
+        }
+        if (sign && r[a].is == AT) {
+            if (r[b].is == NUMBER) v = (Val){.is = EDGE, .id = r[a].id, .off = r[a].off, .by = i, .v = r[b].v, .sign = sign};
+            else if (r[b].is == AT) v = (Val){.is = EDGE, .id = r[a].id, .off = r[a].off, .by = i, .lid = r[b].id, .loff = r[b].off, .sign = sign};
+        }
+        if (rd < 0) continue;
+        if (v.is == SOME) v.id = ids++;
+        if (v.is == EDGE && !v.lid) {
+            if (ne == 4) { memmove(e, e + 1, sizeof *e * 3); ne--; }
+            e[ne++] = v;
+            int across = 0;
+            if (ne == 4 && i - e[0].by < 40 && four(e, &across)) { for (int k = 0; k < 4; k++) put(o, n, cap, (WideSite){q[e[k].by].a | (u32)t, q[e[k].by].w, 6, e[k].off == across ? 7 : 8}); ne = 0; }
+        }
+        r[rd] = v;
+    }
+}
+
 void widen(Rom *r, int cpu) {
     int n = 0, cap = 0;
     WideSite *o = 0;
@@ -286,6 +361,7 @@ void widen(Rom *r, int cpu) {
                     if (t && (q[m].w >> 11) == 0x1E && at + 4 <= s->len) { q[m].len = 4; at += 4; } else at += step;
                     m++;
                 }
+                given(s, q, m, t, &o, &n, &cap);
                 for (int a = 0; a < m; a++) {
                     Cmp x, y, z; u32 go, go2;
                     const int sum = t ? -1 : apart(s, q, a, m, 256);

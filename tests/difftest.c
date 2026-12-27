@@ -86,7 +86,7 @@ int main(int argc, char **argv) {
         Extra ex = {BASE, th};
         discover(&r, s.cpu, &ex, 1);
         WideSite wide[64]; u32 columns = below(2) ? 48 : below(300);        /* every compare is one that counts in the sides */
-        for (u32 a = 0; a < len && r.nsite < 64; a += th ? 2 : 4) { u32 w = 0; memcpy(&w, code + a, th ? 2 : 4); static const int by[4] = {0, 4, 8, 12}; const int kind = below(3); if (kind == 2) wide[r.nsite++] = (WideSite){(BASE + a) | (u32)th, w, 4 + below(2), below(2) ? below(20) : (s32)rnd()}; else if (kind) wide[r.nsite++] = (WideSite){(BASE + a) | (u32)th, w, below(4) ? (below(3) ? (below(2) ? 1 : -1) : 2) : 3, by[below(4)]}; }
+        for (u32 a = 0; a < len && r.nsite < 64; a += th ? 2 : 4) { u32 w = 0; memcpy(&w, code + a, th ? 2 : 4); static const int by[4] = {0, 4, 8, 12}; const int kind = below(3); if (kind == 2) wide[r.nsite++] = (WideSite){(BASE + a) | (u32)th, w, 4 + below(2), below(2) ? below(20) : (s32)rnd()}; else if (kind && !below(4)) wide[r.nsite++] = (WideSite){(BASE + a) | (u32)th, w, 6, 7 + below(2)}; else if (kind) wide[r.nsite++] = (WideSite){(BASE + a) | (u32)th, w, below(4) ? (below(3) ? (below(2) ? 1 : -1) : 2) : 3, by[below(4)]}; }
         r.site = wide;
         Code c; a64_translate(&r, s.cpu, &c);
         nat += c.n_native; stp += c.n_step;
