@@ -81,9 +81,9 @@ static void undef(Cpu *c, u32 pc, u32 w, Step *st) { st->next = dsr_undefined(c,
 
 /* is there such a place near this address at all? Two thousand bits answer that for nearly every instruction */
 static int marked(const Cpu *c, u32 key) {
-    static const WideSite *of; static u32 many; static u8 bit[256];
-    if (of != c->sites || many != c->nsites) {
-        memset(bit, 0, sizeof bit); of = c->sites; many = c->nsites;
+    static const WideSite *of; static u32 many, set; static u8 bit[256];
+    if (of != c->sites || many != c->nsites || set != dsr_sites_set) {
+        memset(bit, 0, sizeof bit); of = c->sites; many = c->nsites; set = dsr_sites_set;
         for (u32 i = 0; i < many; i++) bit[of[i].key >> 4 & 255] |= (u8)(1 << (of[i].key >> 1 & 7));
     }
     return bit[key >> 4 & 255] >> (key >> 1 & 7) & 1;

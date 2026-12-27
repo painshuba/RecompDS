@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include "dsr.h"
 
+u32 dsr_sites_set;
+
 /* ---- modes and banked registers ----------------------------------------- */
 static int bank_of(u32 mode) {
     switch (mode) {

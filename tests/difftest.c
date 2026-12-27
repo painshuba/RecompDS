@@ -101,7 +101,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 2; i++) {
             Cpu *q = cpu[i];
             memcpy(ram[i], page0, DLEN);
-            q->arch = (u32)arch; q->read_slow = rslow; q->write_slow = wslow; q->aot = aot_helpers; q->sites = wide; q->nsites = (u32)r.nsite; q->beside = columns; q->mode = mode; q->irq_off = q->fiq_off = 0; q->stop = q->halted = 0; q->spsr = 0x5000001F;
+            q->arch = (u32)arch; q->read_slow = rslow; q->write_slow = wslow; q->aot = aot_helpers; q->sites = wide; q->nsites = (u32)r.nsite; dsr_sites_set++; q->beside = columns; q->mode = mode; q->irq_off = q->fiq_off = 0; q->stop = q->halted = 0; q->spsr = 0x5000001F;
             for (int b = 0; b < 8; b++) { q->bank_r13[b] = 0x100u * (u32)b; q->bank_r14[b] = 0x101u * (u32)b; q->bank_spsr[b] = 0x1F; }
             memcpy(q->r, regs, sizeof regs); q->fn = fl[0]; q->fz = fl[1]; q->fc = fl[2]; q->fv = fl[3]; q->fq = fl[4]; q->t = (u32)th; q->budget = 1000;
             for (u32 p = 0; p < 4; p++) { q->rp[(DATA >> 12) + p] = p == 2 ? 0 : ram[i] + p * 0x1000; q->wp[(DATA >> 12) + p] = p == 2 ? 0 : ram[i] + p * 0x1000; q->wp8[(DATA >> 12) + p] = p >= 1 ? 0 : ram[i] + p * 0x1000; }

@@ -202,7 +202,7 @@ int pack_load(Pack *p, const char *path, const u8 *rom, u32 rom_len, char *err, 
 }
 
 void pack_attach(const Pack *p, Cpu *c9, Cpu *c7) {
-    c9->table = p->t9; c9->table_len = p->n9; c9->aot = aot_helpers; c9->sites = p->site; c9->nsites = p->nsite;
+    c9->table = p->t9; c9->table_len = p->n9; c9->aot = aot_helpers; c9->sites = p->site; c9->nsites = p->nsite; dsr_sites_set++;
     c7->table = p->t7; c7->table_len = p->n7; c7->aot = aot_helpers;
 }
 
