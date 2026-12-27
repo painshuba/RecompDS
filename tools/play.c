@@ -28,6 +28,7 @@
  *                      of a side, 12), with the picture before and after as PREFIX_eFRAME.png; both screens every K pictures as PREFIX000.png... (0: none)
  *   minds N            N frames: each time the sides turn plain or open, or the HUD or a piece of it goes to another place, with the frame counted from here; cuts are marked
  *   keep N E FILE      N frames, every E-th picture of both screens into a file; `like N E FILE`: how much of each is otherwise now, in percent of the middle and of the sides
+ *   layers2            what the sides know of each 2D layer
  *   chip N [1]         N frames: what a picture asks of the graphics chip, with the stand-in for one (tools/nullgl.c); 1: each pass as well
  *   warm               the chip is made ready now, as the app does it, not with the first picture
  * What it writes holds the game's art: not for passing on. */
@@ -571,6 +572,7 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "flick %d %499s", &x, b) == 2) flick(x, b);
         else if (sscanf(l, "keep %d %d %499s", &x, &y, a) == 3) again(x, y, a, 0);
         else if (sscanf(l, "like %d %d %499s", &x, &y, a) == 3) again(x, y, a, 1);
+        else if (!strncmp(l, "layers2", 7)) { for (int e = 0; e < 2; e++) for (int b = 0; b < 4; b++) if (side_layer(e, b, a, sizeof a)) printf("  %s\n", a); }
         else if (sscanf(l, "minds %d", &x) == 1) minds(x);
         else if (sscanf(l, "steady %d %499s", &x, b) == 2) steady(x, b);
         else if (sscanf(l, "audit %d %499s", &x, b) == 2) audit(x, b);

@@ -14,7 +14,7 @@
 typedef struct {
     u16 cnt; s16 at, down, way; u8 seen, moved, still, slid /* 1, and 3 when sideways */, glide, brim, slant, goes, fills, last, ok[2], turn[2], calm[2], period, old, begins; s32 pos, start;     /* glide: for how many pictures on end it went sideways a little; goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise; calm: for how many it has been so; period: a strip of it repeats after so many columns; begins: the scene began at the left end of its map, at column start, and has not been further left; old: what lies beyond that side was not written with the rest */
 } Lay;
-static struct { u32 frame; int known, shut, turn, engine, young, busy, uneven, old, box, page, calm, homeless; float to; u16 paint[2]; u8 pturn[2]; u16 small[24][32]; u8 over[24][32]; } mem[2];
+static struct { u32 frame; int known, shut, turn, engine, young, busy, uneven, old, box, page, calm, homeless, deep /* how often two layers went the same way at different speeds: a view with depth, and no list or page */; float to; u16 paint[2]; u8 pturn[2]; u16 small[24][32]; u8 over[24][32]; } mem[2];
 static u32 drifts[16]; static int ndrifts;      /* layers that were seen drifting: engine, number and BGxCNT; they are known when they come again */
 #define GOES (1u << 30)         /* on and on, so that it must fit itself where its map begins again */
 u8 side_sheet[2][2][SCREEN_H];
@@ -394,6 +394,12 @@ static int scrolls(const HdSide *D, const Lay *l) {
     }
     return moved != 0;
 }
+/* for tools: what is known of an engine's layer, in one line; 0 when it is not shown */
+int side_layer(int e, int bg, char *out, size_t size) {
+    const Lay *L = &lays[e][bg]; if (!L->seen) return 0;
+    snprintf(out, size, "%c%d %04x at %d,%d ok %d%d slid %d moved %d goes %d fills %d old %d still %d calm %d,%d begins %d", 'A' + e, bg, L->cnt, L->at, L->down, L->ok[0], L->ok[1], L->slid, L->moved, L->goes, L->fills, L->old, L->still, L->calm[0], L->calm[1], L->begins);
+    return 1;
+}
 static u8 begin[2][4][SCREEN_H], crossed[2][2][SCREEN_H + 1]; static int left[2][2];
 
 void side_learnt(Learnt *L) {
@@ -403,9 +409,11 @@ void side_learnt(Learnt *L) {
     learnt(L, side_home, sizeof side_home); learnt(L, hd_side_to, sizeof hd_side_to);
     for (int k = 0; k < 2; k++) {
         learnt_frame(L, &mem[k].frame); u32 f = mem[k].frame; learnt(L, &mem[k], sizeof mem[k]);
-        if (back) { mem[k].frame = f; mem[k].engine &= 1; if (!(mem[k].to >= 0 && mem[k].to <= 1)) mem[k].to = 0; if (!(hd_side_to[k] >= 0 && hd_side_to[k] <= 1)) hd_side_to[k] = 0; side_home[k] = side_home[k] != 0; }
+        if (back) { mem[k].frame = f; mem[k].engine &= 1; if (!(mem[k].to >= 0 && mem[k].to <= 1)) mem[k].to = 0; if (!(hd_side_to[k] >= 0 && hd_side_to[k] <= 1)) hd_side_to[k] = 0; side_home[k] = side_home[k] != 0;
+            int *const small[] = {&mem[k].turn, &mem[k].young, &mem[k].busy, &mem[k].uneven, &mem[k].calm, &mem[k].homeless, &mem[k].deep}; for (int i = 0; i < 7; i++) if (*small[i] < 0 || *small[i] > 9999) *small[i] = 0; }
         for (int bg = 0; bg < 4; bg++) {
             learnt(L, tiles[k][bg].v, sizeof tiles[k][bg].v); for (int c = 0; c < 64; c++) learnt_frame(L, &tiles[k][bg].at[c]);
+            if (back && (abs(lays[k][bg].pos) > 1 << 24 || abs(lays[k][bg].start) > 1 << 24)) lays[k][bg].pos = lays[k][bg].start = 0;
             if (back && (lays[k][bg].period < 5 || lays[k][bg].period > 64)) lays[k][bg].period = 0;
         }
         for (int w = 0; w < 2; w++) {
@@ -434,6 +442,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     mem[screen].busy = (mem[screen].busy * 3 + cut) / 4;
     const int cut_ = fresh; hd_cuts[screen] += (u32)cut_;
     if (fresh) for (int bg = 0; bg < 4; bg++) lays[e][bg].slid = 0;
+    if (cut_) mem[screen].deep = 0;
     if (fresh) mem[screen].young = 20;          /* a new scene comes together over some pictures */
     else if (mem[screen].young) { mem[screen].young--; fresh = 1; }
     memset(flat, 0, sizeof flat);
@@ -441,6 +450,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     /* begin: by engine: lines of a level's ground at its beginning; they stay when a gap comes into sight at the other side */
     int rim[4][2]; memset(rim, -1, sizeof rim);
     int written_now = 0, page = 0;
+    int went = 0, apart_from = 0;               /* how far down the layers went that did, and whether they did not go together */
     int boxes = 0, before = 0;                  /* the layers in front of the 3D */
     if (three && S[96].on == 1 && S[96].is3d) for (int i = 0; i < S[96].nseq && S[96].id[i]; i++) before |= 1 << S[96].id[i];
     int paged = S[96].on == 1;                  /* every layer lies just at a page of its map: a place that is played in does not for long */
@@ -461,6 +471,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         if (!L->seen) L->goes &= 1;                 /* another one may have that place now: it is to move first */
         const int ax = (s16)((D->at[bg] - L->at) << 7) >> 7, ay = (s16)((D->down[bg] - L->down) << 7) >> 7, dy = abs(ay); int by = abs(ax);
         if (dy > by) by = dy;
+        if (ay && dy < 24 && L->seen) { apart_from |= went && ay != went && ay * went > 0; went = ay; }
         /* slowly and on and on, aslant for a while or once all the way round: no box comes in like that */
         const int sx = short_way(ax), sy = short_way(ay), way = sx * L->way >= 0 ? abs(L->way) + abs(sx) : 0;
         if (by && abs(sx) < 3 && abs(sy) < 3) {
@@ -534,7 +545,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         if (D->kind[bg] == 1 && (!L->ok[0] || !L->ok[1]) && !L->slid && L->fills < 2) strips(S, rec, bg, L, fresh, n->frame, strip[bg]);
         L->seen = 1;
     }
-    mem[screen].page = page;
+    mem[screen].page = page; mem[screen].deep += apart_from && mem[screen].deep < 99;
     three = fresh ? three >> 1 : three & 1;
     /* a sheet of sprites over everything */
     int sheet[2] = {0, 0};
@@ -717,8 +728,8 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     else if (fresh) { if (now != mem[screen].shut) mem[screen].calm = 0; mem[screen].shut = now; mem[screen].to = (float)now; mem[screen].turn = 0; }
     else {
         if (now != mem[screen].shut && (written_now || mem[screen].old)) mem[screen].turn = 10;         /* no waiting with a hole there */
-        /* a page or a menu keeps its plain sides for as long as it is there, whatever comes and goes on it. Where a game is played (3D, or a level that has been scrolled sideways) they open again */
-        int played = three; for (int bg = 0; bg < 4; bg++) played |= S[96].on == 1 && S[96].kind[bg] && !S[96].round[bg] && lays[e][bg].slid > 1;
+        /* a page or a menu keeps its plain sides for as long as it is there, whatever comes and goes on it. Where a game is played (3D, or a level that has been scrolled sideways, or has depth) they open again */
+        int played = three || mem[screen].deep > 5; for (int bg = 0; bg < 4; bg++) played |= S[96].on == 1 && S[96].kind[bg] && !S[96].round[bg] && lays[e][bg].slid > 1;
         if (now == mem[screen].shut || (!now && !played)) mem[screen].turn = 0;
         else if ((mem[screen].turn += world && !now ? 3 : 1) > 10) { mem[screen].shut = now; mem[screen].turn = 0; }
         float to = (float)mem[screen].shut, step = .1f;

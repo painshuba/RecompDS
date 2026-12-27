@@ -7,6 +7,7 @@
 #include "../aot/aot.h"
 #include "../runtime/nds.h"
 #include "../runtime/state.h"
+#include "../runtime/learnt.h"
 #include "../runtime/cheat.h"
 #ifndef __aarch64__
 #include "a64sim.h"
@@ -97,7 +98,14 @@ int main(int argc, char **argv) {
     { int same = 1; for (int k = 0; k < 30; k++) same &= frame(t, k) == want[k]; need(same, "a reset starts the game again"); }
     /* damaged ones change nothing */
     u8 *c = malloc(zl); memcpy(c, z, zl); c[9] ^= 1; need(state_read(t, c, zl, 0) == -1, "another version is refused");
-    need(state_read(t, z, zl - 1, 0) == -1 && state_read(t, z, 3, 0) == -1, "a short one is refused");
+    need(state_read(t, z, zl - learnt_size() - 1, 0) == -1 && state_read(t, z, 3, 0) == -1, "a short one is refused");
+    /* what the renderer had learnt lies behind it: without that, as in older states, with a part of it or with garbage it is the same machine */
+    for (int k = 0; k < 4; k++) {
+        const u32 own = zl - learnt_size(), len = k == 0 ? own : k == 1 ? zl - 9 : k == 2 ? own + 5 : zl;
+        memcpy(c, z, zl); if (k == 3) for (u32 i = own; i < zl; i++) c[i] = (u8)(i * 37 >> 3);
+        need(!state_read(t, c, len, 0), "a state with nothing sound behind it loads");
+        state_write(t, c); need(!memcmp(c, z, own), "and is the same machine");
+    }
     memcpy(c, z, zl); c[20] ^= 1; need(state_read(t, c, zl, 0) == -2, "another game's is refused");
     /* rewind */
     need(!state_read(s, first, first_len, 0), "back to the start");

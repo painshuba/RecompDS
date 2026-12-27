@@ -417,11 +417,12 @@ static struct { u32 frame, rolled; u16 still[128], at[128][2], hofs[4]; u32 rest
  * along with, what is wholly beside the screen and does not move is such a one, put away; while it moves it is shown. Which sprites are not, a bit each. */
 static const u32 *not_away(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d) {
     if (mem[engine].frame == s->frame) return mem[engine].rest;
-    const int next = mem[engine].frame + 1 == s->frame; const u8 *oam = s->oam + engine * 0x400;
+    const int next = s->frame - mem[engine].frame < 9; const u8 *oam = s->oam + engine * 0x400;
     mem[engine].frame = s->frame;
     for (int i = 1; i < 4; i++) {
         const u16 h = rd16v(io + 0x10 + 4 * i) & 0x1FF;
-        if ((h != mem[engine].hofs[i] && (dispcnt >> (8 + i) & 1)) || !next) mem[engine].rolled = s->frame;
+        if (!next) mem[engine].rolled = s->frame - 48;          /* what is put away stands still already, and is not to be seen for long */
+        else if (h != mem[engine].hofs[i] && (dispcnt >> (8 + i) & 1)) mem[engine].rolled = s->frame;
         mem[engine].hofs[i] = h;
     }
     const int world = !is3d || s->frame - mem[engine].rolled < 60;

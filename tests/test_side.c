@@ -5,6 +5,8 @@
 #include <string.h>
 #include "../runtime/hd_int.h"
 #include "../runtime/nds.h"
+#include "../runtime/learnt.h"
+#include "../runtime/hd_hud.h"
 static int bad;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAILED: " __VA_ARGS__); printf("\n"); bad = 1; } } while (0)
 static HdRec rec[2][SCREEN_H][SCREEN_W]; static HdLine line[2][SCREEN_H]; static HdSide side[2][SCREEN_H];
@@ -63,6 +65,30 @@ static u16 pages(int x, int y) { return y >= 100 ? 0xB18C : y >= 60 && y < 72 ? 
 static u16 theatre(int x, int y) { return (x &= 511) < 292 && x > 8 ? screenful(x, y) : (x & 7) < 2 ? 0xFFFF : 0x8421; }       /* what lies beyond was never filled: tile 0 */
 static int first_ = 32; static u16 ground(int x, int y) { return y >= 172 && x >= first_ && x < 500 ? (u16)(0x8200 + (x % 32) * (x % 32) / 9 + (y & 3) * 64) : 0; }
 static u16 buttons(int x, int y) { return x % 128 > 3 && x % 128 < 125 && y > 20 && y < 90 ? (u16)(0x8000 | (x % 128 / 9 * 3 + y) % 31) : 0; }
+/* what goes with a save state: all of it, forgotten and taken back, is as if nothing had been; and damaged, whatever it says, it does no harm */
+static void parts(Learnt *L) { side_learnt(L); hdgl_learnt(L); mesh_learnt(L); scene_learnt(L); hud_learnt(L); gpu2d_learnt(L); }
+static void memory(void) {
+    static HdRec was[SCREEN_H][2 * SIDE]; Learnt L = {.now = now, .way = LEARNT_COUNT}; parts(&L);
+    const u32 size = L.n; u8 *keep = calloc(1, size), *two = calloc(1, size);
+    scene(); for (int i = 0; i < 80; i++) show(level, sky, 1, 0, 88 + i, 0);
+    for (int i = 0; i < 30; i++) show(level, sky, 1, 0, 168, 0);
+    const float to = show(level, sky, 1, 0, 168, 0); memcpy(was, out, sizeof was);
+    CHECK(to == 0, "a level that was scrolled has open sides: %.1f", (double)to);
+    L = (Learnt){.at = keep, .now = now, .way = LEARNT_WRITE}; parts(&L); CHECK(L.n == size, "what was learnt is as long as was counted: %u, %u", L.n, size);
+    now = 5000000; L = (Learnt){.now = now, .way = LEARNT_FORGET}; parts(&L); CHECK(!side_layer(0, 1, (char[200]){0}, 200), "what was learnt is forgotten");
+    now = 700; L = (Learnt){.at = keep, .now = now, .way = LEARNT_READ}; parts(&L);
+    L = (Learnt){.at = two, .now = now, .way = LEARNT_WRITE}; parts(&L);
+    { const u32 cuts = hd_cuts[0]; const float f = show(level, sky, 1, 0, 168, 0); CHECK(f == to && hd_cuts[0] == cuts && !memcmp(was, out, sizeof was), "the picture after a state is the one before it: plain by %.1f, %u cuts", (double)f, hd_cuts[0] - cuts); }
+    u32 r = 7;
+    for (int t = 0; t < 60; t++) {
+        for (u32 i = 0; i < size; i++) { r = r * 1664525 + 1013904223; two[i] = t < 20 || r >> 29 == 0 ? (u8)(r >> 21) : keep[i]; }
+        L = (Learnt){.at = two, .now = now, .way = LEARNT_READ}; parts(&L);
+        for (int i = 0; i < 6; i++) { show(i & 1 ? chequers : ground, i & 2 ? sky : stars, 1, 0, 32 + i, t & 1); const float f = hd_side_to[0]; CHECK(f >= 0 && f <= 1, "damaged memory: the sides are plain by %f", (double)f); }
+        HudPiece p[3] = {{10, 4, 16, 16, 5}, {200, 4, 16, 16, 6}, {100, 90, 16, 16, 7}}; HudScene c = {.frame = now, .world = 1}; hud_decide(p, 3, &c);
+    }
+    L = (Learnt){.now = now, .way = LEARNT_FORGET}; parts(&L);
+    free(keep); free(two);
+}
 /* a window that shows the front layer from x1(y) to x2(y), and nothing of it elsewhere. miss: columns beside the screen that show other than what a wider DS would, let being how far off its edge may lie */
 static float mid, wide_;
 static float ring(int y, int k) { float q = wide_ * wide_ - ((float)y - 100) * ((float)y - 100); return 128 + (k ? 1.f : -1.f) * (q > 0 ? sqrtf(q) : 0); }
@@ -351,6 +377,7 @@ int main(void) {
     x = sheet(1u << 30, 256, 40, &tx); CHECK(x < 129, "a picture that does not come round was made wider: %.0f", (double)x);
     x = sheet(1u << 30 | 3u << 16, 60, 40, &tx); CHECK(x < 129, "a picture that is there once was made wider: %.0f", (double)x);
     x = sheet(0, 0, 90, &tx); CHECK(x < 129, "a sheet with other colours at its right was made wider: %.0f", (double)x);
+    memory();
     if (!bad) printf("ok: what goes on beside the screen does, and what does not is not made up\n");
     return bad;
 }
