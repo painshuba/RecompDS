@@ -7,7 +7,8 @@
  * In-between frames. A game sends the same model coordinates each frame and changes the matrices, so a
  * polygon is recognised in the next frame by its model coordinates; among equal ones (trees, sprites) the
  * nearest is taken. Its clip-space corners are then moved along a straight line. Polygons without a match,
- * and scenes that change altogether, stay as the game drew them until its next frame. */
+ * and scenes that change altogether, stay as the game drew them until its next frame. For the remastered picture the
+ * 2D layers move as well: see moves.h. */
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -95,7 +96,7 @@ struct Hires {
     Shot *shot[NSHOT]; Geo *geo[NGEO];
     u32 frame, seq;                 /* the last published frame and list */
     u32 ahead;                      /* the frame being made, once its 3D state is noted; 0: none */
-    const Way *rd_mid[2]; struct { int by; u32 from, to; } late;        /* late: 2D without 3D moves in steps: the display is `by` frames behind until frame `to`, but not back before `from` */
+    const Way *rd_mid[2];
     u32 rd_frame, rd_geo;           /* what hires_draw reads now: that frame, and lists from rd_geo to rd_geo + 1; 0: nothing */
     /* the machine's thread only */
     Shot *cur; Geo *build;
@@ -106,7 +107,7 @@ struct Hires {
     u8 *tex, *pal;
     int last_screen; u32 flips;
     int hd_want, sides[8], bare, needs;
-    Moves moves[2]; Way *mid[2][NMID], *mid_now[2], *mid_line; int mid_n[2]; u32 quick;     /* mid_line: while a line of it is drawn; quick: when 2D last moved in two frames running */
+    Moves moves[2]; Way *mid[2][NMID], *mid_now[2], *mid_line; int mid_n[2];     /* mid_line: while a line of it is drawn */
     /* the drawing thread only */
     Pool pool;
     Tex t[NTEX]; u32 tex_bytes, tick;
@@ -235,21 +236,10 @@ void hires_shown(Nds *s) {
         c->has3d = scr >= 0 && c->geo;
         if (!c->hd && __builtin_popcount(h->flips & 0xFF) >= 2) { memset(c->lines, 0, sizeof c->lines); c->has3d = 0; }
     }
-    u32 move = 0; int by = 0;
-    if (c && c->hd && atomic_load(&h->moving)) for (int e = 0; e < 2; e++) {
-        const MvStep *b = &h->moves[e].st[(h->moves[e].at + 1) & 3];
-        if (!moves_end(&h->moves[e])) continue;
-        const MvStep *n = &h->moves[e].st[(h->moves[e].at + 1) & 3];
-        if (b->frame && n->frame - b->frame < 2) h->quick = n->frame;
-        if (h->moves[e].frames > by) by = h->moves[e].frames, move = b->frame;
-    }
+    if (c && c->hd && atomic_load(&h->moving)) for (int e = 0; e < 2; e++) moves_end(&h->moves[e]);
     pthread_mutex_lock(&h->mu);
     h->ahead = 0; h->cur = 0;
     for (int e = 0; e < 2; e++) if (h->mid_now[e]) { if (c && h->mid_now[e]->lines == H) h->mid_now[e]->at = h->cur_frame - h->mid_now[e]->after; h->mid_now[e] = 0; }
-    if (by && h->cur_frame - h->quick > 60) {           /* not where a game moves in every frame: that is shown at once */
-        if (h->cur_frame > h->late.to) h->late.from = move;
-        h->late.by = by; h->late.to = h->cur_frame + 2 * (u32)by;
-    }
     if (c) { c->frame = h->cur_frame; h->frame = h->cur_frame; }
     pthread_mutex_unlock(&h->mu);
 }
@@ -1215,20 +1205,11 @@ int hires_draw(Hires *h, s64 now, const HiresOptions *o, HiresImage out[2]) {
         for (int i = 0; i < NSHOT; i++) { const Shot *s = h->shot[i]; if (s->frame && s->frame <= want && (!B || s->frame > B->frame)) B = s; }
         if (B) S = B;
     }
-    const int late = !smooth && o->smooth && !L->has3d && h->late.by && L->frame <= h->late.to;       /* 2D alone, in steps */
-    if (late) {
-        v = h->clock - h->late.by - 0.25;
-        if (v < (double)h->late.from) v = (double)h->late.from;
-        if (v > (double)L->frame) v = (double)L->frame;
-        const Shot *B = 0;
-        for (int i = 0; i < NSHOT; i++) { const Shot *s = h->shot[i]; if (s->frame && s->frame <= (u32)v && (!B || s->frame > B->frame)) B = s; }
-        if (B) S = B;
-    }
     const Way *mid[2] = {0, 0};
-    if ((smooth || late) && o->remaster && S->hd) {
+    if (smooth && o->remaster && S->hd) {
         int near = 0; const u32 want = (u32)v;
         for (int e = 0; e < 2; e++) for (int i = 0; i < NMID; i++) { const Way *m = h->mid[e][i]; if (!m || !m->at) continue; if (m->at == want) mid[e] = m; near |= !e && m->at + 4 > want && m->at < want + 4; }
-        if (near && smooth && o->smooth <= 60) v = want;        /* what is written on a figure goes with it: the 3D takes the same moments */
+        if (near && o->smooth <= 60) v = want;        /* what is written on a figure goes with it: the 3D takes the same moments */
     }
     const Geo *a = S->has3d ? h->geo[S->geo % NGEO] : 0, *b = 0;
     float t = 0;

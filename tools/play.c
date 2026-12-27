@@ -4,6 +4,7 @@
  *   ds FILE            both screens as the DS has them, PNG
  *   hd FILE [screen]   the remastered one of the screen with the 3D
  *   set NAME VALUE     w h scale tex shading shadows round wide hud soft smooth remaster size phase (microseconds from a frame to its picture)
+ *   clock TIME         the machine's clock: YYYY-MM-DDTHH:MM:SS
  *   moves N, regs N E  N frames: how the 2D layers, windows and sprites are placed in each, of both engines or in full of engine E
  *   seq N PREFIX K     N frames, every K-th picture kept as PREFIX000.png...; K 0: none
  *   flick N PREFIX     N frames: where a picture's pixels change and change back at once though the DS's do not; the worst three kept as PREFIX_k_0..2.png,
@@ -404,6 +405,7 @@ int main(int argc, char **argv) {
             printf("\n    "); for (int k = 0; k < 128; k++) { const u16 *a = (const u16 *)(const void *)(q + k * 8); if ((a[0] & 0x300) != 0x200 && (a[0] & 255) != 192) printf(" %d:%d,%d t%x", k, a[1] & 511, a[0] & 255, a[2]); }
             printf("\n");
         }
+        else if (sscanf(l, "clock %499s", a) == 1) { if (!rtc_option(s, "--rtc", a)) printf("clock YYYY-MM-DDTHH:MM:SS\n"); }       /* the machine's own; a game may read it only now and then */
         else if (!strncmp(l, "light", 5)) { const Mesh *m = hdgl_mesh(); printf("light: kept %u young %u ", m->nkv / 3, m->nyoung); printf("light: sun %.2f walls %.2f closed %.2f sky %.1f body %.2f, %u runs, up %.2f %.2f %.2f\n", m->fade, m->walls, m->closed, m->sky, m->body, m->nrun, m->up[0], m->up[1], m->up[2]); }
         else if (!strncmp(l, "why", 3)) {          /* what keeps runs from being one draw call */
             const Mesh *m = hdgl_mesh(); u32 c[12] = {0}, one[12] = {0}, big = 0, tris = m->ni / 3;

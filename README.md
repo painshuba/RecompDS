@@ -120,6 +120,7 @@ repeated. Where there is nothing to show at the sides, as in a video, they are p
 - **3D resolution**, 1x to 8x. The 3D scene is drawn again from the game's own models, not stretched. 2D graphics (text, menus, sprites) stay at the DS's resolution.
 - **Frame rate.** A DS game counts frames, so running it at more of them would speed it up. "Smooth" keeps its speed and draws moments between two
   of its 3D frames instead, up to 60 or 120 a second. The picture is then later by one of the game's 3D frames (about 1/30 s in a 30 fps game).
+  With Remaster on, menus, maps and sprites that move beside or before such 3D are drawn on their way as well.
   With Remaster on, pictures go out at even intervals, and when 120 can't be made in time it draws 60 instead, which looks smoother than an uneven number between; it tries 120 again later.
 - **Lower it when needed** takes a smaller resolution while a scene would not run smoothly at the chosen one. Above 6x more is drawn than the Thor's screens can
   show; it still makes edges cleaner.
