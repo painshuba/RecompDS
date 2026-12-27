@@ -59,6 +59,8 @@ static void fill(int to) { for (; filled < to; filled++) tape[filled & 511] = (u
 static u16 upright(int x, int y) { (void)y; return (u16)(0x9000 | (abs(x - 128) / 6 & 15)); }
 static u16 stars(int x, int y) { int u = (x + y / 64 * 37) % 85 - 20, v = y % 64 - 20; return u * u + v * v < 200 ? (u16)(0xFFFF - (x / 85 + y / 64) * 3) : 0; }
 static u16 chequers(int x, int y) { return y > 160 && y < 178 ? (x % 17 < 9) ^ (y < 169) ? 0xFE26 : 0xF826 : 0; }
+static u16 pages(int x, int y) { return y >= 100 ? 0xB18C : y >= 60 && y < 72 ? (x & 511) < 256 ? 0xFC00 : 0x83E0 : y >= 20 && y < 50 && (x & 511) > 255 ? 0x83E0 : 0; }        /* two pages of a menu in one map: a bar is alike, the rest is not */
+static u16 theatre(int x, int y) { return (x &= 511) < 292 && x > 8 ? screenful(x, y) : (x & 7) < 2 ? 0xFFFF : 0x8421; }       /* what lies beyond was never filled: tile 0 */
 static int first_ = 32; static u16 ground(int x, int y) { return y >= 172 && x >= first_ && x < 500 ? (u16)(0x8200 + (x % 32) * (x % 32) / 9 + (y & 3) * 64) : 0; }
 static u16 buttons(int x, int y) { return x % 128 > 3 && x % 128 < 125 && y > 20 && y < 90 ? (u16)(0x8000 | (x % 128 / 9 * 3 + y) % 31) : 0; }
 /* a window that shows the front layer from x1(y) to x2(y), and nothing of it elsewhere. miss: columns beside the screen that show other than what a wider DS would, let being how far off its edge may lie */
@@ -271,6 +273,9 @@ int main(void) {
     /* a picture comes up where only black was, on a screen whose 3D layer is on with nothing in it: its sides are plain from the first */
     scene(); for (int i = 0; i < 30; i++) show(0, 0, 0, 0, 0, 0); show(screenful, 0, 0, 0, 0, 0); for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x].pos3d = 0, rec[0][y][x].fl |= HD_FX; now++;
     { HdSnap n = {.frame = now, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; float f = side_read(&n, 0, 0, 0, out); CHECK(f == 1 && plain_sides(), "a picture that comes up changes its shape: %.2f", (double)f); }
+    other_ = 0x700; scene(); for (int i = 0; i < 40; i++) show(pages, 0, 1, 0, 0, 0);
+    { int next = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) next += out[y][x].c1 == 0x3E0; CHECK(!next, "the next page of a menu is seen beside this one: %d", next); }
+    other_ = 0x900; scene(); { float f = 0; for (int i = 0; i < 120; i++) f = show(theatre, 0, 1, 0, 30 - i / 12, 0); CHECK(f == 1 && plain_sides(), "a part of a map that was never filled is shown: %.2f", (double)f); } other_ = 0;
     /* a film shown by the 3D as one polygon before a black layer */
     scene(); memset(side_sheet, 0, sizeof side_sheet); CHECK(show(0, black, 0, 0, 0, 0) == 0, "black alone changes the picture's shape");
     scene(); memset(side_sheet[0], 1, sizeof side_sheet[0]); { float f = film(); CHECK(f == 1, "a film in the 3D layer is to have plain sides: %.2f", (double)f); } memset(side_sheet, 0, sizeof side_sheet);
