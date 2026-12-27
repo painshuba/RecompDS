@@ -1030,6 +1030,7 @@ static int sides(const HdSnap *n, int e, int screen, int is3d, float ex) {
     int cut = in[0] > 8 && in[1] > 8 && ends[0] * 2 > in[0] && ends[1] * 2 > in[1];
     int now = is3d && (place || flat < (was[screen].wide ? 192 : 134)) && drawn < (was[screen].wide ? 322 : 264) && !cut;
     was[screen].now = now;
+    hd_three_why[screen] = (u8)(!is3d | (!place && flat >= 134) << 1 | (drawn >= 264) << 2 | cut << 3);
     u32 gone = n->frame - was[screen].at;
     if (!was[screen].known || gone > 20) { was[screen].wide = now; was[screen].since = n->frame; }
     else if (now == was[screen].wide) was[screen].since = n->frame;

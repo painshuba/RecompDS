@@ -6,6 +6,7 @@
  * repeat like a pattern, has it been scrolled? Where too little of the sides can be told, they are plain: the picture's own colours at its edge
  * where they are even there, line by line, and black elsewhere. Nothing is made up, and the picture keeps its shape: it is never stretched. */
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 #include "hd_int.h"
 
@@ -19,7 +20,22 @@ u8 side_sheet[2][2][SCREEN_H];
 u8 side_home[2];                                /* the HUD is left where the DS has it: beside it is nothing but black or a colour */
 float hd_side_to[2];                             /* how far each screen's sides are plain, 0 to 1, for tools */
 u8 hd_side_why[2];                              /* and what speaks for it: 1 old things in the map, 2 lines that do not go on, 4 nothing there, 8 a frame before the 3D; 16: a world in 3D is seen at both edges; 32: no 3D beside it; 64: a layer is a box */
+u8 hd_three_why[2];                             /* why the 3D does not go on: 1 there is none, 2 it does not reach the edges, 4 a sheet lies over it, 8 its shapes end at both edges */
 static Lay lays[2][4];          /* by engine: a game that swaps its screens takes its layers along */
+
+/* in a few words why a screen's sides are plain, for the line of numbers over the picture; 0 when they are not */
+int hires_sides(int screen, char *out, size_t size) {
+    static const char *const by[8] = {"old map", "2D ends", "nothing there", "2D frame", 0, 0, "box"}, *const three[4] = {0, "3D ends short", "3D sheet", "3D cut at the edges"};
+    size_t n = 0; out[0] = 0;
+    if (hd_side_to[screen] <= 0) return 0;
+    const int why = hd_side_why[screen], own = why & 32 ? hd_three_why[screen] : 0;
+    for (int i = 0; i < 12; i++) {
+        const char *w = i < 8 ? why >> i & 1 ? by[i] : 0 : own >> (i - 8) & 1 ? three[i - 8] : 0;
+        if (w && n < size) n += (size_t)snprintf(out + n, size - n, "%s%s", n ? ", " : "", w);
+    }
+    if (!n) snprintf(out, size, "%s", "from before");
+    return 1;
+}
 
 static int apart(u16 a, u16 b) {                /* 0 alike to 93; one there and the other clear: 40 */
     if (!((a | b) & 0x8000)) return 0;

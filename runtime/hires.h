@@ -104,6 +104,7 @@ void hires_part_same(Hires *h, int engine, int line, const u32 *px);       /* or
 void hires_parted(Hires *h);
 HdHud *hires_hud(Hires *h, int engine, int line, int *world);      /* where the HUD's pieces of that line go; NULL: they stay. world (or NULL): the 3D of this frame is a place, seen with a view */
 int hires_reach(Hires *h);                /* half the width of the view that is shown, in DS pixels: 128, or more in widescreen */
+int hires_sides(int screen, char *out, size_t size);      /* in widescreen: is what is beside that screen plain, and why. Any thread, for display */
 int hires_hd_plain(Hires *h, int screen);       /* only what has 3D is remastered there */
 int hires_line(Hires *h, int line, HiLine *l);  /* 0: not wanted */
 void hires_line_done(Hires *h, int line, int screen, u32 hofs, u32 master_mode, u32 master_factor);

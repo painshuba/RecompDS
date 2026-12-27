@@ -1116,6 +1116,22 @@ FN(void, stop)(JNIEnv *e, jclass k) {
     pthread_join(present_th, 0);
     hd_stop();
 }
+/* widescreen is on, and a display shows no more than the DS did: why, so that a picture of it says so */
+static void sides_told(char *out, size_t size) {
+    static const char *const name[2] = {"top", "bottom"};
+    size_t n = 0; int w[2], h[2];
+    if (pthread_mutex_trylock(&win_mu)) return;
+    for (int i = 0; i < 2; i++) space(i, &w[i], &h[i]);
+    pthread_mutex_unlock(&win_mu);
+    pthread_mutex_lock(&frame_mu); const int on = opt_hd.wide; pthread_mutex_unlock(&frame_mu);
+    for (int i = 0; i < 2 && n < size; i++) {
+        char why[90];
+        if (!w[i] || (on && w[i] * 3 <= h[i] * 4 + 12)) continue;           /* a display of the DS's own shape has none */
+        if (!on) snprintf(why, sizeof why, "not asked for"); else if (!hires_sides(i, why, sizeof why)) continue;
+        n += (size_t)snprintf(out + n, size - n, "%s%s plain (%s)", n ? "; " : "\nsides: ", name[i], why);
+    }
+    if (!n && w[0] * 3 <= h[0] * 4 + 12 && w[1] * 3 <= h[1] * 4 + 12) snprintf(out, size, "\nsides: none, the screens' spaces are %dx%d and %dx%d", w[0], h[0], w[1], h[1]);
+}
 /* frames per second, percent of the frame time used, instructions interpreted so far; or "!" when the game crashed */
 FN(jstring, stats)(JNIEnv *e, jclass k) {
     char m[700];
@@ -1138,7 +1154,8 @@ FN(jstring, stats)(JNIEnv *e, jclass k) {
             else snprintf(what, sizeof what, "picture %dx%s", atomic_load(&now_scale), atomic_load(&opt_remaster) ? " (the GPU can't remaster)" : "");
             char of[40] = "";
             if (atomic_load(&opt_smooth)) snprintf(of, sizeof of, atomic_load(&even_hz) < atomic_load(&opt_smooth) ? " (held at %d, %d is too much)" : " of %d", atomic_load(&even_hz), atomic_load(&opt_smooth));
-            snprintf(m + n, sizeof m - (size_t)n, "\n%s (%s), %.0f fps%s, %.1f ms each; the game draws 3D at %d fps", what, by, atomic_load(&pic_fps10) / 10.0, of, atomic_load(&pic_ms10) / 10.0, f3);
+            n += snprintf(m + n, sizeof m - (size_t)n, "\n%s (%s), %.0f fps%s, %.1f ms each; the game draws 3D at %d fps", what, by, atomic_load(&pic_fps10) / 10.0, of, atomic_load(&pic_ms10) / 10.0, f3);
+            if (want_remaster() && atomic_load(&opt_fit)) sides_told(m + n, sizeof m - (size_t)n);
         }
     }
     if (m[0] != '!') {

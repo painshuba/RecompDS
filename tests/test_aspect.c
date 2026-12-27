@@ -37,6 +37,7 @@ int main(int argc, char **argv) {
     #define OPEN() ((double)-(s32)r32(cam + 0x68) / (s32)r32(cam + 0x60) / (0x15F / 4081.))
     w32(cam + 0x34, 0x1555); PLANES(); for (int i = 0; i < 12; i++) aspect_seen(s, r32(cam + 0x34), 171);
     CHECK(OPEN() > 2.2 && OPEN() < 2.4 && r32(cam + 0x60) + r32(cam + 0x70) == 0, "the sides of its view stay narrow: %.2f", OPEN());
+    CHECK(r32(cam + 0x34) == 0x1555, "a camera with sides needs no wide number: the game looks for what is under the stylus by it (%x)", r32(cam + 0x34));
     u32 got = 0; for (int i = 0; i < 6; i++) { s->arm9.r[14] = 0x100; got = aspect_seen(s, r32(cam + 0x34), 171); if (got < 0x2000) PLANES(); s->arm9.r[14] = 0x200; CHECK(aspect_seen(s, r32(cam + 0x34), 171) == 0x1555, "its projection is wide"); }
     CHECK(got > 0x2000, "who makes the planes is not found");
     for (int i = 0; i < 12; i++) aspect_seen(s, r32(cam + 0x34), 128);

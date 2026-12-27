@@ -221,6 +221,7 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
     private void showStatus(String s) {
         int how = set.number("stats");
         String now = (fast ? "▶▶  " : "") + (lid ? "Lid closed  " : "") + (s == null || how == 0 ? "" : how == 1 && s.contains(" fps") ? s.substring(0, s.indexOf(" fps") + 4) : s);
+        if (how > 1 && s != null && remastered() && !wide()) now += "\nsides: none, " + (set.on("hdWide") ? "“Whole pixels only” is on" : set.has("hdWide") ? "Widescreen is off in this game's own settings" : "Widescreen is off");
         if (!now.contentEquals(status.getText())) status.setText(now.trim());
         status.setVisibility(now.isEmpty() ? View.GONE : View.VISIBLE);
     }
