@@ -483,12 +483,30 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     }
     int over = sheet[0] > 170 && sheet[1] > 170;
     /* or one with every other line left out, which is how some make a tint */
-    static u8 lined[SCREEN_H]; int same = 0, some = 0;
-    if (!over && sheet[0] > 80 && sheet[1] > 80) {
-        for (int y = 0; y < SCREEN_H; y++) { const HdRec *r = rec[y]; lined[y] = r[0].id1 == 4 && r[8].id1 == 4 && r[247].id1 == 4 && r[255].id1 == 4 && r[0].c1 == r[8].c1 && r[0].c1 == r[247].c1 && r[0].c1 == r[255].c1; some += lined[y]; }
-        for (int y = 0; y + 2 < SCREEN_H; y++) same += lined[y] == lined[y + 2] && lined[y] != lined[y + 1];
+    static u8 lined[SCREEN_H]; HdRec tint = {0}; int comb = 0;
+    #define TINT(x) (r[x].id1 == 4 && r[x].c1 == tint.c1 && r[x].fl == tint.fl)
+    if (!over && sheet[0] > 32 && sheet[1] > 32) {
+        int votes = 0, by[2] = {0, 0}, bare = 0;
+        for (int y = 0; y < SCREEN_H; y++) { const HdRec *r = rec[y]; if (!votes) tint = r[0]; votes += TINT(0) && TINT(8) && TINT(247) && TINT(255) ? 1 : votes && r[0].id1 == 4 ? -1 : 0; }
+        for (int y = 0; y < SCREEN_H; y++) { const HdRec *r = rec[y]; lined[y] = (TINT(0) || TINT(8)) && (TINT(247) || TINT(255)); by[y & 1] += lined[y]; }
+        const int odd = by[1] > by[0];
+        /* something may lie on it, or slide out over the edge: there is no line where the edge shows what lies behind */
+        for (int y = odd; y < SCREEN_H; y += 2) if (!lined[y]) { const HdRec *r = rec[y]; bare += (r[0].id1 != 4 && r[8].id1 != 4) || (r[247].id1 != 4 && r[255].id1 != 4); lined[y] = 1; }
+        comb = by[odd] >= 40 && by[!odd] < 3 && bare < 4;
+        if (comb) for (int y = !odd; y < SCREEN_H; y += 2) lined[y] = 0;
     }
-    const int comb = some > 80 && same > 170;
+    /* where a sprite lay across the edge before the tint: what is left of it beside the screen lies before it, too. Games stop it there, just out of sight: it goes on, left columns further by now */
+    static u8 crossed[2][2][SCREEN_H + 1]; static int left[2][2];
+    if (!comb) memset(crossed[screen], 0, sizeof crossed[screen]), left[screen][0] = left[screen][1] = 0;
+    else for (int k = 0; k < 2; k++) {
+        int now = 0, was = 0;
+        for (int y = 0; y < SCREEN_H; y++) if (lined[y]) { const HdRec *r = rec[y] + (k ? 255 : 0); was |= crossed[screen][k][y]; if (r->id1 == 4 && (r->c1 != tint.c1 || r->fl != tint.fl)) now = crossed[screen][k][y] = crossed[screen][k][y + 1] = 1; }
+        for (int d = 1; (was || now) && d > -2; d -= 2) for (int y = d > 0 ? 1 : SCREEN_H - 2; y >= 0 && y < SCREEN_H; y += d) if (!crossed[screen][k][y] && crossed[screen][k][y - d]) {        /* and all of it: its corners may not reach the edge */
+            int any = 0; for (int x = 0; x < SIDE; x++) any |= S[y].obj[k][x]; crossed[screen][k][y] = any >> 15 & 1;
+        }
+        left[screen][k] = now ? 0 : was && left[screen][k] < SIDE ? left[screen][k] + 5 : left[screen][k];
+    }
+    #undef TINT
     /* a picture put together from sprites, from edge to edge: like any other picture as large as the screen */
     int tiled = 0;
     for (int y = 0; y < SCREEN_H; y++) { const HdRec *r = rec[y]; tiled += r[2].id1 == 4 && r[64].id1 == 4 && r[128].id1 == 4 && r[192].id1 == 4 && r[253].id1 == 4; }
@@ -579,8 +597,9 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                     ns++;
                 }
                 for (int x = from; x < to; x++) {
+                    const int ox = !crossed[screen][k][y] ? x : k ? x - left[screen][k] : x + left[screen][k];
                     u16 c[2] = {D->backdrop, D->backdrop}; u8 id[2] = {5, 5}; int f = 0, ps = 16; u8 fl = (u8)(m >> 5 & 1);
-                    if (over || bar[y] || (comb && lined[y])) { c[0] = edge->c1; id[0] = 4; f = 1; fl = (u8)((fl & 1) | (edge->fl & ~3)); }
+                    if (over || bar[y] || (comb && lined[y] && !(crossed[screen][k][y] && ox >= 0 && ox < SIDE && D->obj[k][ox] & 0x8000 && D->oprio[k][ox] < 4))) { const HdRec *v = comb && lined[y] ? &tint : edge; c[0] = v->c1; id[0] = 4; f = 1; fl = (u8)((fl & 1) | (v->fl & ~3)); }
                     for (int i = 0; i < ns; i++) {
                         u16 v;
                         if (!what[i]) { if (ps == 16) ps = f; fl |= HD_SOLID3D; continue; }
@@ -588,9 +607,9 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                         if (what[i] == 1) v = px[i][x];
                         else if (what[i] == 2) v = one[i];
                         else {
-                            if (D->oprio[k][x] != pr[i]) continue;
-                            v = px[i][x];
-                            if ((v & 0x8000) && !f && D->osemi[k][x]) fl |= (u8)(D->osemi[k][x] == 2 ? HD_OBJALPHA | (D->oeva[k][x] - 1) << 4 : HD_SEMI);
+                            if (ox < 0 || ox >= SIDE || D->oprio[k][ox] != pr[i]) continue;
+                            v = px[i][ox];
+                            if ((v & 0x8000) && !f && D->osemi[k][ox]) fl |= (u8)(D->osemi[k][ox] == 2 ? HD_OBJALPHA | (D->oeva[k][ox] - 1) << 4 : HD_SEMI);
                         }
                         if (v & 0x8000) { c[f] = v & 0x7FFF; id[f++] = num[i]; }
                     }

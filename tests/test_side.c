@@ -279,6 +279,15 @@ int main(void) {
     for (int y = 0; y < SCREEN_H; y += 2) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){0x443, 0, 4, 5, 1, HD_SOLID3D};
     { HdSnap n = {.frame = now, .has3d = 1, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; side_read(&n, 0, 0, 3, out); }
     CHECK(count(4) == all / 2 && out[0][0].id1 == 4 && out[1][0].id1 != 4, "a tint of every other line: %d of %d", count(4), all / 2);
+    /* and with a sign on it that lies across the right edge: it is no end of the tint; and gone from the edge it goes on out */
+    for (int i = 0; i < 40; i++) {
+        now++; for (int y = 60; y < 90; y++) { for (int x = 200; x < SCREEN_W; x++) rec[0][y][x] = i < 4 ? (HdRec){0x1F, 0, 4, 5, 1, HD_SOLID3D} : rec[0][y & 1][x]; for (int x = 0; x < SIDE; x++) side[0][y].obj[1][x] = x < 20 ? 0x801F : 0, side[0][y].oprio[1][x] = x < 20 ? 0 : 4; }
+        for (int y = 0; y < SCREEN_H; y++) side[0][y].on = 1, side[0][y].nseq = 2, side[0][y].id[0] = 4, side[0][y].pr[0] = 0, side[0][y].id[1] = 0, side[0][y].pr[1] = 1, side[0][y].wm[1] = 63;
+        HdSnap n = {.frame = now, .has3d = 1, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; side_read(&n, 0, 0, 3, out);
+        int tint = 0, sign = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) tint += out[y][x].id1 == 4 && out[y][x].c1 == 0x443, sign += out[y][x].id1 == 4 && out[y][x].c1 == 0x1F;
+        if (i < 4) CHECK(sign == 30 * 20 && tint == all / 2 - 15 * 20, "a sign across the edge of a tint: %d of it, %d of the tint", sign, tint);
+        if (i > 20) CHECK(!sign && tint == all / 2, "a sign that is gone: %d of it are left beside the screen, %d", sign, tint);
+    }
     /* a picture made of sprites that cover the screen, and a few large ones that do not */
     for (int few = 0; few < 2; few++) {
         scene(); show(0, 0, 0, 0, 0, 0); now++;
