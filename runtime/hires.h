@@ -39,6 +39,7 @@ void hires_attach(struct Nds *s, Hires *h);     /* from the next frame on; NULL 
 int hires_no_need(Hires *h, u32 frame);
 int hires_unseen(Hires *h);                 /* the same for a line of 2D, which is then left out: hires_bare */
 int hires_bare(Hires *h);
+void hires_all(Hires *h);                   /* ... the next frame is to have all of it */
 void hires_remaster(struct Nds *s, int on);     /* between frames: take the notes a remastered picture needs, from the next frame on */
 void hires_time(Hires *h, s64 frame_end_ns);    /* before the lines of a picture: when it is due */
 

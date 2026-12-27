@@ -1,7 +1,7 @@
 /* Plays a game without a screen from a script, and draws the remastered picture of it: for finding what is wrong with one, and how long it takes.
  *   play game.nds game.twp < script
  *   run N | keys abxylrseUDWE or - | press KEYS [frames] | touch X Y | up | tap X Y | mash N | store FILE | load FILE
- *   ds FILE            both screens as the DS has them, PNG
+ *   ds FILE            both screens as the DS has them, PNG; under a remastered picture only with `set whole 1` before the last frame
  *   hd FILE [screen]   the remastered one of the screen with the 3D
  *   set NAME VALUE     w h scale tex shading shadows round wide hud soft smooth remaster size phase (microseconds from a frame to its picture)
  *   clock TIME         the machine's clock: YYYY-MM-DDTHH:MM:SS

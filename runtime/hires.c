@@ -106,7 +106,7 @@ struct Hires {
     u32 texver[TEXPG], palver[PALPG];
     u8 *tex, *pal;
     int last_screen; u32 flips;
-    int hd_want, sides[8], bare, needs, spare;       /* spare: nobody looks at this frame's own pixels */
+    int hd_want, sides[8], bare, needs, spare, all;     /* spare: nobody looks at this frame's own pixels; all: they are asked for */
     Moves moves[2]; Way *mid[2][NMID], *mid_now[2], *mid_line; int mid_n[2];     /* mid_line: while a line of it is drawn */
     /* the drawing thread only */
     Pool pool;
@@ -163,10 +163,11 @@ void hires_time(Hires *h, s64 t) { h->due = t; }
 void hires_remaster(Nds *s, int on) { if (s->hi) s->hi->hd_want = on && atomic_load(&s->hi->hd) >= 0; }
 int hires_bare(Hires *h) { return h->bare; }
 int hires_whole;                        /* for the tools: every frame is drawn in full */
-int hires_no_need(Hires *h, u32 frame) {        /* one in 32 is drawn all the same: for the pictures of save states */
+void hires_all(Hires *h) { h->all = 1; }
+int hires_no_need(Hires *h, u32 frame) {        /* now and then one is drawn all the same, for when the remastered picture is turned off; it takes longer than any other frame */
     int needs = h->needs;
     h->needs = 0;
-    return h->hd_want && atomic_load(&h->hd) > 0 && !needs && !hires_whole && (frame & 31);
+    return h->hd_want && atomic_load(&h->hd) > 0 && !needs && !hires_whole && !h->all && (frame & 255);
 }
 int hires_unseen(Hires *h) { h->bare |= h->spare; return h->spare; }
 s64 hires_began(Hires *h) { return atomic_load(&h->hd) > 0 ? hdgl_began() : 0; }
@@ -250,7 +251,7 @@ void hires_frame(Nds *s, int drawn) {
     u32 next = ++h->cur_frame;
     Shot *n = h->shot[next % NSHOT];
     s->arm9.beside = hires_reach(h) > 128 ? SIDE : 0;       /* sprites the game would leave out are wanted beside the screen */
-    h->bare = 0; h->spare = h->hd_want && atomic_load(&h->hd) > 0 && !hires_whole && (s->frame & 31);
+    h->bare = 0; h->spare = h->hd_want && atomic_load(&h->hd) > 0 && !hires_whole && !h->all && (s->frame & 255); h->all = 0;
     h->cur = s->skip_next || (h->rd_frame && n->frame == h->rd_frame) ? 0 : n;
     if (h->cur) n->frame = 0;
     n = h->cur;

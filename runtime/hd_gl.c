@@ -880,41 +880,45 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
 #undef m
 /* ---- the two screens ---- */
 static struct { int filled, grown; u32 l[192][4]; HdRec rec[192][256], beside[192][2 * SIDE]; } sent[2];       /* what the chip has: a status bar or a menu often stays as it is */
-/* Puts the pieces of a HUD in, out columns further out than the DS has them. */
-void hdgl_hud(const HdHud *U, int e, int out, HdRec rec[192][256], HdRec beside[192][2 * SIDE]) {
-    for (int y = 0; y < 192; y++) if (U->on[y] == e + 1) for (int k = 0; k < 2; k++) for (int i = 0; i < HUD_WIDE; i++) {
+/* Puts the pieces of a HUD in, out columns further out than the DS has them: in one line, and in all. */
+static void hud_row(const HdHud *U, int y, int out, HdRec rec[256], HdRec beside[2 * SIDE]) {
+    for (int k = 0; k < 2; k++) for (int i = 0; i < HUD_WIDE; i++) {
         const HdRec *p = &U->px[y][k][i];
         const int x = k ? 256 - HUD_WIDE + i + out : i - out;
         if (!p->pos3d || x < -SIDE || x >= 256 + SIDE) continue;
-        HdRec *t = x < 0 ? &beside[y][SIDE + x] : x > 255 ? &beside[y][SIDE + x - 256] : &rec[y][x];
+        HdRec *t = x < 0 ? &beside[SIDE + x] : x > 255 ? &beside[SIDE + x - 256] : &rec[x];
         const u8 solid = t->fl & HD_SOLID3D;
         if (p->pos3d > 1) *t = *p, t->pos3d = 3;
         else *t = (HdRec){p->c1, t->c1, p->id1, t->id1, (u8)(t->pos3d ? 3 : 1), p->fl};
         t->fl |= solid;
     }
 }
+void hdgl_hud(const HdHud *U, int e, int out, HdRec rec[192][256], HdRec beside[192][2 * SIDE]) { for (int y = 0; y < 192; y++) if (U->on[y] == e + 1) hud_row(U, y, out, rec[y], beside[y]); }
 static int notes(const HdSnap *n, int e, const HdSettings *S, HdRec beside[192][2 * SIDE], int out) {       /* 1: not as they were */
-    static HdRec whole[192][256], wings[192][2 * SIDE];
-    const HdRec (*rec)[256] = n->rec[e];
-    int hud = 0;
-    for (int y = 0; n->hud && y < 192; y++) hud |= n->hud->on[y] == e + 1;
-    if (hud) { memcpy(whole, rec, sizeof whole); memcpy(wings, beside, sizeof wings); hdgl_hud(n->hud, e, out, whole, wings); rec = (const void *)whole; beside = wings; }
     static u32 l[192][4];
     const u32 ground = n->has3d && !(n->disp3dcnt & 0x4000) && (rd32r(n->regs + 0x50) >> 16 & 31);
     for (int y = 0; y < 192; y++) {
         const HdLine *H = &n->line[e][y];
         l[y][0] = H->bldcnt | (u32)H->hofs << 16; l[y][1] = (u32)(H->is3d && n->has3d) | (u32)(H->effect & 3) << 1 | (u32)H->eva << 8 | (u32)H->evb << 16 | (u32)H->ey << 24; l[y][2] = H->mb | (u32)H->mf << 8; l[y][3] = ground;
     }
-    int same = sent[e].filled && !memcmp(sent[e].l, l, sizeof l), lines = !same, pixels = !sent[e].filled || memcmp(sent[e].rec, rec, sizeof sent[e].rec), more = !sent[e].filled || memcmp(sent[e].beside, beside, sizeof sent[e].beside);
+    /* the lines that are not as the chip has them, from the first to the last */
+    const int all = !sent[e].filled, lines = all || memcmp(sent[e].l, l, sizeof l);
+    int from[2] = {192, 192}, to[2] = {-1, -1};
+    for (int y = 0; y < 192; y++) {
+        HdRec row[256], wing[2 * SIDE]; const HdRec *r = n->rec[e][y], *b = beside[y];
+        if (n->hud && n->hud->on[y] == e + 1) { memcpy(row, r, sizeof row); memcpy(wing, b, sizeof wing); hud_row(n->hud, y, out, row, wing); r = row; b = wing; }
+        if (all || memcmp(sent[e].rec[y], r, sizeof row)) { memcpy(sent[e].rec[y], r, sizeof row); if (y < from[0]) from[0] = y; to[0] = y; }
+        if (all || memcmp(sent[e].beside[y], b, sizeof wing)) { memcpy(sent[e].beside[y], b, sizeof wing); if (y < from[1]) from[1] = y; to[1] = y; }
+    }
+    const int pixels = to[0] >= 0 || to[1] >= 0;
     if (lines) { memcpy(sent[e].l, l, sizeof l);
     bind(1, t_line[e]); glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 192, GL_RGBA_INTEGER, GL_UNSIGNED_INT, l); }
-    if (pixels) { memcpy(sent[e].rec, rec, sizeof sent[e].rec);
-    bind(0, t_rec[e]); glTexSubImage2D(GL_TEXTURE_2D, 0, SIDE, 0, 256, 192, GL_RG_INTEGER, GL_UNSIGNED_INT, rec); }
-    if (more) { memcpy(sent[e].beside, beside, sizeof sent[e].beside);
-    bind(0, t_rec[e]); glPixelStorei(GL_UNPACK_ROW_LENGTH, 2 * SIDE);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SIDE, 192, GL_RG_INTEGER, GL_UNSIGNED_INT, beside); glTexSubImage2D(GL_TEXTURE_2D, 0, SIDE + 256, 0, SIDE, 192, GL_RG_INTEGER, GL_UNSIGNED_INT, beside[0] + SIDE);
+    if (pixels) bind(0, t_rec[e]);
+    if (to[0] >= 0) glTexSubImage2D(GL_TEXTURE_2D, 0, SIDE, from[0], 256, to[0] - from[0] + 1, GL_RG_INTEGER, GL_UNSIGNED_INT, sent[e].rec[from[0]]);
+    if (to[1] >= 0) { const HdRec *b = sent[e].beside[from[1]]; const int h = to[1] - from[1] + 1;
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 2 * SIDE);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, from[1], SIDE, h, GL_RG_INTEGER, GL_UNSIGNED_INT, b); glTexSubImage2D(GL_TEXTURE_2D, 0, SIDE + 256, from[1], SIDE, h, GL_RG_INTEGER, GL_UNSIGNED_INT, b + SIDE);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0); }
-    pixels |= more;
     sent[e].filled = 1;
     if (lines || pixels) sent[e].grown = 0;
     if (!S->smooth2d || sent[e].grown) return lines || pixels;

@@ -7,8 +7,9 @@
 
 #define KEEP 8192
 #define FULL 24.f               /* pictures of the DS until a new shadow is all there */
-typedef struct { float p[4][3], uv[4][2], c[3], r, size, age; HdTex *tex; u32 seen, used, next, id; u8 n, good, gone, wrap; } Kept;
+typedef struct { float p[4][3], uv[4][2], c[3], r, size, age; HdTex *tex; u32 seen, used, id; u8 n, good, gone, wrap; } Kept;
 static struct Store { Kept k[KEEP]; u32 n, head[4096]; float cell; } store[2];
+static struct { float x, y, r; u32 next; } near_[KEEP];         /* of the store at hand: what a search looks at first, close together in memory */
 static u8 young_[GEO_POLYS];
 static KeepVtx kv[KEEP * 6];
 static KeepRun kr[KEEP];
@@ -19,7 +20,7 @@ void keep_forget(int which) { store[which & 1].n = 0; store[which & 1].cell = 0;
 static u32 bucket(int x, int y, int z) { u32 h = (u32)x * 73856093u ^ (u32)y * 19349663u ^ (u32)z * 83492791u; return (h ^ h >> 15) & 4095; }
 static void chain(struct Store *S) {
     memset(S->head, 0xFF, sizeof S->head);
-    for (u32 i = 0; i < S->n; i++) { Kept *k = &S->k[i]; u32 b = bucket((int)floorf(k->c[0] / S->cell), (int)floorf(k->c[1] / S->cell), (int)floorf(k->c[2] / S->cell)); k->next = S->head[b]; S->head[b] = i; }
+    for (u32 i = 0; i < S->n; i++) { Kept *k = &S->k[i]; u32 b = bucket((int)floorf(k->c[0] / S->cell), (int)floorf(k->c[1] / S->cell), (int)floorf(k->c[2] / S->cell)); near_[i].x = k->c[0]; near_[i].y = k->c[1]; near_[i].r = k->r; near_[i].next = S->head[b]; S->head[b] = i; }
 }
 static void put(const float *m, const float *p, float *o) { for (int i = 0; i < 3; i++) o[i] = p[0] * m[i] + p[1] * m[3 + i] + p[2] * m[6 + i] + m[9 + i]; }
 
@@ -50,9 +51,11 @@ const u8 *keep_read(const Geo *g, const float (*at)[3], const u8 *how, const u32
         int lo[3], hi[3]; u32 best = ~0u; float least = tol * tol;
         for (int a = 0; a < 3; a++) { lo[a] = (int)floorf((c[a] - tol) / S->cell); hi[a] = (int)floorf((c[a] + tol) / S->cell); if (hi[a] > lo[a] + 1) { lo[a] = (int)floorf(c[a] / S->cell); hi[a] = lo[a] + 1; } }
         for (int x = lo[0]; x <= hi[0]; x++) for (int y = lo[1]; y <= hi[1]; y++) for (int z = lo[2]; z <= hi[2]; z++)
-            for (u32 k = S->head[bucket(x, y, z)]; k != ~0u; k = S->k[k].next) {
+            for (u32 k = S->head[bucket(x, y, z)]; k != ~0u; k = near_[k].next) {
+                const float dx = near_[k].x - c[0], dy = near_[k].y - c[1];
+                if (dx * dx + dy * dy >= least || fabsf(near_[k].r - r) > tol * 2) continue;
                 const Kept *q = &S->k[k];
-                if (q->used == t || q->n != p->n || fabsf(q->r - r) > tol * 2) continue;
+                if (q->used == t || q->n != p->n) continue;
                 float d = 0; for (int a = 0; a < 3; a++) d += (q->c[a] - c[a]) * (q->c[a] - c[a]);
                 if (d < least) { least = d; best = k; }
             }
@@ -69,7 +72,7 @@ const u8 *keep_read(const Geo *g, const float (*at)[3], const u8 *how, const u32
             q->good = 0; q->age = fresh ? FULL : how[i] == 3 ? 0 : age[i]; q->r = r; q->n = p->n;
             memcpy(q->c, c, sizeof c);
             u32 b = bucket((int)floorf(c[0] / S->cell), (int)floorf(c[1] / S->cell), (int)floorf(c[2] / S->cell));
-            q->next = S->head[b]; S->head[b] = S->n++;
+            near_[S->n].x = c[0]; near_[S->n].y = c[1]; near_[S->n].r = r; near_[S->n].next = S->head[b]; S->head[b] = S->n++;
         }
         if (best == ~0u || tex != q->tex || q->gone) {
             memcpy(q->p, w, sizeof w); q->tex = tex; q->wrap = (u8)(p->tex >> 16 & 15);

@@ -14,6 +14,7 @@
 
 static Nds *s;
 static int bad;
+extern int hires_whole;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAILED: " __VA_ARGS__); printf("\n"); bad = 1; } } while (0)
 static void gx(u32 cmd, u32 v) { gpu3d_io_write(s, 0, 0x400 + 4 * cmd, 4, v); }
 static void io16(u32 a, u16 v) { memcpy(&s->io[0][a], &v, 2); }
@@ -164,6 +165,7 @@ int main(int argc, char **argv) {
     { u32 v = 0x3F000000; gpu3d_io_write(s, 0, 0x350, 4, v); gpu3d_io_write(s, 0, 0x354, 2, 0x7FFF); }
 
     dir = argc > 1 ? argv[1] : 0;
+    hires_whole = 1;                /* the DS's own picture is looked at, too */
     u64 plain[4];
     h = hires_create(2);
     frame(.7);                      /* a scene shows in the frame after the one it is sent in: go round once first */
@@ -181,6 +183,10 @@ int main(int argc, char **argv) {
     hires_draw(h, due, &o, im);
     if (hires_remastered(h) < 0) { printf("no OpenGL ES 3 here: the remastered picture is not tested\n"); return bad; }
 
+    /* mostly nobody looks at the DS's own, and it is not made; asked for, it is there in the next frame */
+    hires_whole = 0; frame(.7); frame(.5); CHECK(hires_bare(h) && fb_hash() != plain[1], "the DS's own picture is made for nobody");
+    hires_all(h); frame(.5); CHECK(!hires_bare(h) && fb_hash() == plain[1], "the DS's own picture was asked for and is not there");
+    hires_whole = 1;
     /* against the DS's own */
     for (int k = 0; k < 2; k++) {
         if (k) { o.hd.textures = HD_TEX_PAINTED; o.hd.smooth2d = o.hd.shading = o.hd.shadows = o.hd.round = o.hd.wide = 1; o.hd.scale = 4; }
