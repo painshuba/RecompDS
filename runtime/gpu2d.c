@@ -808,11 +808,12 @@ static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_p
         if (objon && obj.prios >> pr & 1) { seq_id[nseq] = 4; seq_pr[nseq++] = pr; }
         for (int i = 0; i < 4; i++) if (en[i] && bgprio[i] == pr) { seq_id[nseq] = i; seq_pr[nseq++] = pr; }
     }
+    static struct { int calm, some, like, out; } sways[2][4];
     if (D) {            /* what is beside the screen */
         D->on = 1; D->is3d = (u8)is3d; D->backdrop = backdrop & 0x7FFF;
         Layer far;
         for (int i = 0; i < 4; i++) {
-            D->kind[i] = 0; D->alone[i] = 0;
+            D->kind[i] = 0; D->alone[i] = 0; D->sway[i] = 0;
             if (!en[i] || (i == 0 && is3d)) continue;
             u16 cnt = rd16v(io + 8 + 2 * i);
             D->kind[i] = types[i] ? 2 : 1; D->cnt[i] = cnt; D->again[i] = 0;
@@ -820,6 +821,12 @@ static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_p
                 D->at[i] = (s16)(s->bgref[engine][i - 2].v[0] >> 8); D->down[i] = (s16)((s->bgref[engine][i - 2].v[1] >> 8) - s->bgref[engine][i - 2].line[1]);
                 D->round[i] = (cnt & 0x2000) && (types[i] == 2 && (cnt & 0x80) ? (cnt >> 14) == 1 : (cnt >> 14) <= 1);
             } else { D->at[i] = (s16)(rd16v(io + 0x10 + 4 * i) & 0x1FF); D->down[i] = (s16)(rd16v(io + 0x12 + 4 * i) & 0x1FF); D->round[i] = !(cnt & 0x4000); if (!line && !part && cnt & 0x4000) D->alone[i] = gpu2d_left_out(s, engine, dispcnt, i, cnt, (u32)D->at[i], (u32)D->down[i]); }
+            /* a visor or a cockpit that sways: its left and right edges have nothing to do with each other, and it never goes far */
+            const int way = types[i] ? 99 : (s8)D->at[i];
+            if (!line && !part) { sways[engine][i].calm = is3d && D->round[i] && bgprio[i] < bgprio[0] && way >= -SIDE_IN && way <= SIDE_IN ? sways[engine][i].calm + 1 : 0;
+                if (sways[engine][i].calm < 30 || sways[engine][i].some > 3) sways[engine][i].out = sways[engine][i].calm >= 30 && sways[engine][i].like * 2 < sways[engine][i].some; sways[engine][i].some = sways[engine][i].like = 0; }
+            D->sway[i] = sways[engine][i].out && way >= -SIDE_IN && way <= SIDE_IN ? (s8)way : 0;
+            if (sways[engine][i].calm) { const u16 a = bgs[i].px[-way & 255], b = bgs[i].px[(-way - 1) & 255]; int some = 0; for (int x = 0; x < abs(way); x++) some |= bgs[i].px[way > 0 ? SCREEN_W - 1 - x : x]; sways[engine][i].some += some >> 15; sways[engine][i].like += (a & b) >> 15 && a == b; }
             int same = 1;
             for (int x = 1; x < SCREEN_W; x++) same &= bgs[i].px[x] == bgs[i].px[0];
             if (same) D->again[i] = 0x80;       /* one colour, which tells nothing */
@@ -853,10 +860,15 @@ static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_p
         if (!is3d && hires_hd_plain(s->hi, H->screen)) H->unnoted = 1;
         else {
             const u8 *mask = D && winen ? hdmask : wmask;
+            u16 round_[4][SIDE_IN];                     /* what came round is not shown there */
+            #define CAME(i) bgs[i].px + (D->sway[i] > 0 ? SCREEN_W - D->sway[i] : 0)
+            if (D) for (int i = 1; i < 4; i++) if (D->kind[i] && D->sway[i]) { const size_t n = (size_t)abs(D->sway[i]) * 2; memcpy(round_[i], CAME(i), n); memset(CAME(i), 0, n); }
             int on = D && hud.any && hud.engine == engine && (hud.lines[line >> 5] >> (line & 31) & 1);
             HdHud *U = on ? hires_hud(s->hi, engine, line, 0) : 0;
             if (U) hud_line(s, engine, io, dispcnt, line, U, rec, seq_id, seq_pr, nseq, bgs, &obj, objon, mask, backdrop & 0x7FFF, is3d, blind, any_semi);
             else notes(rec, seq_id, seq_pr, nseq, bgs, &obj, mask, backdrop & 0x7FFF, is3d, blind, any_semi);
+            if (D) for (int i = 1; i < 4; i++) if (D->kind[i] && D->sway[i]) memcpy(CAME(i), round_[i], (size_t)abs(D->sway[i]) * 2);
+            #undef CAME
         }
         if (part && !H->unnoted) return;
         if (blind || (!H->unnoted && !(engine == 0 && capture_covers(s, line)) && hires_unseen(s->hi))) { memset(line_px, 0, SCREEN_W * 2); return; }      /* nobody shows it */

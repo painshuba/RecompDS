@@ -611,7 +611,11 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                     num[ns] = (u8)b; pr[ns] = D->pr[i]; px[ns] = 0; one[ns] = 0;
                     if (b == 0 && D->is3d) what[ns] = 0;
                     else if (b == 4) { what[ns] = 3; px[ns] = D->obj[k]; }
-                    else if (rim[b][k] >= 0) {          /* as far as it goes, and its last column from there on */
+                    else if (D->sway[b]) {              /* what came round, and nothing more */
+                        static u16 came[4][SIDE]; const int far = k ? -D->sway[b] : D->sway[b];
+                        for (int x = 0; x < SIDE; x++) came[b][x] = (k ? x : SIDE - 1 - x) < far ? D->bg[b][k][x] : 0;
+                        what[ns] = 1; px[ns] = came[b];
+                    } else if (rim[b][k] >= 0) {          /* as far as it goes, and its last column from there on */
                         static u16 brim_[4][SIDE]; const u16 *own = D->bg[b][k]; const int far = rim[b][k];
                         const u16 last = far ? own[k ? far - 1 : SIDE - far] : D->in[b][k][k ? SIDE_IN - 1 : 0];
                         for (int x = 0; x < SIDE; x++) brim_[b][x] = (k ? x : SIDE - 1 - x) < far ? own[x] : last;
