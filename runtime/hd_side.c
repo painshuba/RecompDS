@@ -138,6 +138,31 @@ static int strips(const HdSide *S, const HdRec (*rec)[SCREEN_W], int bg, Lay *L,
     }
     return n;
 }
+/* Where a level's ground stops beside the screen: its pattern goes on just as it is up to one column, and from there on is nothing. A pit has a drawn edge; this is where
+ * the level's map ends, as far as anyone was to see it. The lines of it, and the first empty column counted from the screen, or -1 */
+static int torn(const HdSide *S, const HdRec (*rec)[SCREEN_W], int bg, int k, Lay *L, int fresh, u32 frame, u8 *rows) {
+    static u8 now[SCREEN_H]; int n = 0, at = -1;
+    for (int y = 0; y < SCREEN_H; y++) n += S[y].on == 1 && S[y].kind[bg] && !(S[y].bg[bg][k][k ? SIDE - 1 : 0] & 0x8000) && S[y].in[bg][k][k ? SIDE_IN - 1 : 0] & 0x8000;
+    if (n < 6 || !strips(S, rec, bg, L, fresh, frame, now)) return -1;
+    for (int pass = 0, votes = 0; pass < 2; pass++) for (int y = 0; y < SCREEN_H; y++) if (now[y]) {
+        const u16 *o = S[y].bg[bg][k]; int c = 0, x = SIDE;
+        while (c < SIDE && o[k ? c : SIDE - 1 - c] & 0x8000) c++;
+        while (x > c && !(o[k ? x - 1 : SIDE - x] & 0x8000)) x--;
+        for (int i = L->period; i < c; i++) if (o[k ? i : SIDE - 1 - i] != o[k ? i - L->period : SIDE - 1 - i + L->period]) x = SIDE;
+        for (int i = 0; i < L->period && i < c; i++) { const int in = k ? SCREEN_W + i - L->period : L->period - 1 - i; if (rec[y][in].id1 == bg && (rec[y][in].c1 | 0x8000) != o[k ? i : SIDE - 1 - i]) x = SIDE; }
+        if (!pass) { if (x != c || c == SIDE) continue; if (!votes) at = c; votes += c == at ? 1 : -1; }
+        else rows[y] = x == c && c == at && c < SIDE;
+    } else if (pass) rows[y] = 0;
+    n = 0; for (int y = 0; at >= 0 && y < SCREEN_H; y++) n += rows[y];
+    if (n < 6) return -1;
+    for (int y = SCREEN_H - 2; y >= 0; y--) if (rows[y + 1] && !rows[y] && S[y].on == 1 && S[y].kind[bg]) {        /* and the grass on it, which has gaps */
+        const u16 *o = S[y].bg[bg][k]; int there = 0, off = 0;
+        for (int i = at; i < SIDE; i++) off += (o[k ? i : SIDE - 1 - i] >> 15) * 99;
+        for (int x = 0; x + L->period < SCREEN_W; x++) { const HdRec *p = &rec[y][x], *q = p + L->period; const int a = p->id1 == bg, b = q->id1 == bg; there += a && b; off += a != b || (a && p->c1 != q->c1); }
+        if (there > 16 && off < 32) rows[y] = 2;
+    }
+    return at;
+}
 /* a map that was filled for the screen alone: all there is ends at one column beside it */
 static int ends(const HdSide *S, int bg, int k) {
     int there = 0, past[SIDE / 8 + 1] = {0};
@@ -417,6 +442,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     memset(flat, 0, sizeof flat);
     static u8 strip[4][SCREEN_H]; memset(strip, 0, sizeof strip);
     static u8 begin[2][4][SCREEN_H];            /* by engine: lines of a level's ground at its beginning; they stay when a gap comes into sight at the other side */
+    static struct { s16 col; u8 on[SCREEN_H]; } stop[2][4][2];       /* where its ground stops, as a column of the map, and the lines of it */
     int rim[4][2]; memset(rim, -1, sizeof rim);
     int written_now = 0, page = 0;
     int boxes = 0, before = 0;                  /* the layers in front of the 3D */
@@ -509,6 +535,12 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         }
         if (!L->begins || !L->ok[0] || fresh || ay) memset(begin[e][bg], 0, sizeof begin[e][bg]);
         if (L->begins && L->ok[0]) { static u8 now_[SCREEN_H]; strips(S, rec, bg, L, fresh, n->frame, now_); for (int y = 0; y < SCREEN_H; y++) begin[e][bg][y] |= now_[y]; }
+        for (int k = 0; k < 2; k++) {
+            static u8 now_[SCREEN_H]; const int c = !sized(D, bg) && !D->round[bg] && L->ok[k] && L->slid ? torn(S, rec, bg, k, L, fresh, n->frame, now_) : -1;
+            const int col = (k ? D->at[bg] + SCREEN_W + c : D->at[bg] - 1 - c) & 511, was = (k ? stop[e][bg][k].col - D->at[bg] - SCREEN_W : D->at[bg] - 1 - stop[e][bg][k].col) & 511;
+            if (fresh || ay || !L->ok[k] || !L->slid || was >= SIDE || (c >= 0 && col != stop[e][bg][k].col)) memset(&stop[e][bg][k], 0, sizeof stop[e][bg][k]);
+            if (c >= 0) { stop[e][bg][k].col = (s16)col; for (int y = 0; y < SCREEN_H; y++) if (now_[y]) stop[e][bg][k].on[y] = now_[y]; }
+        }
         if (D->kind[bg] == 1 && (!L->ok[0] || !L->ok[1]) && !L->slid && L->fills < 2) strips(S, rec, bg, L, fresh, n->frame, strip[bg]);
         L->seen = 1;
     }
@@ -630,6 +662,15 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                             first[b][x] = rec[y][at].c1 | 0x8000;
                         }
                         what[ns] = 1; px[ns] = first[b];
+                    } else if (stop[e][b][k].on[y] && lays[e][b].period && lays[e][b].ok[k]) {
+                        static u16 past[4][SIDE]; const int by = lays[e][b].period;
+                        for (int i = 0; i < SIDE; i++) {
+                            const int x = k ? i : SIDE - 1 - i; past[b][x] = D->bg[b][k][x]; if (past[b][x] & 0x8000) continue;
+                            int at = k ? SCREEN_W + x : x - SIDE; do at += k ? -by : by; while (at < 0 || at >= SCREEN_W);
+                            for (int j = 0; j < 4 && rec[y][at].id1 != b && (k ? at >= by : at + by < SCREEN_W); j++) at += k ? -by : by;
+                            if (rec[y][at].id1 == b || stop[e][b][k].on[y] == 1) past[b][x] = rec[y][at].c1 | 0x8000;
+                        }
+                        what[ns] = 1; px[ns] = past[b];
                     } else if (b && copy[e] == b) { what[ns] = 2; one[ns] = 0x8000; }              /* its colours come from what was kept */
                     else if (lays[e][b].ok[k]) { what[ns] = 1; px[ns] = D->bg[b][k]; }
                     else { one[ns] = flat[b][k][y]; if (!(one[ns] & 0x8000)) continue; what[ns] = 2; }
