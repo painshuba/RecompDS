@@ -10,6 +10,7 @@
 #include <string.h>
 #include "nds.h"
 #include "hd_hud.h"
+#include "learnt.h"
 
 enum { NEW, STAYS, GOES };
 typedef struct { s16 x, y, w, h; u32 kind, last, since; u16 calm; u8 is, ran; } Seen;
@@ -19,10 +20,25 @@ static u32 known[256], rover[256];      /* kinds that were a HUD's, and kinds th
 
 const HudPiece *hud_last; int hud_count; HudScene hud_scene;
 
+static HudPiece same[HUD_PIECES]; static HudScene then; static int nsame;       /* what was asked last, and answered */
+
 static u32 slot(u32 k) { return (k * 2654435761u) >> 24; }
 static void learn(u32 *set, u32 k) { set[slot(k)] = k; }
 static int in(const u32 *set, u32 k) { return k && set[slot(k)] == k; }
-void hud_forget(void) { nseen = 0; dawn = 0; at = 0; memset(known, 0, sizeof known); memset(rover, 0, sizeof rover); }
+void hud_forget(void) { nseen = 0; nsame = -1; dawn = 0; at = 0; memset(known, 0, sizeof known); memset(rover, 0, sizeof rover); }
+
+void hud_learnt(Learnt *L) {
+    const int back = L->way >= LEARNT_READ;
+    if (L->way != LEARNT_FORGET) { learnt(L, known, sizeof known); learnt(L, rover, sizeof rover); }        /* these hold for the whole game */
+    learnt_frame(L, &at); learnt_frame(L, &dawn); learnt(L, &nseen, sizeof nseen);
+    if (back) { nsame = -1; if (nseen < 0 || nseen > HUD_PIECES * 2) nseen = 0; }
+    for (int i = 0; i < HUD_PIECES * 2; i++) {
+        Seen z = L->way == LEARNT_WRITE && i >= nseen ? (Seen){.last = L->now, .since = L->now} : seen[i];         /* the same bytes for the same things */
+        learnt_frame(L, &z.last); learnt_frame(L, &z.since);
+        const u32 last = z.last, since = z.since; learnt(L, &z, sizeof z);
+        if (back) { z.last = last; z.since = since; if (z.is > GOES) z.is = NEW; seen[i] = z; }
+    }
+}
 
 /* one line of things of the same height may have wider gaps: digits, words, and a digit that blinks */
 static int touch(const HudPiece *a, const HudPiece *b) {
@@ -84,7 +100,6 @@ void hud_decide(HudPiece *p, int n, const HudScene *c) {
     const int young = c->frame - dawn < 12;             /* a new place comes together over some frames, and its light is still low */
     if (!n && !nseen) { at = c->frame; return; }
     /* nothing is new: the same again */
-    static HudPiece same[HUD_PIECES]; static HudScene then; static int nsame;
     if (gone == 1 && !young && n == nsame && n == nseen && (c->frame & 15) && c->world == then.world && c->closed == then.closed) {
         int i = 0;
         while (i < n && p[i].x == same[i].x && p[i].y == same[i].y && p[i].w == same[i].w && p[i].h == same[i].h && p[i].kind == same[i].kind) i++;

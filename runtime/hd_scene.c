@@ -5,7 +5,9 @@
  * most of what is seen stands still: the motion that most of the scene agrees on is the camera's. With it the sun, and the grid of its shadow map, stay
  * with the world. When nothing agrees, shadows fade out rather than swing about. */
 #include <math.h>
+#include <stddef.h>
 #include "hd_int.h"
+#include "learnt.h"
 
 static int even(HdTex *t) {
     if (!t) return 1;
@@ -142,8 +144,25 @@ static int edges_even(const GeoPoly *p, const GeoVtx *v, const HdTex *t, s32 one
     }
     return 0;
 }
-/* two pieces beside polygon i, right after it, that show nothing but the colours along its left and its right edge */
-static int wings(Geo *g, u32 i, float ext) {
+/* A wipe's mask: a sheet with a hole in it, one and the same colour all along its left and its right edge, that ends beside the DS's screen but inside the display. Its game lays more of that
+ * colour round it only once it is smaller than the screen */
+static int mask(const GeoPoly *p, const GeoVtx *v, const HdTex *t, float ext) {
+    static u8 e[2][96][3]; static s32 from[96][2]; const s32 w = v->w; int near = 0;
+    if (!t || !t->holes || (p->attr >> 16 & 31) < 31) return 0;
+    for (int k = 0; k < 4; k++) {
+        const GeoVtx *a = &v[k], *b = &v[(k + 1) & 3];
+        if (abs(a->x - b->x) > w / 128 && abs(a->y - b->y) > w / 96) return 0;         /* upright, and no other shape */
+        near |= abs(a->x) > w - w / 50 && (float)abs(a->x) < (float)w * ext / 128;
+    }
+    if (!near || (v[0].x > 0) == (v[2].x > 0) || abs(v[0].y - v[2].y) < w * 3 / 2) return 0;
+    for (int k = 0; k < 2; k++) {
+        if (along(p, v, t, k, 0, e[k], from) > 24) return 0;            /* the hole may just touch it */
+        for (int i = 0; i < 96; i++) if (off(e[k][i], e[0][0]) > 24) return 0;
+    }
+    return 1;
+}
+/* two pieces beside polygon i, right after it, that show nothing but the colours along its left and its right edge; solid: the one in its corner */
+static int wings(Geo *g, u32 i, float ext, int solid) {
     if (g->npoly + 2 > GEO_POLYS || g->nvtx + 8 > GEO_VERTS) return 0;
     const GeoVtx *v = &g->vtx[g->poly[i].first]; GeoVtx o[8]; int n = 0;
     for (int k = 0; k < 4 && n < 8; k++) {
@@ -160,7 +179,8 @@ static int wings(Geo *g, u32 i, float ext) {
     memmove(&g->poly[i + 3], &g->poly[i + 1], (g->npoly - i - 1) * sizeof *g->poly); memmove(&g->tex[i + 3], &g->tex[i + 1], (g->npoly - i - 1) * sizeof *g->tex);
     for (u32 k = 1; k < 3; k++) { g->poly[i + k] = g->poly[i]; g->poly[i + k].first = (u16)(g->nvtx + (k - 1) * 4); g->poly[i + k].wide = 2; g->tex[i + k] = g->tex[i]; }
     s32 one[2]; int some;
-    if (g->tex[i] && !edges_even(&g->poly[i], v, g->tex[i], one, &some)) {
+    if (solid) for (int k = 0; k < 8; k++) { const GeoVtx *c = &v[0], *f = &v[2]; o[k].s = c->s + (f->s > c->s ? 8 : -8); o[k].t = c->t + (f->t > c->t ? 8 : -8); }
+    else if (g->tex[i] && !edges_even(&g->poly[i], v, g->tex[i], one, &some)) {
         for (int k = 0; k < 8; k++) { if (some) o[k].s = one[0], o[k].t = one[1]; else o[k].r = o[k].g = o[k].b = 0; }
         for (u32 k = 1; k < 3 && !some; k++) { g->poly[i + k].tex = 0; g->tex[i + k] = 0; }
     }
@@ -232,11 +252,16 @@ void scene_sheets(Geo *g, float ext) {
             if (v[k].y < top[e]) top[e] = v[k].y;
             if (v[k].y > low[e]) low[e] = v[k].y;
         }
+        /* a tint is often a little larger than the DS's screen, which hides that: it ends beside it all the same */
+        int past = 0; for (int k = 0; k < p->n; k++) past += abs(v[k].x) >= w && (float)abs(v[k].x) < (float)w * (ext + 2) / 128;
+        const int larger = !bad && p->n == 4 && past == 4 && plain && even(g->tex[i]);
+        for (int k = 0; k < 4 && larger; k++) { const int e = v[k].x > 0; if (v[k].y < top[e]) top[e] = v[k].y; if (v[k].y > low[e]) low[e] = v[k].y; }
         const int l = low[0] > top[0], o = low[1] > top[1];
         if (!bad && l && o && p->n == 4 && goes_round(p, v, g->tex[i], ext)) { p->wide = 1; continue; }
+        if (!bad && p->n == 4 && mask(p, v, g->tex[i], ext)) { if (wings(g, i, ext, 1)) { p->wide = 1; i += 2; } continue; }
         if (bad || !(l || o) || !((view && l && o && p->n == 4) || (plain && even(g->tex[i])))) continue;
-        if (!(plain && even(g->tex[i]))) { if (wings(g, i, ext)) { p->wide = 1; i += 2; } continue; }
-        for (int k = 0; k < p->n; k++) if (abs(abs(v[k].x) - w) <= w / 50 + 1) v[k].x = (s32)((float)v[k].x * (ext + 2) / 128);
+        if (!(plain && even(g->tex[i]))) { if (wings(g, i, ext, 0)) { p->wide = 1; i += 2; } continue; }
+        for (int k = 0; k < p->n; k++) if (larger) v[k].x = (s32)((float)(v[k].x > 0 ? w : -w) * (ext + 2) / 128); else if (abs(abs(v[k].x) - w) <= w / 50 + 1) v[k].x = (s32)((float)v[k].x * (ext + 2) / 128);
         p->wide = 1;
     }
 }
@@ -318,11 +343,31 @@ static float step_ = 1;                 /* pictures may come at 20 or at 120 a s
 void scene_step(float f) { step_ = f < .1f ? .1f : f > 4 ? 4 : f; }
 
 void scene_forget(void) { memset(seen, 0, sizeof seen); keep_forget(0); keep_forget(1); }
+static u32 used_[2], ids;
+/* So many of the things in a scene go with a state, first those that the last picture had. */
+#define THINGS_KEPT 768
+void scene_learnt(Learnt *L) {
+    if (L->way == LEARNT_FORGET) scene_forget();
+    learnt(L, &now_, sizeof now_); learnt(L, &k_, sizeof k_); learnt(L, used_, sizeof used_); learnt(L, &ids, sizeof ids);
+    for (int k = 0; k < 2; k++) {
+        struct Seen *S = &seen[k]; static const Thing none; u32 n = 0, at = 0;
+        const size_t rest = sizeof *S - offsetof(struct Seen, nthing); const u32 many = S->nthing;
+        if (L->way == LEARNT_WRITE && many > THINGS_KEPT) S->nthing = THINGS_KEPT;
+        learnt(L, &S->nthing, rest);
+        if (L->way == LEARNT_WRITE) S->nthing = many;
+        for (int old = 0; old < 2 && L->way == LEARNT_WRITE; old++) for (u32 i = 0; i < many && n < THINGS_KEPT; i++) if ((now_ != S->thing[i].seen) == old) { learnt(L, &S->thing[i], sizeof *S->thing); n++; }
+        for (; n < THINGS_KEPT; n++) { if (L->way == LEARNT_WRITE) { Thing t = none; learnt(L, &t, sizeof t); } else { Thing t; learnt(L, L->way == LEARNT_COUNT ? &t : &S->thing[n], sizeof t); } }
+        if (L->way != LEARNT_READ) continue;
+        int ok = S->nthing <= THINGS_KEPT && learnt_ok(&S->up_age, 1, 1e6f) && learnt_ok(S->cam.r, 9, 1e3f) && learnt_ok(S->cam.t, 3, 1e7f) && learnt_ok(&S->walls, 1, 1e3f) && learnt_ok(S->up_w, 6, 2) && learnt_ok(&S->fade, 4, 1e6f) && learnt_ok(&S->body, 3, 1e9f);
+        for (at = 0; ok && at < S->nthing; at++) { const Thing *t = &S->thing[at]; ok = learnt_ok(t->w.r, 9, 1e3f) && learnt_ok(t->w.t, 3, 1e7f) && learnt_ok(&t->age, 1, 1e9f) && learnt_ok(&t->size, 1, 1e7f); }
+        if (!ok) memset(S, 0, sizeof *S), used_[k] = 0;
+    }
+    for (int k = 0; k < 2; k++) keep_learnt(L, k);
+}
 void scene_view(int k) {                /* one for each screen; what one had long ago is of another place */
-    static u32 used[2];
     C = &seen[k & 1]; which_ = k & 1;
-    if (now_ - used[k & 1] > 40 || !used[k & 1]) { memset(C, 0, sizeof *C); C->first = 1; keep_forget(k); }
-    used[k & 1] = now_;
+    if (now_ - used_[k & 1] > 40 || !used_[k & 1]) { memset(C, 0, sizeof *C); C->first = 1; keep_forget(k); }
+    used_[k & 1] = now_;
 }
 
 typedef struct { Pose a; u32 sig, n; float size; s32 thing; u8 still, more; float age; u32 id; } Part;       /* what one matrix placed in this picture */
@@ -404,7 +449,6 @@ anew:
     }
     for (u32 i = 0; i < np; i++) if (part[i].n) {
         Thing *t = part[i].thing >= 0 ? &C->thing[part[i].thing] : 0;
-        static u32 ids;
         if (t && ok) {      /* it looks like that one, but nothing goes so far at once: that one was left out, and this one is new. Else it, and its shadow with it, would be gone from there */
             const Pose w = then(&part[i].a, &back); const float d[3] = {t->w.t[0] - w.t[0], t->w.t[1] - w.t[1], t->w.t[2] - w.t[2]}, far = 2 * fmaxf(part[i].size, C->body);
             if (dot(d, d) > far * far) t = 0, part[i].thing = -1;

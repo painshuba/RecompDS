@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <time.h>
 #include "hd_int.h"
+#include "learnt.h"
 #include "hd_gles.h"
 
 static EGLDisplay dpy;
@@ -970,6 +971,7 @@ static void flat_end(const HdSnap *n, int out[2]) {
         if (rows > 176 && short_ > 7) out[k] = least;
     }
 }
+void hdgl_learnt(Learnt *L) { for (int k = 0; k < 2; k++) { learnt_frame(L, &was[k].at); learnt_frame(L, &was[k].since); learnt(L, &was[k].wide, sizeof was[k].wide); learnt(L, &was[k].known, sizeof was[k].known); learnt(L, &was[k].now, sizeof was[k].now); } }
 static int sides(const HdSnap *n, int e, int screen, int is3d, float ex) {
     if (was[screen].known && n->frame == was[screen].at) return was[screen].wide;
     int flat = 0;

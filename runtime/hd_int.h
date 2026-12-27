@@ -115,7 +115,8 @@ extern int side_ends[2][2];                      /* by screen and side: after ho
  * told of last, or 0. What is drawn there comes from the picture that was kept (hd_gl.c), beside the screen too */
 void side_took(const HdSnap *n);
 int side_copy(const HdSnap *n, int engine);
-extern float hd_side_to[2]; extern u8 hd_side_why[2], hd_three_why[2];       /* for tools */
+extern float hd_side_to[2]; extern u8 hd_side_why[2], hd_three_why[2]; extern u32 hd_cuts[2];       /* for tools */
+int side_layer(int engine, int bg, char *out, size_t size);
 float side_read(const HdSnap *n, int engine, int screen, int three, HdRec out[SCREEN_H][2 * SIDE]);
 
 /* hd_gl.c: everything on the drawing thread, in a context of its own that shares its textures with hires_gl.c's. Each call that draws leaves

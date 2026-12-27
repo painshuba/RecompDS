@@ -6,6 +6,7 @@
  * other edge stays straight. So no gap opens between two faces, corners of the model stay where they were, and a box stays a box. */
 #include <math.h>
 #include "hd_int.h"
+#include "learnt.h"
 
 #define MAX_TRI (GEO_POLYS * 2)
 #define MAX_OUT 200000u
@@ -445,12 +446,17 @@ static int casts_holes(const HdTex *t) { return t->cutout && (t->holes || t->lv[
 static int by_key(const void *a, const void *b) { u64 x = *(const u64 *)a, y = *(const u64 *)b; return (x > y) - (x < y); }
 
 /* the same as scene_read's last part for a ground wrapped round a cylinder: laid flat, only the camera's place changes */
+static float gone_[2], last_[2], calm_; static u32 frame_;             /* rolled: how far the camera has gone, where a block was, and since when it is followed */
+void mesh_learnt(Learnt *L) {
+    learnt(L, gone_, sizeof gone_); learnt(L, last_, sizeof last_); learnt(L, &calm_, sizeof calm_); learnt_frame(L, &frame_);
+    if (L->way == LEARNT_READ && (!learnt_ok(gone_, 2, 1e7f) || !learnt_ok(last_, 2, 1e7f) || !learnt_ok(&calm_, 1, 1e9f))) gone_[0] = gone_[1] = last_[0] = last_[1] = calm_ = 0, frame_ = L->now - 100000;
+}
 static const u8 *rolled(const Geo *g, u32 disp, const int *flat, const HdSettings *set, Mesh *m) {
     static float laid[GEO_VERTS][3], age[GEO_POLYS], size[GEO_POLYS]; static u8 how[GEO_POLYS];
-    static float gone[2], last[2]; static u32 frame; static float calm;
-    int fresh = m->frame - frame > 40 || m->frame < frame;
+    float *const gone = gone_, *const last = last_;
+    int fresh = m->frame - frame_ > 40 || m->frame < frame_;
     for (int k = 0; k < 2; k++) { float d = m->at[k] - last[k], T = set->tile[k]; d -= T * roundf(d / T); fresh |= fabsf(d) > T * .2f; gone[k] += d; last[k] = m->at[k]; }
-    calm = fresh ? 0 : calm + 1; frame = m->frame;
+    calm_ = fresh ? 0 : calm_ + 1; frame_ = m->frame;
     if (fresh) gone[0] = gone[1] = 0;
     for (u32 i = 0; i < g->npoly; i++) {
         const GeoPoly *p = &g->poly[i];
@@ -461,7 +467,7 @@ static const u8 *rolled(const Geo *g, u32 disp, const int *flat, const HdSetting
     const float cam[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, gone[0], 0, gone[1]}, back[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, -gone[0], 0, -gone[1]};
     const float *P = m->proj[m->main_proj];
     m->wide_ = P[0] > 1e-6f ? -P[11] / P[0] : 1; m->high_ = P[5] > 1e-6f ? -P[11] / P[5] : 1;
-    const u8 *y = keep_read(g, (const float (*)[3])laid, how, 0, age, size, cam, back, calm < 8, 1, 0, m);
+    const u8 *y = keep_read(g, (const float (*)[3])laid, how, 0, age, size, cam, back, calm_ < 8, 1, 0, m);
     gone[0] += keep_drift[0]; gone[1] += keep_drift[2];         /* the cylinder is not quite that round */
     return y;
 }

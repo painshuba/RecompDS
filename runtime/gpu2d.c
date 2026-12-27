@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include "nds.h"
 #include "hd_hud.h"
+#include "learnt.h"
 
 extern u8 *vram_extpal[4][4];
 
@@ -411,16 +412,17 @@ static int objects(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, ObjL
     return any_semi;
 }
 
+static struct { u32 frame, rolled; u16 still[128], at[128][2], hofs[4]; u32 rest[4]; } mem[2];         /* not_away: by engine */
 /* A label that slides off the screen is left standing just beyond its edge, and in a wide picture it stood there cut in two. Over a view in 3D that no 2D layer goes
  * along with, what is wholly beside the screen and does not move is such a one, put away; while it moves it is shown. Which sprites are not, a bit each. */
 static const u32 *not_away(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d) {
-    static struct { u32 frame, rolled; u16 still[128], at[128][2], hofs[4]; u32 rest[4]; } mem[2];
     if (mem[engine].frame == s->frame) return mem[engine].rest;
-    const int next = mem[engine].frame + 1 == s->frame; const u8 *oam = s->oam + engine * 0x400;
+    const int next = s->frame - mem[engine].frame < 9; const u8 *oam = s->oam + engine * 0x400;
     mem[engine].frame = s->frame;
     for (int i = 1; i < 4; i++) {
         const u16 h = rd16v(io + 0x10 + 4 * i) & 0x1FF;
-        if ((h != mem[engine].hofs[i] && (dispcnt >> (8 + i) & 1)) || !next) mem[engine].rolled = s->frame;
+        if (!next) mem[engine].rolled = s->frame - 48;          /* what is put away stands still already, and is not to be seen for long */
+        else if (h != mem[engine].hofs[i] && (dispcnt >> (8 + i) & 1)) mem[engine].rolled = s->frame;
         mem[engine].hofs[i] = h;
     }
     const int world = !is3d || s->frame - mem[engine].rolled < 60;
@@ -568,9 +570,9 @@ static int islands(int engine, const u8 *io, u32 dispcnt, int bg, HudPiece *p, u
     }
     return n;
 }
+static struct { u16 h, v; } was[4];
 static void hud_find(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d, const Shown *L) {
     static HudPiece p[HUD_PIECES]; static u8 of[HUD_PIECES], num[HUD_PIECES];
-    static struct { u16 h, v; } was[4];
     HudScene c = {.frame = s->frame};
     int world = 0;
     hud.any = hud.n = hud.sprites = 0; hud.engine = engine;
@@ -704,10 +706,10 @@ static void hud_line(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, Hd
     }
 }
 
+static struct { u32 name; u16 map[64 * 64]; u8 how[64]; } kept[2][4];           /* gpu2d_left_out. how: of each row: 1, 2: written as far as the screen's left, right edge, 4: and beyond */
 /* A place larger than its map is written into it row by row, as a whole at first and then just before a row comes into sight. Some games write all of a row, others no more
  * of it than the screen shows, and beside that lies what was there before. Told by what has changed in the map since the picture before (HdSide.alone). */
 u8 gpu2d_left_out(Nds *s, int engine, u32 dispcnt, int bg, u32 cnt, u32 hofs, u32 vofs) {
-    static struct { u32 name; u16 map[64 * 64]; u8 how[64]; } kept[2][4];       /* how: of each row: 1, 2: written as far as the screen's left, right edge, 4: and beyond */
     const u32 base = (cnt >> 8 & 31) * 0x800 + (engine ? 0 : (dispcnt >> 27 & 7) << 16), W = 64, H = cnt & 0x8000 ? 64 : 32;
     const u32 name = base << 8 | 1u << 31 | (cnt >> 14 & 3); const int known = kept[engine][bg].name == name;
     for (u32 b = 0; b < H / 16; b++) if (!vram_engine_ptr(s, engine, 0, base + b * 0x800)) return 0;
@@ -738,6 +740,13 @@ u8 gpu2d_left_out(Nds *s, int engine, u32 dispcnt, int bg, u32 cnt, u32 hofs, u3
     /* (any: a place that ends there leaves nothing out) */
     for (u32 y = 0; y < H; y++) for (int k = 0; k < 3; k++) rows[k] += how[y] >> k & 1;
     return (u8)((rows[0] > 1 && rows[0] > rows[2]) | (rows[1] > 1 && rows[1] > rows[2]) << 1);
+}
+void gpu2d_learnt(Learnt *L) {
+    for (int e = 0; e < 2; e++) {
+        learnt_frame(L, &mem[e].frame); learnt_frame(L, &mem[e].rolled); const u32 f = mem[e].frame, r = mem[e].rolled;
+        learnt(L, &mem[e], sizeof mem[e]); if (L->way >= LEARNT_READ) mem[e].frame = f, mem[e].rolled = r;
+    }
+    learnt(L, kept, sizeof kept); learnt(L, was, sizeof was);
 }
 static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_px) {
     u32 dispcnt; memcpy(&dispcnt, io, 4);

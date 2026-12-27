@@ -5,6 +5,8 @@
 #include <string.h>
 #include "../runtime/hd_int.h"
 #include "../runtime/nds.h"
+#include "../runtime/learnt.h"
+#include "../runtime/hd_hud.h"
 static int bad;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAILED: " __VA_ARGS__); printf("\n"); bad = 1; } } while (0)
 static HdRec rec[2][SCREEN_H][SCREEN_W]; static HdLine line[2][SCREEN_H]; static HdSide side[2][SCREEN_H];
@@ -64,6 +66,30 @@ static u16 pages(int x, int y) { return y >= 100 ? 0xB18C : y >= 60 && y < 72 ? 
 static u16 theatre(int x, int y) { return (x &= 511) < 292 && x > 8 ? screenful(x, y) : (x & 7) < 2 ? 0xFFFF : 0x8421; }       /* what lies beyond was never filled: tile 0 */
 static int first_ = 32; static u16 ground(int x, int y) { return y >= 172 && x >= first_ && x < 500 ? (u16)(0x8200 + (x % 32) * (x % 32) / 9 + (y & 3) * 64) : 0; }
 static u16 buttons(int x, int y) { return x % 128 > 3 && x % 128 < 125 && y > 20 && y < 90 ? (u16)(0x8000 | (x % 128 / 9 * 3 + y) % 31) : 0; }
+/* what goes with a save state: all of it, forgotten and taken back, is as if nothing had been; and damaged, whatever it says, it does no harm */
+static void parts(Learnt *L) { side_learnt(L); hdgl_learnt(L); mesh_learnt(L); scene_learnt(L); hud_learnt(L); gpu2d_learnt(L); }
+static void memory(void) {
+    static HdRec was[SCREEN_H][2 * SIDE]; Learnt L = {.now = now, .way = LEARNT_COUNT}; parts(&L);
+    const u32 size = L.n; u8 *keep = calloc(1, size), *two = calloc(1, size);
+    scene(); for (int i = 0; i < 80; i++) show(level, sky, 1, 0, 88 + i, 0);
+    for (int i = 0; i < 30; i++) show(level, sky, 1, 0, 168, 0);
+    const float to = show(level, sky, 1, 0, 168, 0); memcpy(was, out, sizeof was);
+    CHECK(to == 0, "a level that was scrolled has open sides: %.1f", (double)to);
+    L = (Learnt){.at = keep, .now = now, .way = LEARNT_WRITE}; parts(&L); CHECK(L.n == size, "what was learnt is as long as was counted: %u, %u", L.n, size);
+    now = 5000000; L = (Learnt){.now = now, .way = LEARNT_FORGET}; parts(&L); CHECK(!side_layer(0, 1, (char[200]){0}, 200), "what was learnt is forgotten");
+    now = 700; L = (Learnt){.at = keep, .now = now, .way = LEARNT_READ}; parts(&L);
+    L = (Learnt){.at = two, .now = now, .way = LEARNT_WRITE}; parts(&L);
+    { const u32 cuts = hd_cuts[0]; const float f = show(level, sky, 1, 0, 168, 0); CHECK(f == to && hd_cuts[0] == cuts && !memcmp(was, out, sizeof was), "the picture after a state is the one before it: plain by %.1f, %u cuts", (double)f, hd_cuts[0] - cuts); }
+    u32 r = 7;
+    for (int t = 0; t < 60; t++) {
+        for (u32 i = 0; i < size; i++) { r = r * 1664525 + 1013904223; two[i] = t < 20 || r >> 29 == 0 ? (u8)(r >> 21) : keep[i]; }
+        L = (Learnt){.at = two, .now = now, .way = LEARNT_READ}; parts(&L);
+        for (int i = 0; i < 6; i++) { show(i & 1 ? chequers : ground, i & 2 ? sky : stars, 1, 0, 32 + i, t & 1); const float f = hd_side_to[0]; CHECK(f >= 0 && f <= 1, "damaged memory: the sides are plain by %f", (double)f); }
+        HudPiece p[3] = {{10, 4, 16, 16, 5}, {200, 4, 16, 16, 6}, {100, 90, 16, 16, 7}}; HudScene c = {.frame = now, .world = 1}; hud_decide(p, 3, &c);
+    }
+    L = (Learnt){.now = now, .way = LEARNT_FORGET}; parts(&L);
+    free(keep); free(two);
+}
 /* a window that shows the front layer from x1(y) to x2(y), and nothing of it elsewhere. miss: columns beside the screen that show other than what a wider DS would, let being how far off its edge may lie */
 static float mid, wide_;
 static float ring(int y, int k) { float q = wide_ * wide_ - ((float)y - 100) * ((float)y - 100); return 128 + (k ? 1.f : -1.f) * (q > 0 ? sqrtf(q) : 0); }
@@ -92,6 +118,25 @@ static u16 edged(int x, int y) { return y > 20 && y < 188 ? (x < 3 || x > 252 ? 
 static u16 ribbon(int x, int y) { (void)x; return y > 90 && y < 120 ? 0xA222 : 0; }
 static u16 marks(int x, int y) { return y > 90 && y < 120 ? (x % 32 < 12 ? 0xFFFF : 0xA222) : 0; }
 /* a sheet of 3D from edge to edge, blue above and light below; tex: its texture's word, s: how many texels of it lie across the screen. How far it reaches to the right, in DS pixels, and the texel there */
+/* a wipe's mask, black with a clear hole in the middle, whose own edges are so many times the DS's half width from the middle: how far black goes on */
+static float masked(float at, int drawn) {
+    static Geo g; static HdTex t; static u32 raw[64 * 64]; GeoVtx *vtx = g.vtx; memset(&g, 0, sizeof g); float most = 0;
+    for (int i = 0; i < 64 * 64; i++) { const int x = i % 64 - 32, y = i / 64 - 32; raw[i] = x * x + y * y < 700 ? 0 : drawn ? 0xFF000000 | (u32)(i / 64 * 9 & 255) : 0xFF000000; }
+    t = (HdTex){.raw = raw, .w = 64, .h = 64, .holes = 1}; g.tex[0] = &t;
+    for (int k = 0; k < 4; k++) { int r = k == 1 || k == 2, d = k > 1; vtx[k] = (GeoVtx){(s32)(4096 * (r ? at : -at)), d ? -5400 : 5400, 0, 4096, r ? 1024 : 0, d ? 1024 : 0, 63, 63, 63, 0}; }
+    g.poly[0] = (GeoPoly){.attr = 31u << 16, .tex = 1u << 30, .viewport = 0xBFFF0000u, .n = 4}; g.npoly = 1; g.nvtx = 4; g.nproj = 1;
+    scene_sheets(&g, 171);
+    for (u32 i = 0; i < g.nvtx; i++) most = fmaxf(most, (float)vtx[i].x / 32);
+    return most;
+}
+/* a tint in one colour that ends so many times the DS's half width from the middle, on the left and on the right: how far it goes now */
+static float tinted(float left, float right) {
+    static Geo g; GeoVtx *vtx = g.vtx;
+    for (int k = 0; k < 4; k++) { int r = k == 1 || k == 2, d = k > 1; vtx[k] = (GeoVtx){(s32)(4096 * (r ? right : -left)), d ? -4096 : 4096, 0, 4096, 0, 0, 0, 0, 0, 0}; }
+    g.poly[0] = (GeoPoly){.attr = 12u << 16, .viewport = 0xBFFF0000u, .n = 4}; g.npoly = 1; g.nvtx = 4; g.nproj = 1;
+    scene_sheets(&g, 171);
+    return (float)vtx[1].x / 32;
+}
 static float sheet(u32 tex, int s, int light, float *at) {
     static Geo g; static HdTex t; GeoVtx *vtx = g.vtx; static u32 raw[64 * 64];
     for (int i = 0; i < 64 * 64; i++) raw[i] = (u32)i * 77;
@@ -353,7 +398,12 @@ int main(void) {
     x = sheet(1u << 30 | 3u << 16, 256, 40, &tx); CHECK(x > 171 && fabsf(tx - (128 + x)) < 1, "a pattern goes on to %.0f, with the texel %.0f", (double)x, (double)tx);
     x = sheet(1u << 30, 256, 40, &tx); CHECK(x < 129, "a picture that does not come round was made wider: %.0f", (double)x);
     x = sheet(1u << 30 | 3u << 16, 60, 40, &tx); CHECK(x < 129, "a picture that is there once was made wider: %.0f", (double)x);
+    x = masked(1.1f, 0); CHECK(x > 171, "a wipe's mask leaves the display open from %.0f on", (double)x);
+    x = masked(1.1f, 1); CHECK(x < 142, "a picture with a hole was taken for a wipe's mask: %.0f", (double)x);
+    x = tinted(1.06f, 1.06f); CHECK(x > 171, "a tint a little larger than the DS's screen ends at %.0f", (double)x);
+    x = tinted(.4f, 1.06f); CHECK(x < 137, "a thing that leaves the screen on one side was made wider: %.0f", (double)x);
     x = sheet(0, 0, 90, &tx); CHECK(x < 129, "a sheet with other colours at its right was made wider: %.0f", (double)x);
+    memory();
     if (!bad) printf("ok: what goes on beside the screen does, and what does not is not made up\n");
     return bad;
 }

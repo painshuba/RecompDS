@@ -26,6 +26,10 @@
  *   sides N            N frames: each time the sides turn plain or open, why (hd_side_why), and maps found to be old there (HdSide.alone)
  *   go KEYS N PREFIX K [T]  N frames with these keys (- none): each time the sides turn plain or open, and where they change at once though the middle does not (T: percent
  *                      of a side, 12), with the picture before and after as PREFIX_eFRAME.png; both screens every K pictures as PREFIX000.png... (0: none)
+ *   minds N            N frames: each time the sides turn plain or open, or the HUD or a piece of it goes to another place, with the frame counted from here; cuts are marked
+ *   keep N E FILE      N frames, every E-th picture of both screens into a file; `like N E FILE`: how much of each is otherwise now, in percent of the middle and of the sides
+ *   flats              the 3D shapes that are drawn without a view: a tint, a wipe, a HUD
+ *   layers2            what the sides know of each 2D layer
  *   chip N [1]         N frames: what a picture asks of the graphics chip, with the stand-in for one (tools/nullgl.c); 1: each pass as well
  *   warm               the chip is made ready now, as the app does it, not with the first picture
  * What it writes holds the game's art: not for passing on. */
@@ -93,6 +97,42 @@ static void go(int frames, const char *prefix, int every, int least) {
             for (int k = 0; k < 2; k++) { paint(k); for (int y = 0; y < hh && y < o.view[k][1]; y++) memcpy(two + y * (w + w1) + k * w, px + y * o.view[k][0], (size_t)o.view[k][0] * 4); }
             snprintf(f, sizeof f, "%s%03d.png", prefix, i / every); png_write(f, two, (u32)(w + w1), (u32)hh); }
     }
+}
+/* what changes its mind while nothing else happens: `minds` */
+static void minds(int frames) {
+    static HudPiece old[HUD_PIECES]; int nold = 0, home[2] = {-1, -1}, open_[2] = {-1, -1}; u32 cuts[2] = {hd_cuts[0], hd_cuts[1]}; const int lower = o.view[1][0] * 3 > o.view[1][1] * 4 + 12 && o.view[0][0] * 3 <= o.view[0][1] * 4 + 12;
+    for (int i = 0; i < frames; i++) {
+        step(); draw(due);
+        for (int k = 0; k < 2; k++) {
+            if (o.view[k][0] * 3 <= o.view[k][1] * 4 + 12 || im[k].gpu != 2) continue;
+            const char c = k ? 'l' : 'u'; const int now = hd_side_to[k] >= .5f;
+            if (hd_cuts[k] != cuts[k]) printf("  %d%c cut\n", i, c);
+            cuts[k] = hd_cuts[k];
+            if (now != open_[k]) printf("  %d%c %s why %d,%d\n", i, c, now ? "PLAIN" : "open", hd_side_why[k], hd_three_why[k]);
+            if (side_home[k] != home[k]) printf("  %d%c hud %s\n", i, c, side_home[k] ? "HOME" : "out");
+            open_[k] = now; home[k] = side_home[k];
+        }
+        int went = 0;
+        for (int a = 0; a < hud_count; a++) for (int b = 0; b < nold; b++) if (hud_last[a].x == old[b].x && hud_last[a].y == old[b].y && hud_last[a].kind == old[b].kind && hud_last[a].x < 256 && hud_last[a].x + hud_last[a].w > 0) { went += hud_last[a].to != old[b].to; break; }
+        if (went && !hud_scene.dark && !side_home[lower]) printf("  %d%c %d pieces go elsewhere\n", i, lower ? 'l' : 'u', went);
+        nold = hud_count; if (nold) memcpy(old, hud_last, (size_t)nold * sizeof *old);
+    }
+}
+/* the same frames twice, played on and from a state: `keep`, `like` */
+static void again(int frames, int every, const char *file, int like) {
+    static u32 was[1024 * 1024]; FILE *f = fopen(file, like ? "rb" : "wb"); if (!f) return;
+    for (int i = 0; i < frames; i++) {
+        step(); draw(due); if (i % every) continue;
+        for (int k = 0; k < 2; k++) {
+            const int w = o.view[k][0], hh = o.view[k][1], x0 = (w - hh * 4 / 3) / 2; int off[2] = {0, 0}, all[2] = {0, 0};
+            if (im[k].gpu != 2 || !paint(k)) memset(px, 0, (size_t)(w * hh) * 4);
+            if (!like) { fwrite(px, 4, (size_t)(w * hh), f); continue; }
+            if (fread(was, 4, (size_t)(w * hh), f) != (size_t)(w * hh)) { fclose(f); return; }
+            for (int y = 0; y < hh; y++) for (int x = 0; x < w; x++) { const int s = x < x0 || x >= w - x0; all[s]++; off[s] += apart(was[y * w + x], px[y * w + x]) > 24; }
+            if (off[0] || off[1]) printf("  %d%c middle %.2f%% sides %.2f%%\n", i, k ? 'l' : 'u', off[0] * 100. / all[0], all[1] ? off[1] * 100. / all[1] : 0);
+        }
+    }
+    fclose(f);
 }
 /* the remastered picture at the DS's size */
 static void shrink(const u32 *a, int w, int hh, u32 *out) {
@@ -531,6 +571,15 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "seq %d %499s %d", &x, b, &y) == 3) { int k = -1; sscanf(l, "seq %*d %*s %*d %d", &k); for (int i = 0; i < x; i++) { step(); draw(due); if (y && i % y == 0) { snprintf(a, sizeof a, "%s%03d.png", b, i); hd(a, k); } } }
         else if (sscanf(l, "go %499s %d %499s %d", a, &x, b, &y) == 4) { int t = 12; sscanf(l, "go %*s %*d %*s %*d %d", &t); s->keys = keys_of(a); go(x, b, y, t); s->keys = 0; }
         else if (sscanf(l, "flick %d %499s", &x, b) == 2) flick(x, b);
+        else if (sscanf(l, "keep %d %d %499s", &x, &y, a) == 3) again(x, y, a, 0);
+        else if (sscanf(l, "like %d %d %499s", &x, &y, a) == 3) again(x, y, a, 1);
+        else if (!strncmp(l, "layers2", 7)) { for (int e = 0; e < 2; e++) for (int b = 0; b < 4; b++) if (side_layer(e, b, a, sizeof a)) printf("  %s\n", a); }
+        else if (!strncmp(l, "flats", 5)) {
+            const Geo *g = hires_last_geo(h);
+            for (u32 i = 0; g && i < g->npoly; i++) { const GeoPoly *p = &g->poly[i]; const s32 *P = g->proj[p->proj]; if (abs(P[3]) + abs(P[7]) + abs(P[11]) > 2) continue;
+                printf("  flat %u: tex %x attr %08x hidden %d wide %d:", i, p->tex, p->attr, p->hidden, p->wide); for (int k = 0; k < p->n; k++) { const GeoVtx *v = &g->vtx[p->first + k]; printf(" %d,%d/%d,%d/%02x%02x%02x", (int)(128 + (s64)v->x * 128 / (v->w ? v->w : 4096)), (int)(96 - (s64)v->y * 96 / (v->w ? v->w : 4096)), v->s / 16, v->t / 16, v->r, v->g, v->b); } printf("\n"); }
+        }
+        else if (sscanf(l, "minds %d", &x) == 1) minds(x);
         else if (sscanf(l, "steady %d %499s", &x, b) == 2) steady(x, b);
         else if (sscanf(l, "audit %d %499s", &x, b) == 2) audit(x, b);
         else if (sscanf(l, "edges %d %499s", &x, b) == 2) { y = 60; sscanf(l, "edges %*d %*s %d", &y); edges(x, b, y); }
