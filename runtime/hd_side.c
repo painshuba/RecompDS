@@ -10,9 +10,9 @@
 #include "hd_int.h"
 
 typedef struct {
-    u16 cnt; s16 at, down, way; u8 seen, moved, still, slid /* 1, and 3 when sideways */, brim, slant, goes, fills, last, ok[2], turn[2], calm[2], period, old, begins; s32 pos, start;     /* goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise; calm: for how many it has been so; period: a strip of it repeats after so many columns; begins: the scene began at the left end of its map, at column start, and has not been further left; old: what lies beyond that side was not written with the rest */
+    u16 cnt; s16 at, down, way; u8 seen, moved, still, slid /* 1, and 3 when sideways */, glide, brim, slant, goes, fills, last, ok[2], turn[2], calm[2], period, old, begins; s32 pos, start;     /* glide: for how many pictures on end it went sideways a little; goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise; calm: for how many it has been so; period: a strip of it repeats after so many columns; begins: the scene began at the left end of its map, at column start, and has not been further left; old: what lies beyond that side was not written with the rest */
 } Lay;
-static struct { u32 frame; int known, shut, turn, engine, young, busy, uneven, old, box, page, calm; float to; u16 paint[2]; u8 pturn[2]; u16 small[24][32]; } mem[2];
+static struct { u32 frame; int known, shut, turn, engine, young, busy, uneven, old, box, page, calm, homeless; float to; u16 paint[2]; u8 pturn[2]; u16 small[24][32]; u8 over[24][32]; } mem[2];
 static u32 drifts[16]; static int ndrifts;      /* layers that were seen drifting: engine, number and BGxCNT; they are known when they come again */
 #define GOES (1u << 30)         /* on and on, so that it must fit itself where its map begins again */
 u8 side_sheet[2][2][SCREEN_H];
@@ -361,7 +361,8 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         const HdRec *r = &rec[y * 8 + 4][x * 8 + 4];
         u16 v = r->pos3d || !three ? r->c1 : 0x8000;             /* a 3D layer with nothing in it counts for nothing */
         one &= looks(n, e, y * 8 + 4, r) == looks(n, e, 4, &rec[4][4]);
-        cut += mem[screen].small[y][x] != v; mem[screen].small[y][x] = v;
+        const u16 was = mem[screen].over[y][x] || !three ? mem[screen].small[y][x] : 0x8000;           /* the picture before, seen the same way: that the 3D goes or comes is no cut by itself */
+        cut += was != v; mem[screen].small[y][x] = r->c1; mem[screen].over[y][x] = r->pos3d != 0;
     }
     fresh |= cut > 460 && mem[screen].busy < 230;               /* more than half of it is new, and it was not so all the time: a pattern that scrolls is no cut */
     mem[screen].busy = (mem[screen].busy * 3 + cut) / 4;
@@ -406,8 +407,8 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         if (by) {
             if (by < 3 && L->still > 1 && !box) { if (L->moved < 98 && ++L->moved == 3) drifts[ndrifts++ & 15] = name; }      /* slowly: a sky, not a box that comes in */
             else if (L->moved < 100) L->moved = 0;
-            L->still = 0; if (by < 24 && !fresh) L->slid |= ax ? 3 : 1;
-        } else if (L->still < 250) L->still++;
+            L->still = 0; L->glide = ax && abs(ax) < 12 ? (u8)(L->glide + (L->glide < 99)) : 0; if (by < 24 && (!fresh || L->glide > 3)) L->slid |= ax ? 3 : 1;
+        } else { L->glide = 0; if (L->still < 250) L->still++; }
         L->at = D->at[bg]; L->down = D->down[bg];
         /* A level begins some way inside its map, and what lies before that no one was to see: often its ground does not reach there */
         if (!L->seen || fresh) L->pos = L->start = D->at[bg]; else L->pos += ax;
@@ -660,7 +661,9 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     int there = 0, box = 0; const int three_ = n->has3d && n->geo && n->geo->npoly;
     for (u32 i = 0; three_ && i < n->geo->npoly; i++) box |= n->geo->poly[i].wide == 2 && !n->geo->poly[i].hidden;           /* a frame in 3D that has such sides: it comes and goes with a cut */
     for (int y = 0; n->hud && y < SCREEN_H; y++) there |= n->hud->on[y] == e + 1;
-    if (!there || cut_ || box != mem[screen].box || (one && !three_)) side_home[screen] = (u8)(mem[screen].shut || box);
+    /* ... or where the sides have been otherwise for two seconds: one step then, and not at the wrong place for a whole level */
+    if (side_home[screen] == (mem[screen].shut || box)) mem[screen].homeless = 0; else mem[screen].homeless++;
+    if (!there || cut_ || box != mem[screen].box || (one && !three_) || mem[screen].homeless > 120) side_home[screen] = (u8)(mem[screen].shut || box);
     mem[screen].box = box;
     mem[screen].known = 1; mem[screen].frame = n->frame; mem[screen].engine = e;
     return hd_side_to[screen] = mem[screen].to;
