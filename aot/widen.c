@@ -175,6 +175,29 @@ static int view_box(const Seg *s, const I *q, int n, int m, int t) {
     return far && near;
 }
 
+/* A thing asked about by its middle, with the same room round the screen on all four sides: x <= -m, x >= 256 + m, y <= -m or y >= 192 + m, and it is left out. No picture in
+ * memory is asked about like that, so nothing need be known of what is done with it. Is instruction n the question about the right side? Then the one about the left, or -1.
+ * (With 64 or more even the largest sprite is handed over as far beside the screen as is ever shown.) The last of the four may let what follows it be done or not, instead of a branch, just before the way out. */
+static int about(const Seg *s, const I *q, int n, int m, int t, int *k) {
+    Cmp x, y, z, w; u32 out, to;
+    if (sends(s, q, n, m, t, &x, &out) != 1 || !x.known || x.sum) return -1;
+    const int from = n - 14 < 0 ? 0 : n - 14, end = n + 14 < m ? n + 14 : m;
+    static const int by[4] = {0, 12, 8, 4};
+    for (int i = 0; i < 4; i++) {
+        const s32 room = (x.v >> by[i]) - 256;
+        if (room < 4 || room >= 64 || x.v != (256 + room) << by[i]) continue;
+        int left = -1, down = 0;
+        for (int b = from; b < end; b++) if (b != n && compare(s, q, b, t, &y) && !y.sum) {
+            const int is = sends(s, q, b, m, t, &z, &to);
+            if (y.rn == x.rn) { if (is == -1 && to == out && (!y.known || y.v == -(room << by[i]) || y.v == 1 - (room << by[i]))) left = b; continue; }
+            if (y.known && y.v == (192 + room) << by[i] && ((is == 1 && to == out) || (q[b].a < out && out <= q[b].a + 40)))
+                for (int c = from; c < end; c++) down |= c != b && sends(s, q, c, m, t, &w, &to) == -1 && to == out && !w.sum && w.rn == y.rn && (!w.known || w.v < 0);
+        }
+        if (left >= 0 && down) { *k = by[i]; return left; }
+    }
+    return -1;
+}
+
 static void put(WideSite **o, int *n, int *cap, WideSite s) {
     if (*n == *cap) { *cap = *cap ? *cap * 2 : 64; *o = realloc(*o, (size_t)*cap * sizeof **o); if (!*o) abort(); }
     (*o)[(*n)++] = s;
@@ -213,6 +236,8 @@ void widen(Rom *r, int cpu) {
                         if (other && sprite(s, q, a, m, t, 200)) { put(&o, &n, &cap, (WideSite){q[a].a, q[a].w, -1, 0}); put(&o, &n, &cap, (WideSite){q[sum].a, q[sum].w, 1, 0}); }
                         continue;
                     }
+                    int by; const int left = about(s, q, a, m, t, &by);
+                    if (left >= 0) { put(&o, &n, &cap, (WideSite){q[a].a | (u32)t, q[a].w, -1, by}); put(&o, &n, &cap, (WideSite){q[left].a | (u32)t, q[left].w, 1, by}); continue; }
                     if (view_box(s, q, a, m, t)) { put(&o, &n, &cap, (WideSite){q[a].a | (u32)t, q[a].w, 3, 7}); continue; }
                     if (sends(s, q, a, m, t, &x, &go) != 1 || !x.known) continue;
                     const int k = scale_of(x.v, 256);

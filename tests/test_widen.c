@@ -25,6 +25,12 @@ int main(void) {
     CHECK(r.nsite == 2 && has(&r, 0, 1) && has(&r, 2, -1), "a way out for each direction: %d places", r.nsite);
     own[7] = 0xE3550064; r = look(own, 12);                             /* 100 and not 192 */
     CHECK(!r.nsite, "a compare with 256 alone was changed");
+    /* mvn r0, #15; cmp r5, r0; ble out; cmp r5, #272; bge out; cmp r4, r0; ble out; cmp r4, #208; bge out; then a call that draws it */
+    u32 room[] = {0xE3E0000F, 0xE1550000, 0xDA000007, 0xE3550E11, 0xAA000005, 0xE1540000, 0xDA000003, 0xE35400D0, 0xAA000001, 0xE3A0009F, 0xEB000100, 0xE12FFF1E};
+    r = look(room, 12);
+    CHECK(r.nsite == 2 && has(&r, 1, 1) && has(&r, 3, -1), "the same room on all sides: %d places", r.nsite);
+    room[7] = 0xE35400C8; r = look(room, 12);                           /* 200: less room below than at the right */
+    CHECK(!r.nsite, "a compare with another box was changed");
     /* a model on the ground of a world, about the point the camera looks at: d = |x - view.x|; d > r7: out; z > r8: out; z < -r9: out */
     u32 box[] = {0xE59F2048, 0xE590105C, 0xE5923000, 0xE0414003, 0xE3540000, 0xB2644000, 0xE5901064, 0xE5923008, 0xE0416003, 0xE1540007, 0xCA000004, 0xE1560008, 0xCA000002, 0xE2699000, 0xE1560009, 0xAA000001, 0xE3A00001, 0xE12FFF1E, 0xE3A00000, 0xE12FFF1E, 0x021C309C};
     #define BOX() (r = look(box, 20), r.seg->len = sizeof box, widen(&r, 9), r.nsite)
