@@ -45,6 +45,15 @@ int main(void) {
     #define AT(i, d, by) ({ int f_ = 0; for (int k = 0; k < r.nsite; k++) f_ |= r.site[k].key == (0x02000001u + 2 * (i)) && r.site[k].side == (d) && r.site[k].shift == (by); f_; })
     CHECK(n == 5 && AT(5, 4, 5 * 0x2000) && AT(6, 4, 5) && AT(21, 5, 5) && AT(31, 5, 4) && AT(10, 5, 4 * 0x2000), "a world drawn square by square: %d places", n);
     rows[6] = 0x2008; CHECK(!ROWS(), "loops that do not begin where their place does were changed");
+    /* the four edges of a box about the camera, from numbers: x - 16, x + 16, z - 26, z + 10 (ldr r2, [r5]; ldr r1, =..; subs; adds; ldr r1, [r5, #8]; ...) */
+    u16 four[] = {0xB500, 0x682A, 0x4905, 0x1A50, 0x1850, 0x68A9, 0x4804, 0x1A08, 0x4804, 0x180E, 0x4770, 0x46C0, 0x46C0, 0x46C0, 0, 1, 0xA000, 1, 0xA000, 0};
+    #define FOUR() (memset(mark, 0, sizeof mark), memset(mark, M_VISIT_T, 14), s = (Seg){.cpu = 9, .addr = 0x02000000, .len = sizeof four, .data = (void *)four, .mark = mark}, r = (Rom){.seg = &s, .nseg = 1}, widen(&r, 9), r.nsite)
+    n = FOUR(); CHECK(n == 4 && AT(3, 6, 7) && AT(4, 6, 7) && AT(7, 6, 8) && AT(9, 6, 8), "four edges of a box about the camera: %d places", n);
+    four[16] = 0x6000; four[17] = 0; CHECK(!FOUR(), "a box that reaches no farther away than near was made wide");
+    /* ldr r2, [r4, #0xbc] after a call; cmp r1, #0; lslne r2, r2, #1; cmp r0, r2; ble: how far away a thing is drawn */
+    u32 glass[] = {0xEB000100, 0xE59F1020, 0xE59420BC, 0xE5D11000, 0xE3510000, 0x11A02082, 0xE1500002, 0xDA000001, 0xE3A00000, 0xE12FFF1E, 0xE3A00001, 0xE12FFF1E};
+    r = look(glass, 12); CHECK(r.nsite == 1 && r.site[0].key == 0x02000018 && r.site[0].side == 3 && r.site[0].shift == 7, "a distance that a glass doubles: %d places", r.nsite);
+    glass[5] = 0xE1A02082; r = look(glass, 12); CHECK(!r.nsite, "a distance that is always doubled was changed");
     if (!bad) printf("ok: sprites that a game leaves out beside the screen are found\n");
     return bad;
 }

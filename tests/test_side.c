@@ -10,7 +10,7 @@ static int bad;
 static HdRec rec[2][SCREEN_H][SCREEN_W]; static HdLine line[2][SCREEN_H]; static HdSide side[2][SCREEN_H];
 static HdRec out[SCREEN_H][2 * SIDE];
 static u32 now = 100; static int fell;        /* how far the maps are scrolled down */
-static u8 old_; static u16 other_;             /* HdSide.alone of the front layer; and a bit that makes the layers others than before */
+static u8 old_; static u16 other_; static s8 sway_;             /* HdSide.alone of the front layer; and a bit that makes the layers others than before */
 typedef u16 (*Draw)(int x, int y);          /* a map: its colour | 0x8000 at a place, or 0 */
 /* one picture of two layers, front and back, scrolled by at; wide: the maps are 512 and not 256 pixels across */
 static float show(Draw front, Draw back, int fwide, int bwide, int at, int three) {
@@ -24,7 +24,7 @@ static float show(Draw front, Draw back, int fwide, int bwide, int at, int three
             if (!d[b]) continue;
             const int m = wide[b] ? 511 : 255; int bg = b + 1;
 #define AT(x) d[b]((x) + at & m, y + fell & 255)
-            if (!b) D->alone[1] = old_;
+            if (!b) D->alone[1] = old_, D->sway[1] = sway_;
             D->kind[bg] = 1; D->cnt[bg] = (u16)(b | other_ | (wide[b] ? 0x4000 : 0)); D->round[bg] = !wide[b]; D->at[bg] = (s16)(at & 511); D->down[bg] = (s16)(fell & 511);
             for (int x = 0; x < SIDE; x++) { D->bg[bg][0][x] = AT(x - SIDE); D->bg[bg][1][x] = AT(256 + x); }
             for (int x = 0; x < SIDE_IN; x++) { D->in[bg][0][x] = AT(x); D->in[bg][1][x] = AT(256 - SIDE_IN + x); }
@@ -53,6 +53,7 @@ static u16 oneway(int x, int y) { return x < 256 || x > 440 ? screenful(x < 256 
 static u16 clouds(int x, int y) { int u = (x + y / 40 * 90) % 256; return u < 60 && y % 40 < 14 ? 0xFFFF : 0; }
 static u16 seam(int x, int y) { int u = (x + 10 + 128) % 256 - 128, v = (y - 60) * 3; return u * u + v * v < 1600 ? 0xFFFF : 0; }
 static u16 helmet(int x, int y) { return y > 140 && ((x >= 117 && x < 160) || (x >= 350 && x < 395)) ? (u16)(0x8000 | (y / 9 * 0x421)) : 0; }      /* seen from 128 on: 11 columns more on each side than the screen */
+static u16 visor(int x, int y) { return y >= 60 && y < 120 && ((x >= 1 && x < 4) || (x >= 244 && x < 247)) ? 0x83E0 : 0; }
 static int filled; static u16 tape[512];
 static u16 stream(int x, int y) { return y > 90 + (tape[x & 511] * 7 & 31) ? (u16)(0x8000 | tape[x & 511] * 29 + y / 8 * 3) : 0; }       /* a level of any length on a map of 512 columns */
 static void fill(int to) { for (; filled < to; filled++) tape[filled & 511] = (u16)(filled % 97); }
@@ -270,6 +271,8 @@ int main(void) {
     scene(); CHECK(show(helmet, 0, 1, 0, 128, 1) == 0, "a helmet's corners before 3D change the picture's shape");
     int gap = 0; for (int y = 141; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) gap += out[y][x].id1 != 1; CHECK(!gap && count(1) == 51 * 2 * SIDE, "a helmet's corners go on to the display's edge: %d are missing, %d", gap, count(1));
     for (int i = 0; i < 24; i++) { show(helmet, 0, 1, 0, 128 + (i % 12 < 6 ? i % 6 : 6 - i % 6), 1); CHECK(count(1) == 51 * 2 * SIDE, "a helmet that sways: %d", count(1)); }
+    /* a visor on a map as wide as the screen, 8 columns further left: they are at the other edge of the map, and belong at the left */
+    sway_ = 8; scene(); show(visor, 0, 0, 0, 8, 1); sway_ = 0; CHECK(count(1) == 60 * 3 && out[90][SIDE - 7].id1 == 1 && out[90][SIDE + 1].id1 != 1, "a visor that sways: %d", count(1));
     /* a picture comes up where only black was, on a screen whose 3D layer is on with nothing in it: its sides are plain from the first */
     scene(); for (int i = 0; i < 30; i++) show(0, 0, 0, 0, 0, 0); show(screenful, 0, 0, 0, 0, 0); for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x].pos3d = 0, rec[0][y][x].fl |= HD_FX; now++;
     { HdSnap n = {.frame = now, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; float f = side_read(&n, 0, 0, 0, out); CHECK(f == 1 && plain_sides(), "a picture that comes up changes its shape: %.2f", (double)f); }
