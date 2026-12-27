@@ -165,11 +165,13 @@ static const char fs_screen[] = HEAD
 " vec3 c=c1;bool f1=((B>>id1)&1u)!=0u,f2=((B>>(8u+id2))&1u)!=0u;\n"
 " if((fl&1u)!=0u){\n"
 "  if(id1==4u&&!d3&&(fl&12u)!=0u&&f2){float k=(float(fl>>4)+1.)/16.;c=(fl&8u)!=0u?mix(c2,c1,k):c1*ea+c2*eb;}\n"
-"  else if(ef==1u&&f1&&f2)c=d3?mix(c2,c1,a):c1*ea+c2*eb;\n"
+"  else if(ef==1u&&f1&&f2&&!d3)c=c1*ea+c2*eb;\n"
 "  else if(ef==2u&&f1)c=mix(c1,vec3(1.),ey);else if(ef==3u&&f1)c=c1*(1.-ey);}\n"
+/* see-through 3D blends with a second target under it, whether it is a first one or not, and by its own alpha */
+" if(d3&&f2)c=mix(c2,c,a);\n"
 /* the smooth rim of a 3D shape lets what is behind it through, which the DS, without such rims, does only when told to. H.w: the scene has a ground of
  * its own everywhere, so there are no such rims, and what is not solid covers all the same */
-" if(d3&&a<1.&&H.w==0u&&!(ef==1u&&f1&&f2&&(fl&1u)!=0u))c=mix(c0,c,smoothstep(0.,1.,a));\n"
+" else if(d3&&a<1.&&H.w==0u)c=mix(c0,c,smoothstep(0.,1.,a));\n"
 " uint mb=H.z&255u;float mf=float((H.z>>8)&31u)/16.;if(mb==1u)c=mix(c,vec3(1.),mf);else if(mb==2u)c*=1.-mf;return min(c,1.);}\n"
 /* v: the picture's middle, and its pixels to one of the DS's, down and (w) across; d: the place on the DS's screen, which goes on beyond its edges */
 "void main(){vec2 d=vec2((gl_FragCoord.x-v.x)/v.w,(gl_FragCoord.y-v.y)/v.z)+vec2(128.,96.);\n"

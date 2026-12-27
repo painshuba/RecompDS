@@ -12,7 +12,7 @@
 typedef struct {
     u16 cnt; s16 at, down, way; u8 seen, moved, still, slid /* 1, and 3 when sideways */, brim, slant, goes, fills, last, ok[2], turn[2], period; u8 start, begins;     /* goes: 1 a layer of that kind went on and on, 3 this one does; fills: how often its next column was seen being written, last: which; ok: it goes on at that side; turn: for how many pictures it has looked otherwise; period: a strip of it repeats after so many columns; begins: the scene began at the left end of its map, at column start, and has not been further left */
 } Lay;
-static struct { u32 frame; int known, shut, turn, engine, young, busy, uneven; float to; u16 paint[2]; u8 pturn[2]; u16 small[24][32]; } mem[2];
+static struct { u32 frame; int known, shut, turn, engine, young, busy, uneven, old; float to; u16 paint[2]; u8 pturn[2]; u16 small[24][32]; } mem[2];
 static u32 drifts[16]; static int ndrifts;      /* layers that were seen drifting: engine, number and BGxCNT; they are known when they come again */
 #define GOES (1u << 30)         /* on and on, so that it must fit itself where its map begins again */
 u8 side_sheet[2][2][SCREEN_H];
@@ -295,9 +295,9 @@ static void plain_sides(const HdSnap *n, const HdRec (*rec)[SCREEN_W], int scree
     }
     /* once black, black for as long as the scene is there */
     if (fresh) mem[screen].uneven = even ? 0 : 10; else if (mem[screen].uneven < 10) mem[screen].uneven = even ? 0 : mem[screen].uneven + 1;
-    const int black = mem[screen].uneven >= 10;
+    const int black = mem[screen].uneven >= 10 || mem[screen].old;
     u16 one[2] = {most_there(rec, screen, 0, fresh), most_there(rec, screen, 1, fresh)};
-    if (one[0] != one[1]) one[0] = one[1] = 0;          /* two sides of different colours are no frame */
+    if (one[0] != one[1] || mem[screen].old) one[0] = one[1] = 0;          /* two sides of different colours are no frame; and what a place has at its edge changes as it scrolls */
     for (int y = 0; y < SCREEN_H; y++) for (int k = 0; k < 2; k++) {
         const HdRec v = black || (!even && !own[k][y].pos3d) ? (HdRec){one[k], 0, 5, 5, 3, 0} : own[k][y];
         HdRec *o = out[y] + (k ? 2 * SIDE - wide : 0);
@@ -319,6 +319,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     }
     fresh |= cut > 460 && mem[screen].busy < 230;               /* more than half of it is new, and it was not so all the time: a pattern that scrolls is no cut */
     mem[screen].busy = (mem[screen].busy * 3 + cut) / 4;
+    const int cut_ = fresh;
     if (fresh) for (int bg = 0; bg < 4; bg++) lays[e][bg].slid = 0;
     if (fresh) mem[screen].young = 20;          /* a new scene comes together over some pictures */
     else if (mem[screen].young) { mem[screen].young--; fresh = 1; }
@@ -376,9 +377,10 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             /* a larger map: what has been scrolled is a place, and goes on. What has not may be another page, or not filled in there. That an object begins or
              * ends just at the edge says nothing. */
             else if (L->fills > 1) { ok = 0; written_now = 1; }
+            else if (S[0].alone[bg] >> k & 1) ok = go < 0 && !anything(S, bg, k);           /* the game leaves out what is there */
             else if (slid) ok = 1;
             else ok = go < 0 ? !anything(S, bg, k) : clash < 20 && !ends(S, bg, k);
-            if (!L->seen || fresh || L->fills > 1) L->ok[k] = (u8)ok, L->turn[k] = 0;
+            if (!L->seen || fresh || L->fills > 1 || S[0].alone[bg] >> k & 1) L->ok[k] = (u8)ok, L->turn[k] = 0;
             else if (ok == L->ok[k]) L->turn[k] = 0;
             else if (++L->turn[k] > 8) L->ok[k] = (u8)ok, L->turn[k] = 0;
             if (L->ok[k]) continue;
@@ -445,7 +447,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         }
         if (hid && !shown) shut[k] |= 1 << bg;
     }
-    int bad[2] = {0, 0}, framed = 0; static u8 open_[SCREEN_H][2 * SIDE]; memset(open_, 0, sizeof open_);         /* open_: nothing goes on there, and no window hides it */ const int all = 2 * SCREEN_H;
+    int bad[2] = {0, 0}, old[2] = {0, 0}, framed = 0; static u8 open_[SCREEN_H][2 * SIDE]; memset(open_, 0, sizeof open_);         /* open_: nothing goes on there, and no window hides it */ const int all = 2 * SCREEN_H;
     for (int y = 0; y < SCREEN_H; y++) {
         const HdSide *D = &S[y];
         for (int k = 0; k < 2; k++) {
@@ -532,6 +534,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             const int b = edge->id1;             /* a level that ends at the edge for want of its next tiles */
             const int film = !three && D->is3d && !edge->pos3d && (edge->fl & HD_SOLID3D) && side_sheet[screen][k][y];           /* a film, or a picture, that the 3D shows */
             const int late = b < 4 && (edge->pos3d || !(three && (edge->fl & HD_SOLID3D))) && !lays[e][b].ok[k] && rim[b][k] < 0 && !flat[b][k][y] && !strip[b][y] && !D->round[b];
+            old[k] += late && (lays[e][b].fills > 1 || S[0].alone[b] >> k & 1);
             bad[k] += film || late || (hole * 2 > SIDE && (written_now || bare || (mosaic && edge->id1 == 4)));
         }
     }
@@ -541,10 +544,17 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     for (int y = 0; y < SCREEN_H; y++) for (int k = 0; k < 2; k++) none[k] += open_[y][k * SIDE + SIDE / 4] && open_[y][k * SIDE + SIDE * 3 / 4];
     const int stays = !fresh && mem[screen].shut;       /* it changes its mind for good reasons only */
     const int worst = bad[0] > bad[1] ? bad[0] : bad[1], bare_ = (none[0] > none[1] ? none[0] : none[1]) * (stays ? 3 : 2) > SCREEN_H;
-    const int now = (stays ? worst * 12 > SCREEN_H : worst * 4 > SCREEN_H) || (!written_now && (bare_ || (three && (stays ? framed * 3 > all : framed * 5 > all * 3))));
+    /* A place whose map holds old things there, or was never written, over a good part of an edge that shows nothing but that place: the sides stay plain for as long as the scene is there */
+    if (cut_) mem[screen].old = 0;
+    for (int k = 0; k < 2; k++) {
+        int place = 0, under = 0;
+        for (int y = 0; y < SCREEN_H; y++) { const HdRec *r = &rec[y][k ? 251 : 4]; under += r->id1 == 5; place += r->id1 < 4 && S[y].on == 1 && S[y].kind[r->id1] == 1 && !S[y].round[r->id1] && lays[e][r->id1].ok[k]; }
+        if (old[k] * 4 > SCREEN_H * 3 || (fresh && place * 4 > SCREEN_H * 3 && !under && none[k] >= 40)) mem[screen].old = 1;
+    }
+    const int now = mem[screen].old || (stays ? worst * 12 > SCREEN_H : worst * 4 > SCREEN_H) || (!written_now && (bare_ || (three && (stays ? framed * 3 > all : framed * 5 > all * 3))));
     if (fresh) { mem[screen].shut = now; mem[screen].to = (float)now; mem[screen].turn = 0; }
     else {
-        if (now != mem[screen].shut && written_now) mem[screen].turn = 10;         /* no waiting with a hole there */
+        if (now != mem[screen].shut && (written_now || mem[screen].old)) mem[screen].turn = 10;         /* no waiting with a hole there */
         /* a page or a menu keeps its plain sides for as long as it is there, whatever comes and goes on it. Where a game is played (3D, or a level that has been scrolled sideways) they open again */
         int played = three; for (int bg = 0; bg < 4; bg++) played |= S[96].on == 1 && S[96].kind[bg] && !S[96].round[bg] && lays[e][bg].slid > 1;
         if (now == mem[screen].shut || (!now && !played)) mem[screen].turn = 0;

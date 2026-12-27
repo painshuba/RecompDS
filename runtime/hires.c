@@ -867,8 +867,7 @@ static inline u32 with3d(u32 p, u32 kind, u32 other, u32 ea, u32 eb) {
     u32 c = from6(p), a = p >> 18 & 31;
     switch (kind) {
     case HK_ALPHA: return a < 31 ? blend(c, other, a / 2, 16 - a / 2) : c;
-    case HK_UP: return bright(c, 1, ea);
-    case HK_DOWN: return bright(c, 2, ea);
+    case HK_UP: case HK_DOWN: return eb && a < 31 ? blend(c, other, a / 2, 16 - a / 2) : bright(c, kind == HK_UP ? 1 : 2, ea);
     case HK_BEHIND: return blend(other, c, ea, eb);
     case HK_OVER: return other;
     default: return c;

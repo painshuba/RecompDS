@@ -81,13 +81,15 @@ int main(int argc, char **argv) {
     io32(0x350, 0x3F000000); io16(0x354, 0x7FFF); io32(0x358, 0x001F5294); io16(0x35C, 0x6000); for (int i = 0; i < 32; i++) gpu3d_io_write(s, 0, 0x360 + (u32)i, 1, (u32)i * 4);
     for (int i = 0; i < 8; i++) io16(0x330 + 2 * (u32)i, 0x0010);
     static const struct { const char *name; int kind; u32 disp, bld, alpha, bright; } c[] = {
-        {"plain", 0, 0x01, 0, 0, 0}, {"glass", 1, 0x09, 0, 0, 0}, {"fog", 2, 0x81, 0, 0, 0}, {"edges", 0, 0x21, 0, 0, 0}, {"blended", 1, 0x09, 0x2041, 0, 0}, {"faded", 1, 0x09, 0, 0, 0x4008}, {"darkened", 0, 0x01, 0xC1, 0, 0}, {"w-buffer", 3, 0x09, 0, 0, 0}};
+        {"plain", 0, 0x01, 0, 0, 0}, {"glass", 1, 0x09, 0, 0, 0}, {"fog", 2, 0x81, 0, 0, 0}, {"edges", 0, 0x21, 0, 0, 0}, {"blended", 1, 0x09, 0x2041, 0, 0}, {"untold", 1, 0x09, 0x2000, 0, 0}, {"brighter", 1, 0x09, 0x2081, 0, 0}, {"faded", 1, 0x09, 0, 0, 0x4008}, {"darkened", 0, 0x01, 0xC1, 0, 0}, {"w-buffer", 3, 0x09, 0, 0, 0}};
     for (unsigned i = 0; i < sizeof c / sizeof *c; i++) {
         hires_attach(s, h); io16(0x60, c[i].disp); io16(0x50, c[i].bld); io16(0x54, 7); io16(0x6C, c[i].bright);
         for (int f = 0; f < 4; f++) { scene(0, c[i].kind); run(); }
         HiresImage im[2]; HiresOptions o = {1, 0, 0}; int top = 0;
         hires_draw(h, due, &o, im); double d0 = differs(s->fb[top], im[top], 0), d1 = differs(s->fb[top], im[top], 1);
         if (dir) { ppm(dir, "ds", (HiresImage){s->fb[top], 1}); char n[40]; snprintf(n, sizeof n, "%s_1x", c[i].name); ppm(dir, n, im[top]); snprintf(n, sizeof n, "%s_ds", c[i].name); ppm(dir, n, (HiresImage){s->fb[top], 1}); }
+        /* see-through 3D blends with a second target under it, a first target itself or not */
+        static u32 told[2][(SCREEN_W * SCREEN_H)]; if (c[i].bld == 0x2041 || c[i].bld == 0x2000) { memcpy(told[c[i].bld == 0x2000], s->fb[top], sizeof told[0]); int off = 0; if (c[i].bld == 0x2000) for (int q = 0; q < (SCREEN_W * SCREEN_H); q++) off += told[0][q] != told[1][q]; if (off > (SCREEN_W * SCREEN_H) / 200) { printf("FAILED: glass that is no first target: %d pixels are not blended\n", off); bad = 1; } }
         double worst = 0; for (o.scale = 2; o.scale <= 8; o.scale++) { hires_draw(h, due, &o, im); if (im[top].scale != o.scale) { printf("FAILED: %s: scale %d\n", c[i].name, im[top].scale); bad = 1; } double e = differs(s->fb[top], im[top], 1); if (e > worst) worst = e; if (dir && o.scale == 4) { char n[40]; snprintf(n, sizeof n, "%s_4x", c[i].name); ppm(dir, n, im[top]); } }
         int ok = d1 < 3.3 && worst < 3.3;      /* the floor's far tiles are finer than a pixel, and the DS rounds corners to whole pixels */ bad |= !ok;
         printf("%s %-9s at 1x %.2f%% of pixels differ from the DS's (%.2f%% beyond a neighbour); at 2x-8x up to %.2f%%\n", ok ? "  ok  " : "FAILED", c[i].name, d0, d1, worst);
