@@ -352,6 +352,16 @@ static u16 looks(const HdSnap *n, int e, int y, const HdRec *r) {
     if (by > 1 || (H->mf > 15 && H->mb)) return (H->mf > 15 && H->mb ? H->mb == 1 : by == 2) ? 0x7FFF : 0;
     return r->c1;
 }
+/* the same layers as before, which have moved a little, if at all: a map drawn finely (roofs seen from above) is new nearly everywhere then, and is no other scene */
+static int scrolls(const HdSide *D, const Lay *l) {
+    int moved = 0;
+    for (int bg = 0; bg < 4 && D->on == 1; bg++) if (D->kind[bg]) {
+        const int ax = abs((s16)((D->at[bg] - l[bg].at) << 7) >> 7), ay = abs((s16)((D->down[bg] - l[bg].down) << 7) >> 7);
+        if (!l[bg].seen || l[bg].cnt != D->cnt[bg] || ax > 23 || ay > 23) return 0;
+        moved |= ax | ay;
+    }
+    return moved != 0;
+}
 float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_H][2 * SIDE]) {
     const HdSide *S = n->beside[e];
     const HdRec (*rec)[SCREEN_W] = n->rec[e];
@@ -365,7 +375,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         one &= looks(n, e, y * 8 + 4, r) == looks(n, e, 4, &rec[4][4]);
         cut += mem[screen].small[y][x] != v; mem[screen].small[y][x] = v;
     }
-    fresh |= cut > 460 && mem[screen].busy < 230;               /* more than half of it is new, and it was not so all the time: a pattern that scrolls is no cut */
+    fresh |= cut > 460 && mem[screen].busy < 230 && !scrolls(&S[96], lays[e]);               /* more than half of it is new, and it was not so all the time: a pattern that scrolls is no cut */
     mem[screen].busy = (mem[screen].busy * 3 + cut) / 4;
     const int cut_ = fresh;
     if (fresh) for (int bg = 0; bg < 4; bg++) lays[e][bg].slid = 0;
