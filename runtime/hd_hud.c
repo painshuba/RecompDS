@@ -24,9 +24,9 @@ static void learn(u32 *set, u32 k) { set[slot(k)] = k; }
 static int in(const u32 *set, u32 k) { return k && set[slot(k)] == k; }
 void hud_forget(void) { nseen = 0; dawn = 0; at = 0; memset(known, 0, sizeof known); memset(rover, 0, sizeof rover); }
 
-/* one line of things of the same height may have wider gaps: digits, words */
+/* one line of things of the same height may have wider gaps: digits, words, and a digit that blinks */
 static int touch(const HudPiece *a, const HudPiece *b) {
-    const int row = a->y == b->y && a->h == b->h ? 9 : 3;
+    const int row = a->y != b->y || a->h != b->h ? 3 : a->h < 9 ? 9 : a->h > 16 ? 16 : a->h;
     return a->x <= b->x + b->w + row && b->x <= a->x + a->w + row && a->y <= b->y + b->h + 3 && b->y <= a->y + a->h + 3;
 }
 typedef struct { int x0, y0, x1, y1; } Box;
