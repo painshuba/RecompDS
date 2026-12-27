@@ -135,6 +135,8 @@ static int ends(const HdSide *S, int bg, int k) {
     while (i && !past[i - 1]) i--;
     return there >= 24 && i * 8 < SIDE - 8 && (i == 0 || past[i - 1] >= there * 2);
 }
+/* a map that is shown larger or smaller than it is, or turned: it is looked at as a whole, and where it ends it ends */
+static int sized(const HdSide *D, int bg) { const s32 *A = D->lies[bg > 2]; return D->kind[bg] == 2 && (A[0] != 256 || A[1] || A[2]); }
 /* A frame before the 3D (a helmet, a cockpit) that sways with the player is drawn a little wider than the screen, and its map ends there at one column:
  * how many columns are there beside the screen, or -1 when it does not end like that. The last of them goes on. */
 static int brim(const HdSide *S, int bg, int k, int was) {
@@ -429,7 +431,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             else if (L->fills > 1) { ok = 0; written_now = 1; }
             else if (old_there >> k & 1) ok = 0;            /* the game leaves out what is there */
             else if (slid) ok = 1;
-            else ok = go < 0 ? !anything(S, bg, k) : clash < 20 && !ends(S, bg, k);
+            else ok = go < 0 ? !anything(S, bg, k) : clash < 20 && (sized(D, bg) || !ends(S, bg, k));
             const int kept = bg && copy[e] == bg;
             if (kept) ok = 1;
             if (!L->seen || fresh || box || kept || L->fills > 1 || old_there >> k & 1) L->ok[k] = (u8)ok, L->turn[k] = 0;
