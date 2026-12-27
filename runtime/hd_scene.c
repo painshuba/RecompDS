@@ -415,8 +415,9 @@ anew:
                 const float d[3] = {q->w.t[0] - w.t[0], q->w.t[1] - w.t[1], q->w.t[2] - w.t[2]};
                 if (fabsf(d[0]) > near || fabsf(d[1]) > near || fabsf(d[2]) > near || (large && q->size < part[i].size * .5f)) continue;       /* a tree is no newcomer for the bush beside it */
                 if (q->age + step_ > age) age = q->age + step_;
-                if (stood >= 0 && q->good >= 12) stood = q->poly == part[i].n ? -1 : 1;
-                if (!part[i].still && differs(&part[i], q, &C->cam) < .012f) part[i].still = 1;
+                if ((part[i].still && (stood || q->good < 12)) || differs(&part[i], q, &C->cam) >= .012f) continue;
+                part[i].still = 1;
+                if (q->good >= 12) stood = q->poly == part[i].n ? -1 : 1;
             }
             part[i].more = stood > 0 || age <= 0;
             part[i].age = age;
