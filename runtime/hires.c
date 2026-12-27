@@ -18,6 +18,7 @@
 #include "hires.h"
 #define Geo HdGeo              /* the scene as hd_mesh.c takes it; the lists here have it by polygon */
 #include "hd_int.h"
+#include "hd_hud.h"
 #undef Geo
 
 extern u8 *vram_texslot[4], *vram_texpal[8];
@@ -130,6 +131,7 @@ struct Hires {
     atomic_int wider;               /* bit by screen: which of them */
     atomic_int moving;              /* pictures between the game's own are wanted */
     atomic_int hud;                 /* a HUD goes to the display's edges */
+    HudGo go[HUD_GOES]; int told, told_out; HudTouch finger;    /* mu: the pieces of the lower screen in the last picture, and how far out they are; where a finger came down */
     atomic_int across[2];           /* hires_across, in thousandths */
     atomic_int plain;               /* bit by screen: shown as the DS has it, when it has no 3D */
     atomic_int hd;                  /* the remastered picture: 0 not tried, 1 works, -1 does not */
@@ -267,7 +269,7 @@ void hires_frame(Nds *s, int drawn) {
     if (!n) return;
     memset(n->lines, 0, sizeof n->lines);
     n->hd = h->hd_want; n->turns = 0; n->side = -1;
-    if (n->hd) { memset(n->line, 0, sizeof n->line); memset(n->hud.on, 0, sizeof n->hud.on); }
+    if (n->hd) { memset(n->line, 0, sizeof n->line); memset(n->hud.on, 0, sizeof n->hud.on); n->hud.goes = 0; }
     if (!drawn) return;
     if (!n->hd) {
     for (u32 i = 0; i < 4; i++) pages(h->tex, h->texver, &h->ver, vram_texslot[i], i * 0x20000, 0x20000);
@@ -333,9 +335,10 @@ HdLine *hires_hd_line(Hires *h, int e, int y, HdRec **rec) {
 }
 void hires_taken(Hires *h, int y, const u16 *px) { Shot *c = h->cur; if (c && c->hd) memcpy(c->taken[y], px, sizeof c->taken[y]); }
 HdSide *hires_side(Hires *h, int e, int y) { Shot *c = h->cur; return c && c->hd && atomic_load(&h->wider) >> c->line[e][y].screen & 1 ? h->mid_line ? &h->mid_line->beside[y] : &c->beside[e][y] : 0; }        /* its line's screen is set before */
+int hires_hud_screen(Hires *h) { return atomic_load(&h->wider) == 2; }           /* one of the two: the upper one, unless only the other's display is wider */
 HdHud *hires_hud(Hires *h, int e, int y, int *world) {
-    Shot *c = h->cur;
-    if (!c || !c->hd || c->line[e][y].screen || !atomic_load(&h->hud) || !(atomic_load(&h->wider) & 1)) return 0;
+    Shot *c = h->cur; const int screen = hires_hud_screen(h);
+    if (!c || !c->hd || c->line[e][y].screen != screen || !atomic_load(&h->hud) || !(atomic_load(&h->wider) >> screen & 1)) return 0;
     if (world) {
         Geo *g = c->geo ? h->geo[c->geo % NGEO] : 0;
         if (g && !g->world) {
@@ -347,6 +350,7 @@ HdHud *hires_hud(Hires *h, int e, int y, int *world) {
     }
     return h->mid_line ? &h->mid_line->hud : &c->hud;
 }
+void hires_touch(Hires *h, int down, int *x, int *y) { pthread_mutex_lock(&h->mu); hud_touch(&h->finger, h->go, h->told, h->told_out, down, x, y); pthread_mutex_unlock(&h->mu); }
 int hires_reach(Hires *h) { int w = h->hd_want ? atomic_load(&h->wide) : 0; return w > 128 ? w : 128; }
 int hires_hd_plain(Hires *h, int screen) { return atomic_load(&h->plain) >> screen & 1; }
 const HdRec *hires_last(Hires *h, int e, int y, HdLine *l) { const Shot *c = h->shot[h->frame % NSHOT]; if (!c->hd) return 0; *l = c->line[e][y]; return c->rec[e][y]; }      /* for the tools */
@@ -1282,7 +1286,7 @@ static HdSnap snap_of(Hires *h, const Shot *S, const Way *const mid[2], const Ge
     HdSnap n = {h->rd_frame, h->hg, a ? h->hg_list : 0, step < 0 || step > 4 ? 1 : (float)step, S->regs, S->disp3d, S->tex + 0x40000, S->has3d && a, {S->rec[0], S->rec[1]}, {S->line[0], S->line[1]}, {S->beside[0], S->beside[1]}, &S->hud, S->turns, 0, S->taken};
     for (int e = 0; e < 2 && mid; e++) if (mid[e]) {
         n.rec[e] = mid[e]->rec; n.line[e] = mid[e]->line; n.beside[e] = mid[e]->beside; n.mid = n.mid * 31 + mid[e]->made;
-        if (!mid[e]->line[0].screen) n.hud = &mid[e]->hud;
+        if (mid[e]->line[0].screen == hires_hud_screen(h)) n.hud = &mid[e]->hud;
     }
     return n;
 }
@@ -1319,6 +1323,9 @@ static int remastered(Hires *h, const Shot *S, const Way *const mid[2], const Ge
         } else { const u32 *fb = S->fb[i]; for (int e = 0; e < 2; e++) if (mid[e] && mid[e]->line[H / 2].screen == i && mid[e]->line[H / 2].unnoted) fb = mid[e]->fb; memcpy(h->out[i], fb, sizeof S->fb[i]); out[i] = (HiresImage){h->out[i], 1, 0}; h->hd_there[i] = 0; atomic_store(&h->across[i], 1000); }
     }
     if (S->side >= 0) h->hd_side = S->side;
+    pthread_mutex_lock(&h->mu);
+    h->told_out = wider == 2 ? hdgl_hud_out(1) : 0; h->told = S->hud.goes; memcpy(h->go, S->hud.go, (size_t)S->hud.goes * sizeof *h->go);
+    pthread_mutex_unlock(&h->mu);
     gl_current(h->gl);
     if (!ok) hd_failed(h);
     return ok;

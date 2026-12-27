@@ -38,7 +38,7 @@ final class Remaster {
         for (String l : text.split("\\R")) {
             String[] p = l.split("=", 2);
             if (p.length < 2) continue;
-            String v = p[1].trim(), on = v.equals("yes") ? "1" : "0";
+            String v = p[1].trim(), on = v.matches("(?i)yes|on|true|1") ? "1" : v.matches("(?i)no|off|false|0") ? "0" : null;       // null: another word, and the usual setting stays
             switch (p[0].trim()) {
                 case "picture": s.set("remaster", v.equals("original") ? "0" : "1"); break;
                 case "size": if (v.matches("[234]")) s.set("hdSize", v); break;

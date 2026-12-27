@@ -50,6 +50,30 @@ static int near_edge(const Box *b) {
     return 0;
 }
 
+static int on(const HudGo *g, int n, int out, int more, int x, int y) {         /* which piece is there, or -1 */
+    for (int i = 0; i < n; i++) if (x >= g[i].x + g[i].to * out - more && x < g[i].x + g[i].w + g[i].to * out + more && y >= g[i].y - more && y < g[i].y + g[i].h + more) return i;
+    return -1;
+}
+void hud_touch(HudTouch *t, const HudGo *g, int n, int out, int down, int *x, int *y) {
+    enum { PLAIN, PIECE, PLACE, NEAR = 8 /* a button is hit a little beside its picture too */ };
+    if (!down) { t->down = 0; return; }
+    const int px = *x, py = *y, cx = px < 0 ? 0 : px > SCREEN_W - 1 ? SCREEN_W - 1 : px;
+    if (!t->down) t->how = !out ? PLAIN : on(g, n, out, 2, px, py) >= 0 ? PIECE : on(g, n, 0, NEAR, cx, py) >= 0 ? PLACE : PLAIN;       /* what a finger does is settled where it comes down */
+    t->down = 1;
+    if (t->how == PIECE) {
+        const int i = on(g, n, out, 8, px, py);
+        if (i < 0) { t->how = PLAIN; return; }                  /* it was drawn off the piece, into the picture */
+        const int to = px - g[i].to * out, x0 = g[i].x, x1 = g[i].x + g[i].w - 1;
+        *x = to < x0 ? x0 : to > x1 ? x1 : to;
+    } else if (t->how == PLACE) {                               /* the game still has the piece there, and the picture is seen: the nearest place beside it */
+        if (on(g, n, 0, NEAR, cx, py) < 0) { t->how = PLAIN; return; }
+        for (int d = 1; d < 104; d++) for (int k = 0; k < 4; k++) {
+            const int qx = cx + (k == 0 ? d : k == 1 ? -d : 0), qy = py + (k == 2 ? -d : k == 3 ? d : 0);
+            if (qx >= 0 && qx < SCREEN_W && qy >= 0 && qy < SCREEN_H && on(g, n, 0, NEAR, qx, qy) < 0) { *x = qx; *y = qy; return; }
+        }
+    }
+}
+
 void hud_decide(HudPiece *p, int n, const HudScene *c) {
     static u8 was[HUD_PIECES], ran[HUD_PIECES]; static u16 calm[HUD_PIECES]; static u32 since[HUD_PIECES]; static s16 up[HUD_PIECES], from[HUD_PIECES];
     if (n > HUD_PIECES) n = HUD_PIECES;

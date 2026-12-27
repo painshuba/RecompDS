@@ -1030,6 +1030,7 @@ static int sides(const HdSnap *n, int e, int screen, int is3d, float ex) {
     int cut = in[0] > 8 && in[1] > 8 && ends[0] * 2 > in[0] && ends[1] * 2 > in[1];
     int now = is3d && (place || flat < (was[screen].wide ? 192 : 134)) && drawn < (was[screen].wide ? 322 : 264) && !cut;
     was[screen].now = now;
+    hd_three_why[screen] = (u8)(!is3d | (!place && flat >= 134) << 1 | (drawn >= 264) << 2 | cut << 3);
     u32 gone = n->frame - was[screen].at;
     if (!was[screen].known || gone > 20) { was[screen].wide = now; was[screen].since = n->frame; }
     else if (now == was[screen].wide) was[screen].since = n->frame;
@@ -1097,6 +1098,8 @@ void hdgl_textures(HdTex *const *list, u32 n, const HdSettings *S, int pictures)
 /* ---- a screen, 2D and 3D together ---- */
 static struct { GLuint t, f; int w, h, there, e; u32 layer, at, mid; float stretch, ex; int soft2, three, copy, had; HdRec beside[192][2 * SIDE]; } pic[2];
 float hdgl_across(int i) { return pic[i & 1].ex > 128 ? 1 + (pic[i & 1].ex / 128 - 1) * pic[i & 1].stretch : 1; }
+static int hud_out[2];
+int hdgl_hud_out(int i) { return hud_out[i & 1]; }
 HdPicture hdgl_picture(int i) { return (HdPicture){pic[i & 1].t, pic[i & 1].w, pic[i & 1].h}; }
 /* The wide picture that the game took a copy of, before the light of the whole screen, which often is all white or black then: where that copy is shown as a bitmap, this is shown instead. */
 static struct { GLuint t, f; int w, h, there; float ex; u32 frame; } kept;
@@ -1142,7 +1145,8 @@ int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) 
         pic[screen].stretch = 0; pic[screen].at = n->frame; pic[screen].mid = n->mid;         /* the picture keeps its shape, always */
     }
     /* stretched, its edges are the display's already */
-    int news = notes(n, e, S, pic[screen].beside, ex > 128 && !side_home[screen] ? (int)((ex - 128 < SIDE ? ex - 128 : SIDE) * (1 - pic[screen].stretch)) : 0);
+    hud_out[screen] = ex > 128 && !side_home[screen] ? (int)((ex - 128 < SIDE ? ex - 128 : SIDE) * (1 - pic[screen].stretch)) : 0;
+    int news = notes(n, e, S, pic[screen].beside, hud_out[screen]);
     /* a screen where nothing has changed keeps its picture */
     if (!news && pic[screen].copy == pic[screen].had && (e || !n->line[0][96].taken) && pic[screen].there && pic[screen].e == e && pic[screen].layer == (t3 ? layers : 0) && pic[screen].ex == ex && pic[screen].soft2 == S->smooth2d && pic[screen].three == (t3 != 0)) { clock_out(); return 1; }
     pic[screen].there = 1; pic[screen].had = pic[screen].copy; pic[screen].e = e; pic[screen].layer = t3 ? layers : 0; pic[screen].ex = ex; pic[screen].soft2 = S->smooth2d; pic[screen].three = t3 != 0;

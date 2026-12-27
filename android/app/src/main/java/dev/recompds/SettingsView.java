@@ -82,6 +82,20 @@ final class SettingsView extends LinearLayout {
 
     private Settings values(Settings.Item i) { return game != null && i.perGame ? game : all; }
 
+    private List<Game> games;           // with settings of their own
+    /** On the app's page: which games have another value of their own, so that this one says nothing about them. */
+    private String others(Settings.Item i) {
+        if (game != null || !i.perGame) return "";
+        if (games == null) { games = new ArrayList<>(); for (Game g : Game.all(look.c)) if (g.settings().isFile()) games.add(g); }
+        StringBuilder names = new StringBuilder();
+        int n = 0;
+        for (Game g : games) {
+            Settings s = new Settings(g.settings(), null);
+            if (s.has(i.key) && !s.get(i.key).equals(all.get(i.key)) && n++ < 3) names.append(n > 1 ? ", " : "").append(g.shown());
+        }
+        return n == 0 ? "" : (i.note.isEmpty() ? "" : "\n") + "Set differently for " + names + (n > 3 ? " and " + (n - 3) + " more" : "") + ".";
+    }
+
     private boolean shows(Settings.Item i) { return i.kind == Settings.ACTION ? action != null : !mine || i.perGame; }
 
     void go(String to) {
@@ -162,7 +176,7 @@ final class SettingsView extends LinearLayout {
         void show() {
             Settings s = values(i);
             boolean own = s == game && s.has(i.key);
-            String n = own ? "Changed for this game. Hold to go back to your usual setting." : i.key.equals("place") ? s.get("place").isEmpty() ? "Inside the app. Compiled code, saves, states and the games' copies." : s.get("place") : i.key.equals("hello") || i.key.equals("tap") ? Tune.file(look.c, i.key.equals("tap") ? Tune.TAP : Tune.HELLO).isFile() ? "Your own. It stays on this device." : i.key.equals("tap") ? "When the stylus taps: the app's pop, or a file of yours." : "With the name: the app's chime, or a file of yours." : i.note;
+            String n = own ? "Changed for this game. Hold to go back to your usual setting." : i.key.equals("place") ? s.get("place").isEmpty() ? "Inside the app. Compiled code, saves, states and the games' copies." : s.get("place") : i.key.equals("hello") || i.key.equals("tap") ? Tune.file(look.c, i.key.equals("tap") ? Tune.TAP : Tune.HELLO).isFile() ? "Your own. It stays on this device." : i.key.equals("tap") ? "When the stylus taps: the app's pop, or a file of yours." : "With the name: the app's chime, or a file of yours." : i.note + others(i);
             note.setText(n);
             note.setTextColor(own ? look.accent : look.quiet);
             note.setVisibility(n.isEmpty() ? GONE : VISIBLE);

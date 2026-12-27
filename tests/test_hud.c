@@ -115,8 +115,26 @@ static void machine(void) {
     CHECK(at(10, 10) == 1 && at(18, 14) == 2 && at(10 - 42, 10) != 1, "off: it is not where the DS has it");
     printf("a panel in a layer with a sprite on it: at the edge, and where it was the map behind it\n");
 }
+/* a tab at the lower left corner and a counter at the upper right, shown 42 columns further out */
+static void fingers(void) {
+    static const HudGo g[2] = {{0, 170, 60, 22, -1}, {216, 4, 40, 12, 1}};
+    static const struct { int x, y, tx, ty; } at[] = {{-20, 180, 22, 180}, {-42, 171, 0, 171}, {280, 8, 238, 8}, {100, 100, 100, 100}, {-30, 60, -30, 60}, {17, 191, 59, 191}, {40, 180, 40, 161}, {58, 180, 68, 180}};
+    HudTouch t = {0}; int x, y;
+    for (int i = 0; i < 8; i++) {
+        hud_touch(&t, g, 2, 42, 0, &x, &y); x = at[i].x; y = at[i].y; hud_touch(&t, g, 2, 42, 1, &x, &y);
+        CHECK(x == at[i].tx && y == at[i].ty, "a touch at %d,%d counts as one at %d,%d", at[i].x, at[i].y, x, y);
+        hud_touch(&t, g, 2, 0, 0, &x, &y); x = at[i].x; y = at[i].y; hud_touch(&t, g, 2, 0, 1, &x, &y);
+        CHECK(x == at[i].x && y == at[i].y, "nothing was moved, and a touch at %d,%d is one at %d,%d", at[i].x, at[i].y, x, y);
+    }
+    hud_touch(&t, g, 2, 42, 0, &x, &y); x = 100, y = 100; hud_touch(&t, g, 2, 42, 1, &x, &y);
+    x = -20, y = 180; hud_touch(&t, g, 2, 42, 1, &x, &y); CHECK(x == -20, "a line drawn in the picture jumps where it comes under a piece: %d", x);
+    hud_touch(&t, g, 2, 42, 0, &x, &y); x = -20, y = 180; hud_touch(&t, g, 2, 42, 1, &x, &y);
+    x = 90, y = 100; hud_touch(&t, g, 2, 42, 1, &x, &y); CHECK(x == 90 && y == 100, "drawn off a piece it is where the finger is: %d,%d", x, y);
+    printf("touches: a piece is hit where it is seen, and not where it was\n");
+}
 int main(void) {
     decisions();
+    fingers();
     moving();
     machine();
     printf(bad ? "FAILED\n" : "all right\n");

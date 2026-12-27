@@ -10,7 +10,9 @@
  * Some cameras work out the four sides of their view from it once, when they are made, and ask by those from then on whether a house is in view: a plane each,
  * through the eye, as a vector across it of length 1. The two upright ones have no y and are each other's mirror image, the two others have no x, and how
  * steep the ones are to the others is that same number: nothing else in a camera looks like that. The upright ones are then turned outwards. A game that makes
- * them anew for each picture, and asks by them at once, gets the wide number for that: the call after whose division they were narrow again is remembered. */
+ * them anew for each picture, and asks by them at once, gets the wide number for that: the call after whose division they were narrow again is remembered.
+ * Where a camera has such planes they are what it asks by, and its number goes back: a game that looks for the place under the stylus takes that from there, and
+ * would look nearly twice as far out as the finger is. */
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -115,9 +117,12 @@ u32 aspect_seen(Nds *s, u32 v, int reach) {
     if (aspect_log > 1) fprintf(stderr, "aspect: @%u %x by %08x, maker %08x not %08x, planes %x %s\n", s->frame, v, call, maker, no_maker, cams[0].planes, narrow_again ? "narrow again" : "");
     last_call = call;
     if (maker && call == maker && want != own) {
-        for (int i = 0; i < ncam; i++) if (any32(s, cams[i].at) == v) memcpy(at(s, cams[i].at), &want, 4);
+        for (int i = 0; i < ncam; i++) if (any32(s, cams[i].at) == v && !cams[i].planes) memcpy(at(s, cams[i].at), &want, 4);
         return want;
     }
+    int back = 0;
+    for (int i = 0; i < ncam; i++) if (cams[i].planes) { if (any32(s, cams[i].at) != own) memcpy(at(s, cams[i].at), &own, 4); back = 1; }
+    if (back && s->frame - looked < 60) return own;
     if (v == want) {                            /* as it is every time but the first */
         if (ncam || s->frame - looked < 60) return own;            /* in a state it was made wide before anyone here saw where */
     }
@@ -137,9 +142,9 @@ u32 aspect_seen(Nds *s, u32 v, int reach) {
     }
     for (int i = 0; i < n; i++) for (int k = 0; k < t.noff; k++) {
         const u32 a = from[i] + t.off[k];
-        if (!(a & 3) && a >> 24 == 2 && any32(s, a) == v) {
+        int j = 0; while (j < ncam && cams[j].at != a) j++;
+        if (!(a & 3) && a >> 24 == 2 && any32(s, a) == v && !(j < ncam && cams[j].planes)) {
             memcpy(at(s, a), &want, 4); hits++;
-            int j = 0; while (j < ncam && cams[j].at != a) j++;
             if (j == ncam && ncam < NCAM) cams[ncam++] = (typeof(cams[0])){a, 0};
             if (aspect_log) fprintf(stderr, "aspect: %08x (%08x+%x) %x to %x\n", a, from[i], t.off[k], v, want); }
     }

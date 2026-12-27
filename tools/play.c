@@ -1,6 +1,6 @@
 /* Plays a game without a screen from a script, and draws the remastered picture of it: for finding what is wrong with one, and how long it takes.
  *   play game.nds game.twp < script
- *   run N | keys abxylrseUDWE or - | press KEYS [frames] | touch X Y | up | tap X Y | mash N | store FILE | load FILE
+ *   run N | keys abxylrseUDWE or - | press KEYS [frames] | touch X Y | finger X Y (as the app does it: X may lie beside the DS's screen, and pieces of the HUD are hit where they are seen) | up | tap X Y | mash N | store FILE | load FILE
  *   ds FILE            both screens as the DS has them, PNG; under a remastered picture only with `set whole 1` before the last frame
  *   hd FILE [screen]   the remastered one of the screen with the 3D
  *   set NAME VALUE     w h scale tex shading shadows round wide hud soft smooth remaster size phase (microseconds from a frame to its picture)
@@ -438,6 +438,7 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "keys %499s", a) == 1) s->keys = keys_of(a);
         else if (sscanf(l, "press %499s", a) == 1) { x = 6; sscanf(l, "press %*s %d", &x); s->keys = keys_of(a); while (x--) step(); s->keys = 0; for (x = 0; x < 10; x++) step(); }
         else if (sscanf(l, "touch %d %d", &x, &y) == 2) { s->touch_down = 1; s->touch_x = x; s->touch_y = y; }
+        else if (sscanf(l, "finger %d", &n) == 1) { int m = 0; sscanf(l, "finger %*d %d", &m); int x = n, y = m; hires_touch(h, 0, &x, &y); hires_touch(h, 1, &x, &y); s->touch_down = 1; s->touch_x = (u16)(x < 0 ? 0 : x > 255 ? 255 : x); s->touch_y = (u16)y; printf("finger %d,%d is %d,%d for the game\n", n, m, s->touch_x, s->touch_y); }
         else if (!strncmp(l, "up", 2)) s->touch_down = 0;
         else if (sscanf(l, "tap %d %d", &x, &y) == 2) { s->touch_down = 1; s->touch_x = x; s->touch_y = y; for (x = 0; x < 8; x++) step(); s->touch_down = 0; for (x = 0; x < 12; x++) step(); }
         else if (sscanf(l, "mash %d", &x) == 1) while (x--) { s->keys = 1; for (y = 0; y < 5; y++) step(); s->keys = 0; for (y = 0; y < 13; y++) step(); }

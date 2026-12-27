@@ -574,7 +574,8 @@ static void hud_find(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d, co
     HudScene c = {.frame = s->frame};
     int world = 0;
     hud.any = hud.n = hud.sprites = 0; hud.engine = engine;
-    if (!hires_hud(s->hi, engine, 0, &world)) return;
+    HdHud *const U = hires_hud(s->hi, engine, 0, &world);
+    if (!U) return;
     const u16 mb = rd16v(io + 0x6C), bld = rd16v(io + 0x50), ey = rd16v(io + 0x54) & 31;
     c.dark = ((mb >> 14) == 1 || (mb >> 14) == 2) && (mb & 31) >= 13;
     c.dark |= (bld >> 6 & 3) >= 2 && ey >= 13 && (bld & 0x10) && (bld & 0xF);
@@ -639,6 +640,7 @@ static void hud_find(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d, co
     memset(hud.lines, 0, sizeof hud.lines); memset(hud.pick, 0, sizeof hud.pick);
     for (int i = 0; i < n; i++) if (p[i].to) {
         hud.any = 1;
+        if (U->goes < HUD_GOES) U->go[U->goes++] = (HudGo){p[i].x, p[i].y, p[i].w, p[i].h, p[i].to};
         if (of[i] == 4) { hud.sprites = 1; hud.pick[num[i] >> 5] |= 1u << (num[i] & 31); }
         else { hud.land[hud.n].x0 = p[i].x; hud.land[hud.n].x1 = (s16)(p[i].x + p[i].w); hud.land[hud.n].y0 = p[i].y; hud.land[hud.n].y1 = (s16)(p[i].y + p[i].h); hud.land[hud.n++].bg = of[i]; }
         for (int y = p[i].y < 0 ? 0 : p[i].y; y < p[i].y + p[i].h && y < SCREEN_H; y++) hud.lines[y >> 5] |= 1u << (y & 31);
@@ -797,7 +799,7 @@ static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_p
     if (eva > 16) eva = 16; if (evb > 16) evb = 16; if (ey > 16) ey = 16;
     int effect = (bldcnt >> 6) & 3;
     u16 backdrop = pal16(s, engine, 0);
-    if (D && line == 0 && !H->screen && !part) { Shown L; for (int i = 0; i < 4; i++) { L.en[i] = en[i]; L.type[i] = types[i]; L.prio[i] = bgprio[i]; } hud_find(s, engine, io, dispcnt, is3d, &L); }
+    if (D && line == 0 && H->screen == hires_hud_screen(s->hi) && !part) { Shown L; for (int i = 0; i < 4; i++) { L.en[i] = en[i]; L.type[i] = types[i]; L.prio[i] = bgprio[i]; } hud_find(s, engine, io, dispcnt, is3d, &L); }
     /* the layers front to back: for each priority the sprites, then the backgrounds by number */
     int seq_id[8], seq_pr[8], nseq = 0;        /* up to four BGs, and a sprite entry for each priority */
     for (int pr = 0; pr < 4; pr++) {
@@ -990,7 +992,7 @@ static void on_way(const Moves *m, const u8 *oam, u32 rows[6]) {
 static void between(Nds *s, int engine, int line, const u8 *io, const HdLine *is, const u32 *own) {
     const Moves *m = hires_part(s->hi, engine, line);
     if (!m) return;
-    if (!line && hud.engine == engine && !is->screen && hud_moves(m)) { hires_no_part(s->hi, engine); return; }
+    if (!line && hud.engine == engine && is->screen == hires_hud_screen(s->hi) && hud_moves(m)) { hires_no_part(s->hi, engine); return; }
     static u32 rows[2][6];
     if (!line) on_way(m, s->oam + engine * 0x400, rows[engine]);
     u8 mine[0x70]; u16 px[SCREEN_W]; HdRec *rec;

@@ -95,15 +95,15 @@ static void hung_sheets(Geo *g, float ext) {
         }
     }
 }
-/* What the picture on a sheet has along its left (k 0) or right edge, line by line of the screen. from: where in the texture each of the 96 is. How many of them are clear */
-static int along(const GeoPoly *p, const GeoVtx *v, const HdTex *t, int k, u8 out[96][3], s32 from[96][2]) {
+/* What the picture on a sheet has along its left (k 0) or right edge, or `deep` texels further in, line by line of the screen. from: where in the texture each of the 96 is. How many of them are clear */
+static int along(const GeoPoly *p, const GeoVtx *v, const HdTex *t, int k, int deep, u8 out[96][3], s32 from[96][2]) {
     int clear = 0;
     for (int a = 0; a < 4; a++) {
         const int b = (a + 1) & 3; if ((v[a].x > 0) != k || (v[b].x > 0) != k) continue;
         const GeoVtx *in = &v[(a + 3) & 3];
         for (int i = 0; i < 96; i++) {
             const float f = ((float)i + .5f) / 96;
-            int at[2] = {(int)((float)v[a].s + f * (float)(v[b].s - v[a].s)) + ((in->s > v[a].s) - (in->s < v[a].s)) * 8, (int)((float)v[a].t + f * (float)(v[b].t - v[a].t)) + ((in->t > v[a].t) - (in->t < v[a].t)) * 8};
+            int at[2] = {(int)((float)v[a].s + f * (float)(v[b].s - v[a].s)) + ((in->s > v[a].s) - (in->s < v[a].s)) * (8 + 16 * deep), (int)((float)v[a].t + f * (float)(v[b].t - v[a].t)) + ((in->t > v[a].t) - (in->t < v[a].t)) * (8 + 16 * deep)};
             from[i][0] = at[0]; from[i][1] = at[1];
             for (int c = 0; c < 2; c++) {
                 const int size = (int)(c ? t->h : t->w), on = p->tex >> (16 + c) & 1, turn = p->tex >> (18 + c) & 1; int q = at[c] >> 4;
@@ -126,9 +126,14 @@ static int edges_even(const GeoPoly *p, const GeoVtx *v, const HdTex *t, s32 one
     *some = 0;
     for (int k = 0; k < 2; k++) {
         int steps = 0;
-        if (along(p, v, t, k, e[k], from[k]) > 4) return 1;          /* one that is seen through there: the view goes on behind it */
+        if (along(p, v, t, k, 0, e[k], from[k]) > 4) return 1;          /* one that is seen through there: the view goes on behind it */
         for (int i = 1; i < 96; i++) steps += off(e[k][i], e[k][i - 1]) > 72;
         uneven |= steps > 20;
+        /* ... nor where they are others a few columns further in on many lines: things are drawn there, and only their ends would go on */
+        static u8 in[96][3]; static s32 there[96][2]; int others = 0;
+        along(p, v, t, k, 4, in, there);
+        for (int i = 0; i < 96; i++) others += off(e[k][i], in[i]) > 48;
+        uneven |= others > 9;
     }
     if (!uneven) return 1;
     for (int k = 0; k < 2; k++) for (int i = 0; i < 96; i += 3) {

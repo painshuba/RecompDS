@@ -19,5 +19,8 @@ typedef struct {
 } HudScene;
 void hud_decide(HudPiece *p, int n, const HudScene *c);
 void hud_forget(void);
+/* A touch on a screen whose pieces are shown `out` columns further out: what is to be hit is what is seen. x may lie beside the DS's screen. */
+typedef struct { int down, how; } HudTouch;
+void hud_touch(HudTouch *t, const HudGo *g, int n, int out, int down, int *x, int *y);
 extern const HudPiece *hud_last; extern int hud_count; extern HudScene hud_scene;       /* for the tools: what was decided last */
 #endif

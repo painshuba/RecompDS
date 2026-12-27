@@ -46,9 +46,12 @@ typedef struct {
     u16 obj[2][SIDE]; u8 oprio[2][SIDE], osemi[2][SIDE], oeva[2][SIDE];
 } HdSide;
 
-/* The pieces of the upper screen's picture that belong at the edges of a wider display (hd_hud.c): left out of its HdRecs, and kept here by where the DS has them. */
+/* The pieces of the upper screen's picture, or of the lower one's where only that one's display is wider, that belong at the edges of a wider display (hd_hud.c): left out of its HdRecs, and kept here by where the DS has them. */
 #define HUD_WIDE 128            /* no piece that goes lies further inside than the middle */
+typedef struct { s16 x, y, w, h; s8 to; } HudGo;        /* one of them as the DS has it; to: -1 it is shown further left, 1 further right */
+#define HUD_GOES 48
 typedef struct {
+    int goes; HudGo go[HUD_GOES];
     u8 on[192];                 /* 0: none on this line; else 1 + the engine */
     HdRec px[192][2][HUD_WIDE]; /* the outermost columns at the left and at the right, from left to right. pos3d: how many layers of it are there: 0, 1 or 2; fl without HD_SOLID3D */
 } HdHud;
