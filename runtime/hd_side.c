@@ -453,7 +453,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             }
             const int kept = bg && copy[e] == bg;
             if (kept) ok = 1;
-            if (ok == L->ok[k]) L->calm[k] += L->calm[k] < 99; else if (cut_ || !L->seen) L->calm[k] = 0;
+            if (cut_ || !L->seen) L->calm[k] = 0; else if (ok == L->ok[k]) L->calm[k] += L->calm[k] < 99;
             /* while a scene comes together it may change at once, but what held for some pictures is not turned by a single one */
             if (fresh && L->seen && ok != L->ok[k] && L->calm[k] > 3 && !(ok && D->round[bg]) && !(box || kept || L->fills > 1 || old_there >> k & 1)) { if (++L->turn[k] > 2) L->ok[k] = (u8)ok, L->turn[k] = L->calm[k] = 0; }
             else if (!L->seen || fresh || box || kept || L->fills > 1 || old_there >> k & 1) L->ok[k] = (u8)ok, L->turn[k] = 0;
@@ -642,7 +642,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     }
     const int now = mem[screen].old || (stays ? worst * 12 > SCREEN_H : worst * 4 > SCREEN_H) || (!written_now && (bare_ || (three && (stays ? framed * 3 > all : framed * 5 > all * 3))));
     hd_side_why[screen] = (u8)(mem[screen].old | (worst * 12 > SCREEN_H) << 1 | bare_ << 2 | (framed * 3 > all) << 3 | world << 4 | !three << 5 | boxes << 6);
-    if (now == mem[screen].shut) mem[screen].calm += mem[screen].calm < 99; else if (cut_) mem[screen].calm = 0;
+    if (cut_) mem[screen].calm = 0; else if (now == mem[screen].shut) mem[screen].calm += mem[screen].calm < 99;
     if (fresh && now != mem[screen].shut && mem[screen].calm > 3 && !written_now && !mem[screen].old && ++mem[screen].turn < 3) {}         /* a single picture that looks otherwise */
     else if (fresh) { if (now != mem[screen].shut) mem[screen].calm = 0; mem[screen].shut = now; mem[screen].to = (float)now; mem[screen].turn = 0; }
     else {
