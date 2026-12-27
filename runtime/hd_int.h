@@ -60,6 +60,7 @@ typedef struct {
     const HdHud *hud;           /* or NULL */
     int turns;                  /* the 3D is on one screen and the other in turn, frame by frame, and the other shows a small copy of its last one */
     u32 mid;                    /* 0, or which 2D between two steps of the game this is, for the same frame */
+    const u16 (*taken)[SCREEN_W];               /* the DS's picture as the game took a copy of it, on lines with HdLine.taken */
 } HdSnap;
 
 /* hd_tex.c */
@@ -109,6 +110,11 @@ void mesh_build(const Geo *g, u32 disp3dcnt, const HdSettings *set, Mesh *m);
  * gives how far they are plain, for want of anything to show there: 0 not at all, 1 up to the DS's screen. */
 extern u8 side_home[2];                 /* by screen: its sides are plain, and the HUD stays where the DS has it */
 extern u8 side_sheet[2][2][SCREEN_H];       /* by screen, side and line: where a picture made of polygons, without a view, reaches the screen's edge */
+/* A copy that a game took of its picture and shows as a bitmap has nothing beside it; the wide picture it was taken of had. side_copy: which layer of the engine shows the copy that side_took was
+ * told of last, or 0. What is drawn there comes from the picture that was kept (hd_gl.c), beside the screen too */
+void side_took(const HdSnap *n);
+int side_copy(const HdSnap *n, int engine);
+extern float hd_side_to[2]; extern u8 hd_side_why[2];       /* for tools */
 float side_read(const HdSnap *n, int engine, int screen, int three, HdRec out[SCREEN_H][2 * SIDE]);
 
 /* hd_gl.c: everything on the drawing thread, in a context of its own that shares its textures with hires_gl.c's. Each call that draws leaves

@@ -21,6 +21,7 @@ typedef struct {
     u8 is3d, effect, eva, evb, ey, mb, mf;      /* mb, mf: master brightness, mode and factor */
     u8 screen;                  /* 0 top, 1 bottom */
     u8 blind;                   /* the DS's own 3D layer was not drawn: HD_SOLID3D is a guess */
+    u8 taken;                   /* the game takes a copy of its picture for itself on this line (a capture): 1 with its 2D layers, 2 the 3D alone */
     u8 unnoted;                 /* nothing wants this line's pixels: its HdRecs are not filled in */
 } HdLine;
 
@@ -37,6 +38,8 @@ typedef struct {
     u8 round[4];                /* its map is as wide as the screen: what is beside it is its other edge again */
     u8 again[4];                /* bit k: this line repeats every 8 << k pixels; bit 7: it has one colour only */
     u16 cnt[4]; s16 at[4], down[4];     /* BGxCNT, and how far it is scrolled */
+    u8 grain[2];                /* how many pixels across and down show one, in layers that dissolve (a mosaic, BGxCNT bit 6) */
+    s32 lies[2][6];             /* how layers 2 and 3 lie when they are of kind 2: BGxPA to PD, X and Y */
     u8 alone[4];                /* line 0 only. Bit k: a game that writes its place into the map as it goes leaves out what lies beyond side k of the screen: old things are there */
     u16 backdrop;
     u16 bg[4][2][SIDE], in[4][2][SIDE_IN];      /* left, right, each from left to right; colour | 0x8000 */
@@ -44,7 +47,7 @@ typedef struct {
 } HdSide;
 
 /* The pieces of the upper screen's picture that belong at the edges of a wider display (hd_hud.c): left out of its HdRecs, and kept here by where the DS has them. */
-#define HUD_WIDE 112            /* no piece that goes has more columns, and none lies further inside */
+#define HUD_WIDE 128            /* no piece that goes lies further inside than the middle */
 typedef struct {
     u8 on[192];                 /* 0: none on this line; else 1 + the engine */
     HdRec px[192][2][HUD_WIDE]; /* the outermost columns at the left and at the right, from left to right. pos3d: how many layers of it are there: 0, 1 or 2; fl without HD_SOLID3D */

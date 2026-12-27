@@ -30,7 +30,7 @@ static float show(Draw front, Draw back, int fwide, int bwide, int at, int three
             for (int x = 0; x < SIDE_IN; x++) { D->in[bg][0][x] = AT(x); D->in[bg][1][x] = AT(256 - SIDE_IN + x); }
             int same = 1; for (int x = 1; x < 256; x++) same &= AT(x) == AT(0);
             if (same) D->again[bg] = 0x80; else for (int k = 0; k < 5; k++) { int n = 0; for (int x = 0; x + (8 << k) < 256; x++) n += AT(x) != AT(x + (8 << k)); D->again[bg] |= (u8)((n <= 3) << k); }
-            for (int x = 0; x < SCREEN_W; x++) if (AT(x)) rec[0][y][x] = (HdRec){(u16)(AT(x) & 0x7FFF), 0, (u8)bg, 5, (u8)(three ? 1 : 3), rec[0][y][x].fl};
+            for (int x = 0; x < SCREEN_W; x++) if (AT(x)) rec[0][y][x] = (HdRec){(u16)(AT(x) & 0x7FFF), 0, (u8)bg, 5, (u8)(three ? !b : 3), rec[0][y][x].fl};
         }
         if (three) { D->is3d = 1; }
         if (front) { D->id[D->nseq] = 1; D->pr[D->nseq++] = 0; }
@@ -48,6 +48,7 @@ static u16 level(int x, int y) { int h = 120 + (x / 40 * 29) % 50; return y > h 
 static u16 sky(int x, int y) { (void)x; return (u16)(0x8000 | (y / 12) << 10 | 0x100); }
 static u16 half(int x, int y) { return x < 264 ? (y > 130 ? 0x8210 + (x * x / 13 + y * 3) % 7 : 0) : 0; }
 static u16 box(int x, int y) { return y > 140 && y < 180 ? ((x > 60 && x < 90) ? 0xFFFF : 0x8421) : 0; }
+static u16 talk(int x, int y) { int v = y - 150, in = 10 + v * v / 60; return y > 118 && y < 186 && x > in && x < 255 - in ? (u16)(0xFFDF - (x < in + 5 || x > 250 - in ? 0x3C1F : 0)) : 0; }
 static u16 oneway(int x, int y) { return x < 256 || x > 440 ? screenful(x < 256 ? x : x - 512, y) : 0; }
 static u16 clouds(int x, int y) { int u = (x + y / 40 * 90) % 256; return u < 60 && y % 40 < 14 ? 0xFFFF : 0; }
 static u16 seam(int x, int y) { int u = (x + 10 + 128) % 256 - 128, v = (y - 60) * 3; return u * u + v * v < 1600 ? 0xFFFF : 0; }
@@ -176,8 +177,43 @@ static int left_out(int whole, int first) {
     for (int v = 0; v < 100; v++) { if (v % 8 == 0) for (int x = from; x < to; x++) PUT(x, 26 + v / 8); r = gpu2d_left_out(s, 0, 0, 1, 0x4000, (u32)hofs, (u32)v); }
     return r;
 }
+/* A world in 3D with nothing before it at the edges always gets its sides, whatever was there before: scenes of every kind, for as long as chance has it, cut or running into each other */
+static u16 tab(int x, int y) { return x < 54 && y > 162 ? (u16)(0x8200 + x % 7) : 0; }         /* a small thing in a corner */
+static void histories(int runs) {
+    static const struct { Draw front, back; int fwide, bwide; } kind[] = {{0, 0}, {black, 0}, {panel, dots}, {edged, ribbon}, {screenful, 0}, {level, sky, 1, 1}, {half, sky, 1, 1}, {place, 0, 1}, {street, 0, 1}, {oneway, 0, 1}, {helmet, 0, 1}, {stream, sky, 1, 1}, {box, sky, 0, 1}, {0, screenful}, {0, place, 0, 1}, {buttons, dots}, {tab, screenful, 1}};
+    srand(5); int stuck = 0, first = -1;
+    for (int r = 0; r < runs; r++) {
+        for (int k = rand() % 6; k >= 0; k--) {
+            const int w = rand() % (int)(sizeof kind / sizeof *kind), three = rand() % 3 == 0, step = rand() % 3 ? 0 : rand() % 5, long_ = rand() % 3 ? 1 + rand() % 4 : rand() % 60; int at = rand() % 200;
+            other_ = (u16)(rand() % 3 << 8); if (rand() % 6 == 0) now += (u32)(rand() % 60); if (rand() % 4 == 0) memset(tape, rand(), sizeof tape), filled = 0;
+            for (int i = 0; i < long_; i++, at += step) { old_ = w == 8 || rand() % 9 == 0 ? 2 : 0; if (rand() % 3) fill(at + 280 & ~7); show(kind[w].front, kind[w].back, kind[w].fwide, kind[w].bwide, at, three); }
+        }
+        old_ = 0; other_ = (u16)(rand() % 3 << 8); const int with = rand() % 3, long_ = rand() % 5; float f = 1; int i = 0, back = 0;
+        for (; i < 60; i++) { const float g = show(with ? tab : 0, with > 1 ? sky : 0, 1, 1, 0, 1); if (g > f) { back = 1; if(getenv("V")) printf("  %d at %d: %.1f %.1f why %d\n", r, i, (double)f, (double)g, hd_side_why[0]); } f = g; if (f == 0 && i > 20 + long_) break; }
+        if (f || back) { stuck++; if (first < 0) first = r; if(getenv("V")) printf("%d: with %d f %.1f back %d i %d why %d\n", r, with, (double)f, back, i, hd_side_why[0]); }
+    }
+    CHECK(!stuck, "a plain world in 3D is left without its sides after %d of %d histories, the first is %d", stuck, runs, first);
+    other_ = 0;
+}
+/* a picture that the game took a copy of and shows as a bitmap: larger by `zoom` in 256, or another one. Is it known, and what is beside it? */
+static int copied(int zoom, int other, int *beside) {
+    static u16 px[SCREEN_H][SCREEN_W];
+    for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) px[y][x] = (u16)(0x8000 | (x * 7 + y * 131 + x * y / 9) % 0x7000);
+    now++;
+    for (int y = 0; y < SCREEN_H; y++) {
+        HdSide *D = &side[0][y]; memset(D, 0, sizeof *D); D->on = 1; D->wm[0] = D->wm[1] = 0x3F; D->kind[2] = 2; D->cnt[2] = 0x4085; D->nseq = 1; D->id[0] = 2; D->grain[0] = D->grain[1] = 1;
+        const s32 A[6] = {zoom, 0, 0, zoom, (256 - zoom) * 128, (256 - zoom) * 96}; memcpy(D->lies[0], A, sizeof A);
+        for (int x = 0; x < SCREEN_W; x++) { const u16 v = px[(A[5] + zoom * y) >> 8][(A[4] + zoom * x) >> 8] ^ (other && y > 90 ? 9 : 0); rec[0][y][x] = (HdRec){v & 0x7FFF, 0, 2, 5, 3, 0};
+            if (x < SIDE_IN) D->in[2][0][x] = v; if (x >= SCREEN_W - SIDE_IN) D->in[2][1][x - SCREEN_W + SIDE_IN] = v; }
+    }
+    HdSnap n = {.frame = now, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}, .taken = px};
+    side_took(&n); const int bg = side_copy(&n, 0); side_read(&n, 0, 0, 0, out); *beside = count(2); side_copy(0, 0); return bg;
+}
 int main(void) {
     const int all = SCREEN_H * 2 * SIDE;
+    histories(120);
+    { int b; scene(); CHECK(copied(256, 0, &b) == 2 && b == all, "a copy of the picture has its sides: %d", b); CHECK(copied(200, 0, &b) == 2 && b == all, "and as it comes nearer: %d", b);
+      scene(); CHECK(!copied(256, 1, &b), "a bitmap that is no copy is taken for one"); }
     scene(); CHECK(show(panel, dots, 0, 0, 0, 0) == 0 && count(2) == all, "a menu on a pattern: the pattern goes on, %d of %d", count(2), all);
     int off = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SIDE; x++) off += (out[y][x].c1 | 0x8000) != dots((x - SIDE) & 255, y);
     CHECK(!off, "%d pixels of the pattern are out of step", off);
@@ -199,6 +235,13 @@ int main(void) {
     { int off = 0; for (int y = 161; y < 178; y++) for (int x = 0; x < 2 * SIDE; x++) off += out[y][x].c1 != (chequers((x < SIDE ? x - SIDE : 256 + x - SIDE) + 17 * 4, y) & 0x7FFF); CHECK(!off, "a strip of chequers 17 columns apart goes on: %d are other", off); }
     scene(); show(clouds, sky, 0, 1, 0, 0); for (int i = 0; i < 90; i++) show(clouds, sky, 0, 1, i / 4, 0);
     CHECK(count(1) > 500, "clouds that drift come round: %d", count(1));
+    /* a box that comes in as slowly as a sky, on a layer where a sky was, over black and over 3D */
+    for (int three = 0; three < 2; three++) {
+        scene(); for (int i = 0; i < 90; i++) show(clouds, 0, 0, 0, i / 4, three);
+        int again = 0; for (int i = 0; i < 90; i++) { fell = i < 90 ? 196 + i * 2 / 3 : 0; show(talk, 0, 0, 0, 0, three); again += count(1) != 0; }
+        CHECK(!again, "a box that slides in on a sky's layer %s comes again in %d pictures", three ? "over 3D" : "over black", again); fell = 0;
+        show(clouds, 0, 0, 0, 0, three); for (int i = 0; i < 90; i++) show(clouds, 0, 0, 0, i / 4, three); CHECK(count(1) > 500, "and then the clouds do not: %d", count(1));
+    }
     scene(); show(seam, sky, 0, 1, 0, 0); CHECK(count(1) > 300, "a cloud across the map's seam is cut at the screen's edge: %d", count(1));
     /* clouds on a map that is scrolled further with every line, and a letter that waves */
     for (int wave = 0; wave < 2; wave++) {

@@ -37,6 +37,8 @@ void capture_fifo_take(struct Nds *s, u16 *px);
 /* Writes the line: gfx is the composed 2D output as 15-bit colours before master brightness (read
  * when source A is the graphics screen), fifo the FIFO's pixels, vram_display is DISPCNT's VRAM
  * display mode (which ignores the read offset). The display has read its own VRAM line already. */
+/* a capture of nothing but the picture, as large as the screen: 1 with its 2D layers, 2 the 3D alone; else 0 */
+int capture_whole(struct Nds *s);
 void capture_line(struct Nds *s, int line, const u16 *gfx, const u16 *fifo, int vram_display);
 int capture_armed(struct Nds *s);       /* the next frame will be captured */
 #endif

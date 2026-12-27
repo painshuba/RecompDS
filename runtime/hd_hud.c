@@ -35,11 +35,18 @@ static void add(Box *b, const HudPiece *p) {
     if (p->x + p->w > b->x1) b->x1 = p->x + p->w; if (p->y + p->h > b->y1) b->y1 = p->y + p->h;
 }
 #define EMPTY (Box){999, 999, -999, -999}
+/* a long flat thing that the screen's edge cuts, or that ends there, and that leaves the other half alone: a name with a bar of life. Which edge, or 0 */
+static int plate(const Box *b) {
+    const int w = b->x1 - b->x0;
+    if (w < 80 || w > 144 || w < (b->y1 - b->y0) * 3) return 0;
+    return b->x0 <= 0 && b->x1 <= SCREEN_W / 2 ? -1 : b->x1 >= SCREEN_W && b->x0 >= SCREEN_W / 2 ? 1 : 0;
+}
 /* small and near an edge: which, or 0 */
 static int near_edge(const Box *b) {
+    if (plate(b)) return plate(b);
     if (b->x1 - b->x0 > 104 || b->y1 - b->y0 > 104) return 0;
-    if (b->x0 <= 32 && b->x1 <= HUD_WIDE) return -1;
-    if (b->x1 >= SCREEN_W - 32 && b->x0 >= SCREEN_W - HUD_WIDE) return 1;
+    if (b->x0 <= 32 && b->x1 <= 112) return -1;
+    if (b->x1 >= SCREEN_W - 32 && b->x0 >= SCREEN_W - 112) return 1;
     return 0;
 }
 
@@ -83,7 +90,8 @@ void hud_decide(HudPiece *p, int n, const HudScene *c) {
     }
     /* groups */
 #define ROOT(i) ({ int r_ = (i); while (up[r_] != r_) r_ = up[r_] = up[up[r_]]; r_; })
-    for (int i = 0; i < n; i++) for (int k = i + 1; k < n; k++) if (touch(&p[i], &p[k])) { int a = ROOT(i), b = ROOT(k); if (a < b) up[b] = (s16)a; else up[a] = (s16)b; }
+    for (int i = 0; i < n; i++) for (int k = i + 1; k < n; k++) if (touch(&p[i], &p[k]) && (c->closed != 2 || (p[i].w <= 230 && p[k].w <= 230))) {      /* a bar of text is one thing, and what stands on it another */
+         int a = ROOT(i), b = ROOT(k); if (a < b) up[b] = (s16)a; else up[a] = (s16)b; }
     int groups = 0;
     static Box box[HUD_PIECES];
     for (int i = 0; i < n; i++) box[i] = EMPTY;
@@ -104,13 +112,14 @@ void hud_decide(HudPiece *p, int n, const HudScene *c) {
         if (goes) {
             const int all = near_edge(&more);
             if (all) to = all, others = 1; else to = near_edge(&mine);
-        } else if (stays || !edge || c->closed) to = 0;
+        } else if (stays || !edge || (c->closed && !(c->closed == 2 && plate(&box[g]) && parts > 2))) to = 0;
         else {
             int row = 0;                                /* a line of text or a bar in parts, across the middle */
             for (int i = 0; i < n; i++) row += ROOT(i) != g && p[i].y < box[g].y1 && p[i].y + p[i].h > box[g].y0 && p[i].x < 144 && p[i].x + p[i].w > 112;
-            const int cut = (box[g].x0 < 0 || box[g].x1 > SCREEN_W) && (parts < 3 || (box[g].y1 > 64 && box[g].y0 < 128));      /* on its way in: a HUD's, or someone who walks */
-            const int middle = box[g].y0 > 40 && box[g].y1 < SCREEN_H - 40;      /* halfway down: more likely an entry in a list */
-            if (row || (!sure && (roams || middle || cut || !c->world || groups > 6))) to = 0;
+            const int flat = plate(&box[g]) && parts > 2;
+            const int cut = !flat && (box[g].x0 < 0 || box[g].x1 > SCREEN_W) && (parts < 3 || (box[g].y1 > 64 && box[g].y0 < 128));      /* on its way in: a HUD's, or someone who walks */
+            const int middle = !flat && box[g].y0 > 40 && box[g].y1 < SCREEN_H - 40;      /* halfway down: more likely an entry in a list */
+            if (row || ((!sure || (plate(&box[g]) && !flat)) && (roams || middle || cut || !c->world || groups > 6))) to = 0;
             others = to != 0;
         }
         for (int i = g; i < n; i++) if (ROOT(i) == g) {

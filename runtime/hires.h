@@ -93,6 +93,7 @@ typedef struct {
     u8 *kind, *ea, *eb;
 } HiLine;
 HdLine *hires_hd_line(Hires *h, int engine, int line, HdRec **rec);      /* for the remastered picture; NULL: not wanted */
+void hires_taken(Hires *h, int line, const u16 *px);         /* what the game takes a copy of on that line, for the remastered picture to know it by */
 HdSide *hires_side(Hires *h, int engine, int line);        /* where what is beside the screen goes; NULL: not wanted */
 /* What moves in the 2D layers, for moments between the game's own steps (moves.h). not: the display does not show this engine's layers. */
 void hires_moves(Hires *h, int engine, int line, const u8 *io, const u8 *oam, int screen, int not);

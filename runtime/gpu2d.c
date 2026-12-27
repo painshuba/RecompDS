@@ -606,10 +606,10 @@ static void hud_find(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d, co
         }
         if (is3d && ((left > 2 && right > 2) || in * 5 > 512 * 2)) c.closed = 1;                /* a frame, a helmet, a page */
         area += in * 96;
-        for (int k = 0; k < had[i].n && n < HUD_PIECES; k++) { of[n] = (u8)i; p[n++] = had[i].p[k]; if (is3d) c.closed |= had[i].p[k].w > 230; }     /* a bar from edge to edge, or the upper rim of a helmet */
+        for (int k = 0; k < had[i].n && n < HUD_PIECES; k++) { of[n] = (u8)i; p[n++] = had[i].p[k]; if (is3d && !c.closed && had[i].p[k].w > 230) c.closed = 2; }     /* a bar from edge to edge, or the upper rim of a helmet */
         if (!is3d) break;
     }
-    c.closed |= area > SCREEN_W * SCREEN_H * 45 / 100;
+    if (area > SCREEN_W * SCREEN_H * (c.closed == 2 ? 65 : 45) / 100) c.closed = 1;
     hud_decide(p, n, &c);
     memset(hud.lines, 0, sizeof hud.lines); memset(hud.pick, 0, sizeof hud.pick);
     for (int i = 0; i < n; i++) if (p[i].to) {
@@ -737,7 +737,9 @@ static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_p
     /* windows: per pixel, which layers (bits 0-3 BG, 4 OBJ) and whether effects (5) are on there */
     u8 wmask[SCREEN_W], hdmask[SCREEN_W];
     HdSide *D = H ? hires_side(s->hi, engine, line) : 0;
-    if (D) D->won = 0;
+    if (D) { const u8 m = io[0x4C]; D->won = 0; D->grain[0] = (u8)((m & 15) + 1); D->grain[1] = (u8)((m >> 4) + 1);
+        for (int k = 0; k < 2; k++) { for (int i = 0; i < 4; i++) D->lies[k][i] = (s16)rd16v(io + 0x20 + 16 * k + 2 * i); for (int i = 0; i < 2; i++) D->lies[k][4 + i] = (s32)(rd32v(io + 0x28 + 16 * k + 4 * i) << 4) >> 4; }
+    }
     u32 winen = (dispcnt >> 13) & 7;
     if (!winen) { memset(wmask, 0x3F, sizeof wmask); if (D) D->wm[0] = D->wm[1] = 0x3F; }
     else {
@@ -816,7 +818,7 @@ static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_p
     }
     if (H) {            /* the two front-most 2D layers of each pixel, and where the 3D layer lies among them: the remastered picture puts its own 3D in */
         H->is3d = (u8)is3d; H->effect = (u8)effect; H->eva = (u8)eva; H->evb = (u8)evb; H->ey = (u8)ey; H->bldcnt = bldcnt;
-        H->hofs = rd16v(io + 0x10) & 0x1FF; H->blind = (u8)blind;
+        H->hofs = rd16v(io + 0x10) & 0x1FF; H->blind = (u8)blind; H->taken = engine == 0 && capture_covers(s, line) ? (u8)capture_whole(s) : 0;
         if (blind && !backed && hides_2d(seq_id, seq_pr, nseq, bgs, &obj, wmask)) { bg0_3d(s, io, line, &bgs[0], a3d); blind = 0; H->blind = 2; }
         if (!is3d && hires_hd_plain(s->hi, H->screen)) H->unnoted = 1;
         else {
@@ -1010,7 +1012,7 @@ void gpu2d_render_line(Nds *s, int engine, int line, u32 *out) {
     if (H) {
         H->mb = (u8)mmode; H->mf = (u8)mf;
         if (dmode != 1) {               /* a plain picture, not the layers */
-            H->is3d = 0; H->effect = 0; H->unnoted = (u8)hires_hd_plain(s->hi, H->screen);
+            H->is3d = 0; H->effect = 0; H->taken = 0; H->unnoted = (u8)hires_hd_plain(s->hi, H->screen);
             if (!H->unnoted) for (int x = 0; x < SCREEN_W; x++) rec[x] = (HdRec){line_px[x] & 0x7FFF, 0, 5, 5, 3, 0};
         }
     } else if (engine == 0 && s->hi && dmode == 1 && (dispcnt & 0x108) == 0x108)

@@ -15,7 +15,7 @@ typedef struct {
     int dark;                   /* nothing can be seen now: what is decided anew is no jump */
     int world;                  /* a place with a view, or a level larger than the screen, lies behind: what stands before it is no part of it */
     int moves;                  /* the layers behind moved since the last frame */
-    int closed;                 /* a frame, a helmet or a menu lies before it all: nothing new goes */
+    int closed;                 /* 1: a frame, a helmet or a menu lies before it all: nothing new goes. 2: only a bar from edge to edge, as for text: plates still go */
 } HudScene;
 void hud_decide(HudPiece *p, int n, const HudScene *c);
 void hud_forget(void);

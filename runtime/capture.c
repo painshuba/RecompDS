@@ -1,6 +1,7 @@
 /* dsnative runtime: engine A's display capture and the main memory display FIFO. Reference:
  * GBATEK, "DS Video Capture and Main Memory Display Mode" (DISPCAPCNT, DISP_MMEM_FIFO). */
 #include "nds.h"
+#include "hires.h"
 
 #define BUSY 0x80000000u
 /* the writable bits: EVA, EVB, write bank, write offset, size, source A, source B, read offset, source, enable */
@@ -73,6 +74,11 @@ int capture_wants_graphics(Nds *s) {
     return src != 1 && !(run & (1u << 24));
 }
 
+int capture_whole(Nds *s) {
+    const u32 run = s->cap.run;
+    return run && !(run >> 29 & 3) && (run >> 20 & 3) == 3 ? run & (1u << 24) ? 2 : 1 : 0;
+}
+
 int capture_wants_fifo(Nds *s) {
     u32 run = s->cap.run;
     return ((run >> 29) & 3) != 0 && (run & (1u << 25));
@@ -127,6 +133,7 @@ void capture_line(Nds *s, int line, const u16 *gfx, const u16 *fifo, int vram_di
     }
     u8 *dst = s->vram + ((run >> 16) & 3) * 0x20000u;
     u32 base = bank_offset((run >> 18) & 3);
+    if (s->hi && capture_whole(s)) hires_taken(s->hi, line, a);
     for (u32 x = 0; x < w; x++) {
         u16 v = src == 0 ? a[x] : src == 1 ? b[x] : blend(a[x], b[x], eva, evb);
         u32 o = (base + ((u32)line * w + x) * 2) & 0x1FFFF;

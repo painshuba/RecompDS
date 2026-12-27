@@ -21,7 +21,7 @@
  *   time N             N frames: how long the machine, the notes, the scene and the drawing take
  *   even N             N frames: this thread's own processor time for each, the worst ones and what they had to make
  *   map E N FILE       all of the map of engine E's text layer N, what lies outside the screen too, and a frame where the screen is
- *   sides N            N frames: each time the sides turn plain or open, and maps found to be old there (HdSide.alone)
+ *   sides N            N frames: each time the sides turn plain or open, why (hd_side_why), and maps found to be old there (HdSide.alone)
  *   chip N [1]         N frames: what a picture asks of the graphics chip, with the stand-in for one (tools/nullgl.c); 1: each pass as well
  *   warm               the chip is made ready now, as the app does it, not with the first picture
  * What it writes holds the game's art: not for passing on. */
@@ -549,10 +549,11 @@ int main(int argc, char **argv) {
             printf("\n");
         }
         else if (sscanf(l, "sides %d", &x) == 1) {
-            extern const HdSide *hires_last_side(Hires *, int, int); float to[2] = {-1, -1}; u8 was[2][4] = {{0}};
+            extern const HdSide *hires_last_side(Hires *, int, int); float to[2] = {-1, -1}; int why[2] = {-1, -1}; u8 was[2][4] = {{0}};
             for (int i = 0; i < x; i++) {
                 step(); draw(due);
                 for (int k = 0; k < 2; k++) if (hd_side_to[k] != to[k] && (to[k] < 0 || (to[k] == 0) != (hd_side_to[k] == 0) || hd_side_to[k] == 1)) printf("  @%u screen %d plain %.1f\n", s->frame, k, hd_side_to[k]);
+                for (int k = 0; k < 2; k++) if (hd_side_why[k] != why[k]) printf("  @%u screen %d why %d\n", s->frame, k, why[k] = hd_side_why[k]);
                 for (int e = 0; e < 2; e++) { const HdSide *d = hires_last_side(h, e, 0); for (int b = 0; d && d->on == 1 && b < 4; b++) if (d->kind[b] && d->alone[b] != was[e][b]) printf("  @%u %c layer %d at %d,%d old beside %x\n", s->frame, 'A' + e, b, d->at[b], d->down[b], was[e][b] = d->alone[b]); }
                 to[0] = hd_side_to[0]; to[1] = hd_side_to[1];
             }
