@@ -110,6 +110,7 @@ void mesh_build(const Geo *g, u32 disp3dcnt, const HdSettings *set, Mesh *m);
  * gives how far they are plain, for want of anything to show there: 0 not at all, 1 up to the DS's screen. */
 extern u8 side_home[2];                 /* by screen: its sides are plain, and the HUD stays where the DS has it */
 extern u8 side_sheet[2][2][SCREEN_H];       /* by screen, side and line: where a picture made of polygons, without a view, reaches the screen's edge */
+extern int side_ends[2][2];                      /* by screen and side: after how many columns beside it a flat place put together from polygons ends */
 /* A copy that a game took of its picture and shows as a bitmap has nothing beside it; the wide picture it was taken of had. side_copy: which layer of the engine shows the copy that side_took was
  * told of last, or 0. What is drawn there comes from the picture that was kept (hd_gl.c), beside the screen too */
 void side_took(const HdSnap *n);

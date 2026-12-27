@@ -17,6 +17,7 @@ static struct { u32 frame; int known, shut, turn, engine, young, busy, uneven, o
 static u32 drifts[16]; static int ndrifts;      /* layers that were seen drifting: engine, number and BGxCNT; they are known when they come again */
 #define GOES (1u << 30)         /* on and on, so that it must fit itself where its map begins again */
 u8 side_sheet[2][2][SCREEN_H];
+int side_ends[2][2] = {{SIDE, SIDE}, {SIDE, SIDE}};   /* how many columns of a flat place there are beside each screen (hd_gl.c, flat_end) */
 u8 side_home[2];                                /* the HUD is left where the DS has it: beside it is nothing but black or a colour */
 float hd_side_to[2];                             /* how far each screen's sides are plain, 0 to 1, for tools */
 u8 hd_side_why[2];                              /* and what speaks for it: 1 old things in the map, 2 lines that do not go on, 4 nothing there, 8 a frame before the 3D; 16: a world in 3D is seen at both edges; 32: no 3D beside it; 64: a layer is a box */
@@ -682,6 +683,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                     if (over || bar[y] || (comb && lined[y] && !(crossed[screen][k][y] && ox >= 0 && ox < SIDE && D->obj[k][ox] & 0x8000 && D->oprio[k][ox] < 4))) { const HdRec *v = comb && lined[y] ? &tint : edge; c[0] = v->c1; id[0] = 4; f = 1; fl = (u8)((fl & 1) | (v->fl & ~3)); }
                     for (int i = 0; i < ns; i++) {
                         u16 v;
+                        if (!what[i] && (k ? x : SIDE - 1 - x) >= side_ends[screen][k]) continue;
                         if (!what[i]) { if (ps == 16) ps = f; fl |= HD_SOLID3D; continue; }
                         if (f == 2) continue;
                         if (what[i] == 1) v = px[i][x];
