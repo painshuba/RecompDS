@@ -377,6 +377,8 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     int written_now = 0, page = 0;
     int boxes = 0, before = 0;                  /* the layers in front of the 3D */
     if (three && S[96].on == 1 && S[96].is3d) for (int i = 0; i < S[96].nseq && S[96].id[i]; i++) before |= 1 << S[96].id[i];
+    int paged = S[96].on == 1;                  /* every layer lies just at a page of its map: a place that is played in does not for long */
+    for (int bg = 0; paged && bg < 4; bg++) paged = !S[96].kind[bg] || !(S[96].at[bg] & 255);
     for (int bg = 0; bg < 4; bg++) {
         Lay *L = &lays[e][bg];
         const HdSide *D = &S[96];
@@ -431,15 +433,15 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             else if (old_there >> k & 1) ok = 0;            /* the game leaves out what is there */
             else if (slid) ok = 1;
             else {
-                /* pages side by side in a map: one that does not go on in the next, or that has its edge just where a page's is. What other layers have there belongs to the next page, too */
-                const int apart_ = !go && (clash > 7 || (!(D->at[bg] & 255) && anything(S, bg, k) > 40));
-                page |= apart_; ok = go < 0 || mem[screen].page ? !anything(S, bg, k) : !apart_ && clash < 20 && !ends(S, bg, k);
+                /* pages side by side in a map: one that does not go on in the next, or that has its edge just there. What other layers have there belongs to the next page, too */
+                const int apart_ = !go && paged && (clash > 7 || anything(S, bg, k) > 40);
+                page |= apart_; ok = go < 0 || (paged && mem[screen].page) ? !anything(S, bg, k) : !apart_ && clash < 20 && !ends(S, bg, k);
             }
             const int kept = bg && copy[e] == bg;
             if (kept) ok = 1;
             if (ok == L->ok[k]) L->calm[k] += L->calm[k] < 99; else if (cut_ || !L->seen) L->calm[k] = 0;
             /* while a scene comes together it may change at once, but what held for some pictures is not turned by a single one */
-            if (fresh && L->seen && ok != L->ok[k] && L->calm[k] > 3 && !(box || kept || L->fills > 1 || old_there >> k & 1)) { if (++L->turn[k] > 2) L->ok[k] = (u8)ok, L->turn[k] = L->calm[k] = 0; }
+            if (fresh && L->seen && ok != L->ok[k] && L->calm[k] > 3 && !(ok && D->round[bg]) && !(box || kept || L->fills > 1 || old_there >> k & 1)) { if (++L->turn[k] > 2) L->ok[k] = (u8)ok, L->turn[k] = L->calm[k] = 0; }
             else if (!L->seen || fresh || box || kept || L->fills > 1 || old_there >> k & 1) L->ok[k] = (u8)ok, L->turn[k] = 0;
             else if (ok == L->ok[k]) L->turn[k] = 0;
             else if (++L->turn[k] > 8) L->ok[k] = (u8)ok, L->turn[k] = 0;
