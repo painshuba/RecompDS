@@ -919,7 +919,7 @@ static int engine_of(const HdSnap *n, int screen, int *is3d) {
 /* Whether a screen's 3D goes on at its sides: not where it does not reach the edge itself (a level drawn in 2D with figures in 3D, a small window). What
  * lies before it does not matter: a menu that opens must not change the picture round it. */
 static struct { u32 at, since; int wide, known, now; } was[2];
-static int sides(const HdSnap *n, int e, int screen, int is3d) {
+static int sides(const HdSnap *n, int e, int screen, int is3d, float ex) {
     if (was[screen].known && n->frame == was[screen].at) return was[screen].wide;
     int flat = 0;
     for (int y = 0; y < 192; y++) for (int k = 0; k < 2; k++) flat += !(n->rec[e][y][k ? 254 : 1].fl & HD_SOLID3D);
@@ -957,6 +957,7 @@ static int sides(const HdSnap *n, int e, int screen, int is3d) {
             }
         }
     }
+    if (n->has3d) { static u8 on[2][192]; scene_covers(n->geo, ex, on); for (int k = 0; k < 2; k++) for (int s = 0; s < 192; s++) if (on[k][s]) sheet[k][s] = 0; }
     memcpy(side_sheet[screen], sheet, sizeof sheet);
     int drawn = 0;
     for (int s = 0; s < 192; s++) drawn += sheet[0][s] + sheet[1][s];
@@ -1096,7 +1097,7 @@ int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) 
     }
     if (ex <= 128) { if (pic[screen].ex > 128) memset(pic[screen].beside, 0, sizeof pic[screen].beside); pic[screen].stretch = 0; }
     else if (!pic[screen].there || pic[screen].at != n->frame || pic[screen].mid != n->mid || pic[screen].ex != ex) {
-        int three = sides(n, e, screen, is3d && t3);
+        int three = sides(n, e, screen, is3d && t3, ex);
         side_read(n, e, screen, three | was[screen].now << 1, pic[screen].beside);
         pic[screen].stretch = 0; pic[screen].at = n->frame; pic[screen].mid = n->mid;         /* the picture keeps its shape, always */
     }

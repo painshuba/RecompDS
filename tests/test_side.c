@@ -137,6 +137,14 @@ static int framed_edge(int streaks, int *one) {
     return g.npoly == 11 && g.tex[2] && g.tex[3];
 }
 /* a disc of strips before everything, r of the screen's half width: does any of it reach further than it did? */
+/* a black sheet with a hole in it, over the DS's screen alone or far beyond: is it there at the display's edges? The lines of both sides on which it is */
+static int covers(int far) {
+    static Geo g; static u8 on[2][SCREEN_H]; memset(&g, 0, sizeof g);
+    const int r = far ? 99 * 4096 : 4096, h = 1500, q[4][4] = {{-r, -r, r, -h}, {-r, h, r, r}, {-r, -h, -h, h}, {h, -h, r, h}};       /* above, below, left and right of the hole */
+    for (int i = 0; i < 4; i++) { for (int k = 0; k < 4; k++) g.vtx[i * 4 + k] = (GeoVtx){q[i][k == 1 || k == 2 ? 2 : 0], q[i][k > 1 ? 3 : 1], 0, 4096, 0, 0, 0, 0, 0, 0}; g.poly[i] = (GeoPoly){.attr = 31u << 16, .viewport = 0xBFFF0000u, .first = (u16)(i * 4), .n = 4}; }
+    g.npoly = 4; g.nvtx = 16; g.nproj = 1;
+    scene_covers(&g, 171, on); int c = 0; for (int k = 0; k < 2; k++) for (int y = 0; y < SCREEN_H; y++) c += on[k][y]; return c;
+}
 static int disc_grows(float r) {
     static Geo g; memset(&g, 0, sizeof g);
     for (int i = 0; i < 31; i++) {
@@ -269,6 +277,7 @@ int main(void) {
     CHECK(!framed(), "a picture before a view does not keep its shape, or its edges do not go on");
     { int one; CHECK(framed_edge(0, &one) && !one, "a frame's even edge does not go on line by line"); CHECK(!framed_edge(1, &one), "a frame's streaked edge is smeared outwards"); }
     CHECK(!disc_grows(1) && !disc_grows(1.004f) && !disc_grows(1.015f) && !disc_grows(.99f), "a wipe's circle as wide as the screen gets bars at its sides");
+    CHECK(covers(1) == 2 * SCREEN_H && !covers(0), "a wipe far larger than the screen covers %d lines at its sides, one of the screen's size %d", covers(1), covers(0));
     float tx; float x = sheet(0, 0, 40, &tx); CHECK(x > 171, "a sheet that gets lighter downwards ends at %.0f", (double)x);
     x = sheet(1u << 30 | 3u << 16, 256, 40, &tx); CHECK(x > 171 && fabsf(tx - (128 + x)) < 1, "a pattern goes on to %.0f, with the texel %.0f", (double)x, (double)tx);
     x = sheet(1u << 30, 256, 40, &tx); CHECK(x < 129, "a picture that does not come round was made wider: %.0f", (double)x);

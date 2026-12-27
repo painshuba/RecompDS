@@ -93,6 +93,7 @@ typedef struct { MeshVtx *v; const float (*f)[3]; u32 nv; const u32 *idx; u32 ni
  * roll: as in HdSettings when this scene is wrapped like that, or 0; at: where one of its blocks is, unrolled */
 void mesh_unroll(const float *roll, const float *p, float *flat);         /* a place, as if the ground were flat */
 void scene_sheets(Geo *g, float ext);                   /* hd_scene.c: a tint or a blind over the whole screen covers the whole display. ext: half its width in DS pixels */
+void scene_covers(const Geo *g, float ext, u8 on[2][SCREEN_H]);       /* which lines have a sheet of 3D as far as the display's edges */
 int scene_camera(const s32 *raw, float *P, float *view);                /* hd_scene.c: a projection taken apart; 1 if it has no eye */
 void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use, const HdSettings *set, Mesh *m);
 const u8 *keep_read(const Geo *g, const float (*at)[3], const u8 *how, const u32 *id, const float *age, const float *size, const float *cam, const float *back, int fresh, float step, int which, Mesh *m);     /* hd_keep.c */

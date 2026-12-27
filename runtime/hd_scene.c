@@ -179,6 +179,24 @@ static u32 disc(const Geo *g, u32 i) {
 /* What a game lays flat over its whole screen to darken it, to blend from one scene to the next or as black bars above and below ends at the DS's edges.
  * Where it looks the same all along each line it goes on to the display's. A picture in one piece before a view that goes on (mist, a frame to look through)
  * keeps its shape, and the colours at its edges go on beside it. Any other picture is left alone: see sides() in hd_gl.c. */
+/* The lines on which a sheet without an eye goes on to the display's own edge, ext from the middle: a wipe with a hole of any shape in it, which its game draws far larger than the
+ * screen. It covers the sides itself. */
+void scene_covers(const Geo *g, float ext, u8 on[2][SCREEN_H]) {
+    memset(on, 0, 2 * SCREEN_H);
+    for (u32 i = 0; i < g->npoly; i++) {
+        const GeoPoly *p = &g->poly[i]; const s32 *P = g->proj[p->proj];
+        if (p->hidden || p->n < 3 || abs(P[3]) + abs(P[7]) + abs(P[11]) > 2 || (p->attr >> 16 & 31) < 3) continue;
+        for (int k = 0; k < 2; k++) {
+            const float at = (k ? ext : -ext) / 128; float y0 = 1e9f, y1 = -1e9f;
+            for (int c = 0; c < p->n; c++) {
+                const GeoVtx *a = &g->vtx[p->first + c], *b = &g->vtx[p->first + (c + 1) % p->n]; if (a->w <= 0 || b->w <= 0) { y0 = 1e9f; y1 = -1e9f; break; }
+                const float da = (float)a->x / (float)a->w - at, db = (float)b->x / (float)b->w - at; if ((da < 0) == (db < 0)) continue;
+                const float ya = (float)a->y / (float)a->w, y = 96 - 96 * (ya + da / (da - db) * ((float)b->y / (float)b->w - ya)); y0 = fminf(y0, y); y1 = fmaxf(y1, y);
+            }
+            for (int y = y0 > 0 ? (int)ceilf(fminf(y0, SCREEN_H) - .5f) : 0; y < SCREEN_H && (float)y + .5f < y1; y++) on[k][y] = 1;
+        }
+    }
+}
 void scene_sheets(Geo *g, float ext) {
     if (ext < 131) return;
     hung_sheets(g, ext);
