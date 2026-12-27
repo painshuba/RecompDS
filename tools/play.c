@@ -18,6 +18,8 @@
  *   runs               what the last scene is made of
  *   time N             N frames: how long the machine, the notes, the scene and the drawing take
  *   even N             N frames: this thread's own processor time for each, the worst ones and what they had to make
+ *   map E N FILE       all of the map of engine E's text layer N, what lies outside the screen too, and a frame where the screen is
+ *   sides N            N frames: each time the sides turn plain or open, and maps found to be old there (HdSide.alone)
  *   warm               the chip is made ready now, as the app does it, not with the first picture
  * What it writes holds the game's art: not for passing on. */
 #include <math.h>
@@ -307,20 +309,22 @@ int main(int argc, char **argv) {
             for (int i = 0; i < 128; i++) { u16 q[3]; memcpy(q, s->oam + x * 0x400 + i * 8, 6); if ((q[0] & 0x300) == 0x200 || q[0] >> 14 == 3) continue; int X = q[1] & 511; printf("  %d: %d %d, %d, tile %x mode %d prio %d\n", i, X >= 304 ? X - 512 : X, q[0] & 255, ow[q[0] >> 14][q[1] >> 14], q[2] & 1023, q[0] >> 10 & 3, q[2] >> 10 & 3); }
         }
         else if (sscanf(l, "hudlog %d", &x) == 1) {         /* N frames: each time a piece that can be seen changes its place, and how many go */
-            static HudPiece old[HUD_PIECES]; int n0 = 0, most = 0, jumps = 0, go = -1;
+            static HudPiece old[HUD_PIECES]; int n0 = 0, most = 0, jumps = 0, go = -1, home = -1;
             for (int f = 0; f < x; f++) {
                 step(); draw(due);
                 int now = 0, twice = 0;
                 for (int i = 0; i < hud_count; i++) { const HudPiece *p = &hud_last[i]; now += p->to != 0;
                     for (int k = 0; k < n0; k++) if (old[k].kind == p->kind && abs(old[k].x - p->x) < 9 && abs(old[k].y - p->y) < 9) { if (old[k].to == p->to) { twice = 0; break; } twice = 1 + i; }
                     if (twice) { printf("  @%u JUMP %d %d, %d x %d, %08x: %d, dark %d closed %d\n", s->frame, p->x, p->y, p->w, p->h, p->kind, p->to, hud_scene.dark, hud_scene.closed); jumps++; twice = 0; } }
+                if (now && go > 0 && home >= 0 && side_home[0] != home) { printf("  @%u JUMP of all: the sides are %s\n", s->frame, side_home[0] ? "plain" : "open"); jumps++; }
+                home = side_home[0];
                 if (now != go) { printf("  @%u %d of %d go, dark %d world %d closed %d\n", s->frame, now, hud_count, hud_scene.dark, hud_scene.world, hud_scene.closed); go = now; }
                 memcpy(old, hud_last, (size_t)(n0 = hud_count) * sizeof *old); if (now > most) most = now;
             }
             printf("  hudlog: %d jumps, at most %d go\n", jumps, most);
         }
         else if (!strncmp(l, "hud", 3)) {                   /* the upper screen's pieces and where each goes */
-            printf("  hud: @%u dark %d world %d moves %d closed %d\n", hud_scene.frame, hud_scene.dark, hud_scene.world, hud_scene.moves, hud_scene.closed);
+            printf("  hud: @%u dark %d world %d moves %d closed %d%s\n", hud_scene.frame, hud_scene.dark, hud_scene.world, hud_scene.moves, hud_scene.closed, side_home[0] ? ": all stay, the sides are plain" : "");
             for (int i = 0; i < hud_count; i++) printf("  %d %d, %d x %d, %08x: %s\n", hud_last[i].x, hud_last[i].y, hud_last[i].w, hud_last[i].h, hud_last[i].kind, hud_last[i].to < 0 ? "left" : hud_last[i].to ? "right" : "stays");
         }
         else if (sscanf(l, "polys %d", &x) == 1) {          /* 3D shapes that lie to the right or left of the DS's screen, or just inside, by where they are in its pixels */
@@ -405,6 +409,27 @@ int main(int argc, char **argv) {
             printf("%u cnt %08x bg", s->frame, *(const u32 *)(const void *)io); for (int k = 8; k < 0x56; k += 2) if (k < 0x20 || k >= 0x40) printf("%s%04x", k == 0x10 || k == 0x40 || k == 0x48 || k == 0x50 ? " | " : " ", *(const u16 *)(const void *)(io + k));
             printf("\n    "); for (int k = 0; k < 128; k++) { const u16 *a = (const u16 *)(const void *)(q + k * 8); if ((a[0] & 0x300) != 0x200 && (a[0] & 255) != 192) printf(" %d:%d,%d t%x", k, a[1] & 511, a[0] & 255, a[2]); }
             printf("\n");
+        }
+        else if (sscanf(l, "sides %d", &x) == 1) {
+            extern const HdSide *hires_last_side(Hires *, int, int); float to[2] = {-1, -1}; u8 was[2][4] = {{0}};
+            for (int i = 0; i < x; i++) {
+                step(); draw(due);
+                for (int k = 0; k < 2; k++) if (hd_side_to[k] != to[k] && (to[k] < 0 || (to[k] == 0) != (hd_side_to[k] == 0) || hd_side_to[k] == 1)) printf("  @%u screen %d plain %.1f\n", s->frame, k, hd_side_to[k]);
+                for (int e = 0; e < 2; e++) { const HdSide *d = hires_last_side(h, e, 0); for (int b = 0; d && d->on == 1 && b < 4; b++) if (d->kind[b] && d->alone[b] != was[e][b]) printf("  @%u %c layer %d at %d,%d old beside %x\n", s->frame, 'A' + e, b, d->at[b], d->down[b], was[e][b] = d->alone[b]); }
+                to[0] = hd_side_to[0]; to[1] = hd_side_to[1];
+            }
+        }
+        else if (sscanf(l, "map %d %d %499s", &x, &y, a) == 3) {
+            static u32 z[512 * 512]; const u8 *io = s->io[0] + (x ? 0x1000 : 0); const u32 cnt = io[8 + 2 * y] | io[9 + 2 * y] << 8, dc = *(const u32 *)(const void *)io, gx = x ? 0 : (dc >> 24 & 7) << 16, gm = x ? 0 : (dc >> 27 & 7) << 16;
+            const int W = cnt >> 14 & 1 ? 512 : 256, H_ = cnt >> 15 & 1 ? 512 : 256; const int hx = *(const u16 *)(const void *)(s->io[0] + (x ? 0x1000 : 0) + 0x10 + 4 * y) & (W - 1), vy = *(const u16 *)(const void *)(io + 0x12 + 4 * y) & (H_ - 1);
+            for (int v = 0; v < H_; v++) for (int u = 0; u < W; u++) {
+                const u32 at = gm + (cnt >> 8 & 31) * 0x800 + (u32)(((u >> 8) + (v >> 8) * (W >> 8)) * 0x800 + ((v & 255) >> 3) * 64 + ((u & 255) >> 3) * 2); u16 t; memcpy(&t, vram_engine_ptr(s, x, 0, at), 2);
+                const int i = t >> 10 & 1 ? 7 - (u & 7) : u & 7, j = t >> 11 & 1 ? 7 - (v & 7) : v & 7; const u32 to = gx + (cnt >> 2 & 15) * 0x4000 + (t & 1023) * (cnt & 128 ? 64 : 32) + (u32)(cnt & 128 ? j * 8 + i : j * 4 + i / 2);
+                u32 p = *vram_engine_ptr(s, x, 0, to); if (!(cnt & 128)) { p = i & 1 ? p >> 4 : p & 15; if (p) p += (t >> 12) * 16; }
+                u16 c; memcpy(&c, s->pal + x * 0x400 + p * 2, 2); const int e = ((u - hx) & (W - 1)) == 0 || ((u - hx) & (W - 1)) == 255, q = ((v - vy) & (H_ - 1)) < 192;
+                z[v * W + u] = e && q ? 0xFF00FFFF : p ? 0xFF000000 | (c & 31) << 3 | (c >> 5 & 31) << 11 | (c >> 10 & 31) << 19 : 0xFFFF00FF;
+            }
+            png_write(a, z, (u32)W, (u32)H_);
         }
         else if (sscanf(l, "clock %499s", a) == 1) { if (!rtc_option(s, "--rtc", a)) printf("clock YYYY-MM-DDTHH:MM:SS\n"); }       /* the machine's own; a game may read it only now and then */
         else if (!strncmp(l, "light", 5)) { const Mesh *m = hdgl_mesh(); printf("light: kept %u young %u ", m->nkv / 3, m->nyoung); printf("light: sun %.2f walls %.2f closed %.2f sky %.1f body %.2f, %u runs, up %.2f %.2f %.2f\n", m->fade, m->walls, m->closed, m->sky, m->body, m->nrun, m->up[0], m->up[1], m->up[2]); }

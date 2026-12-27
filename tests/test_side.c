@@ -4,11 +4,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../runtime/hd_int.h"
+#include "../runtime/nds.h"
 static int bad;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAILED: " __VA_ARGS__); printf("\n"); bad = 1; } } while (0)
 static HdRec rec[2][SCREEN_H][SCREEN_W]; static HdLine line[2][SCREEN_H]; static HdSide side[2][SCREEN_H];
 static HdRec out[SCREEN_H][2 * SIDE];
 static u32 now = 100; static int fell;        /* how far the maps are scrolled down */
+static u8 old_; static u16 other_;             /* HdSide.alone of the front layer; and a bit that makes the layers others than before */
 typedef u16 (*Draw)(int x, int y);          /* a map: its colour | 0x8000 at a place, or 0 */
 /* one picture of two layers, front and back, scrolled by at; wide: the maps are 512 and not 256 pixels across */
 static float show(Draw front, Draw back, int fwide, int bwide, int at, int three) {
@@ -22,7 +24,8 @@ static float show(Draw front, Draw back, int fwide, int bwide, int at, int three
             if (!d[b]) continue;
             const int m = wide[b] ? 511 : 255; int bg = b + 1;
 #define AT(x) d[b]((x) + at & m, y + fell & 255)
-            D->kind[bg] = 1; D->cnt[bg] = (u16)(b | (wide[b] ? 0x4000 : 0)); D->round[bg] = !wide[b]; D->at[bg] = (s16)(at & 511); D->down[bg] = (s16)(fell & 511);
+            if (!b) D->alone[1] = old_;
+            D->kind[bg] = 1; D->cnt[bg] = (u16)(b | other_ | (wide[b] ? 0x4000 : 0)); D->round[bg] = !wide[b]; D->at[bg] = (s16)(at & 511); D->down[bg] = (s16)(fell & 511);
             for (int x = 0; x < SIDE; x++) { D->bg[bg][0][x] = AT(x - SIDE); D->bg[bg][1][x] = AT(256 + x); }
             for (int x = 0; x < SIDE_IN; x++) { D->in[bg][0][x] = AT(x); D->in[bg][1][x] = AT(256 - SIDE_IN + x); }
             int same = 1; for (int x = 1; x < 256; x++) same &= AT(x) == AT(0);
@@ -131,9 +134,17 @@ static int framed_edge(int streaks, int *one) {
     scene_sheets(&g, 171);
     const GeoVtx *v = &g.vtx[g.poly[3].first]; *one = 1;
     for (int k = 1; k < 4; k++) *one &= v[k].t == v[0].t;
-    return g.npoly == 11 && g.tex[2] && g.tex[3];
+    return g.npoly == 11 && g.tex[2] && g.tex[3] && g.poly[2].wide == 2 && g.poly[3].wide == 2;
 }
 /* a disc of strips before everything, r of the screen's half width: does any of it reach further than it did? */
+/* a black sheet with a hole in it, over the DS's screen alone or far beyond: is it there at the display's edges? The lines of both sides on which it is */
+static int covers(int far) {
+    static Geo g; static u8 on[2][SCREEN_H]; memset(&g, 0, sizeof g);
+    const int r = far ? 99 * 4096 : 4096, h = 1500, q[4][4] = {{-r, -r, r, -h}, {-r, h, r, r}, {-r, -h, -h, h}, {h, -h, r, h}};       /* above, below, left and right of the hole */
+    for (int i = 0; i < 4; i++) { for (int k = 0; k < 4; k++) g.vtx[i * 4 + k] = (GeoVtx){q[i][k == 1 || k == 2 ? 2 : 0], q[i][k > 1 ? 3 : 1], 0, 4096, 0, 0, 0, 0, 0, 0}; g.poly[i] = (GeoPoly){.attr = 31u << 16, .viewport = 0xBFFF0000u, .first = (u16)(i * 4), .n = 4}; }
+    g.npoly = 4; g.nvtx = 16; g.nproj = 1;
+    scene_covers(&g, 171, on); int c = 0; for (int k = 0; k < 2; k++) for (int y = 0; y < SCREEN_H; y++) c += on[k][y]; return c;
+}
 static int disc_grows(float r) {
     static Geo g; memset(&g, 0, sizeof g);
     for (int i = 0; i < 31; i++) {
@@ -149,6 +160,21 @@ static float film(void) {
     show(0, black, 0, 0, 0, 0); now++;
     for (int y = 0; y < SCREEN_H; y++) { side[0][y].is3d = 1; for (int x = 0; x < SCREEN_W; x++) { rec[0][y][x].pos3d = 0; if (y > 20 && y < 170) rec[0][y][x].fl |= HD_SOLID3D; } }
     HdSnap n = {.frame = now, .has3d = 1, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; return side_read(&n, 0, 0, 0, out);
+}
+static u16 place(int x, int y) { return (u16)(0x8200 + (x / 24 * (x / 24) + y / 40 * 3) % 11); }
+static u16 street(int x, int y) { return x < 126 && y > 60 && y < 120 ? 0 : place(x, y); }          /* seen from 128 on: nothing was written beside it for a while */
+/* a place of any height in a map of 64 x 32 that is written as the camera goes down, a row at a time: all of the row, or what the screen shows and a column more. What gpu2d.c makes of it */
+static int left_out(int whole, int first) {
+    static u8 rom[0x8000]; static Nds *s; if (!s) { s = nds_create(rom, sizeof rom); s->vramcnt[0] = 0x81; nds_remap(s); }
+    const int hofs = 128, from = whole ? 0 : 15, to = whole ? 64 : 50; int r = 0;
+    #define PUT(x, y) do { u16 e_ = (u16)(1 + ((x) * 7 + (y) * 13) % 900); memcpy(vram_engine_ptr(s, 0, 0, (u32)(((x) >> 5 & 1) * 0x800 + ((y) & 31) * 64 + ((x) & 31) * 2)), &e_, 2); } while (0)
+    for (int x = 0; x < 64; x++) for (int y = 0; y < 32; y++) PUT(x + 5, y + 77);          /* another place */
+    gpu2d_left_out(s, 0, 0, 1, 0x4000, (u32)hofs, 0);
+    for (int y = 0; y < 26; y++) for (int x = from; x < to; x++) PUT(x, y + 200);
+    r = gpu2d_left_out(s, 0, 0, 1, 0x4000, (u32)hofs, 0);
+    if (first) return r;
+    for (int v = 0; v < 100; v++) { if (v % 8 == 0) for (int x = from; x < to; x++) PUT(x, 26 + v / 8); r = gpu2d_left_out(s, 0, 0, 1, 0x4000, (u32)hofs, (u32)v); }
+    return r;
 }
 int main(void) {
     const int all = SCREEN_H * 2 * SIDE;
@@ -222,6 +248,16 @@ int main(void) {
     for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){x > 20 && x < 230 ? screenful(x, y) & 0x7FFF : y < 40 ? 0x7C1F : 0x1234, 0, 4, 5, 3, 0};
     { HdSnap n = {.frame = now, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; side_read(&n, 0, 0, 0, out); }
     int off_ = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) off_ += out[y][x].c1 != (y < 40 ? 0x7C1F : 0x1234); CHECK(!off_, "the even edge of a picture goes on: %d are other", off_);
+    /* one colour everywhere, with the 3D on and nothing in it, after a page with black sides: between two scenes the sides have that colour, too */
+    scene(); show(screenful, 0, 0, 0, 0, 0); show(0, 0, 0, 0, 0, 1); { int c = 0; for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < 2 * SIDE; x++) c += out[y][x].c1 != 0x1111; CHECK(!c, "a picture of one colour has other sides: %d", c); }
+    /* a HUD before a page with plain sides: it stays where the DS has it, and does not jump when the sides open while it is there */
+    { static HdHud u; const int cut[3] = {1, 0, 0}; int is[3];
+      for (int i = 0; i < 3; i++) {
+          if (cut[i]) { scene(); show(0, 0, 0, 0, 0, 0); now += 100; }
+          for (int f = 0; f < 60; f++) { show(i ? 0 : screenful, i ? dots : 0, 0, 0, i ? f : 0, 0); memset(u.on, i < 2, sizeof u.on); now++; HdSnap n = {.frame = now, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}, .hud = &u}; side_read(&n, 0, 0, 0, out); }
+          is[i] = side_home[0];
+      }
+      CHECK(is[0] && !is[2], "a HUD before plain sides, open ones, and open ones after it was away: %d %d %d", is[0], is[1], is[2]); }
     /* bars above and below made of sprites */
     scene(); show(0, dots, 0, 0, 0, 0); now++;
     for (int y = 0; y < SCREEN_H; y++) if (y < 16 || y > 175) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){y > 4 && y < 12 && x > 60 && x < 190 && x % 7 < 4 ? 0x7FFF : 0, 0, 4, 5, 3, 0};
@@ -234,6 +270,13 @@ int main(void) {
     scene(); show(0, screenful, 0, 0, 0, 1); now += 100;
     for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){screenful(x, y) & 0x7FFF, 0, side[0][y].id[1], 5, 0, 0};
     { HdSnap n = {.frame = now, .has3d = 1, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; float to = side_read(&n, 0, 0, 3, out); CHECK(to == 1, "a page behind 3D that ends at the edges has sides plain by %.2f", (double)to); }
+    /* a place that is written for the screen alone: old things lie beside it. Plain, and for as long as the scene is there */
+    for (int first = 0; first < 2; first++) CHECK(!left_out(1, first) && left_out(0, first) == 3, "a map written as a whole, and for the screen alone: %d, %d", left_out(1, first), left_out(0, first));
+    other_ = 16; scene(); show(place, 0, 1, 0, 128, 0); for (int i = 0; i < 40; i++) { fell = i / 2; show(place, 0, 1, 0, 128, 0); }
+    { float f = show(place, 0, 1, 0, 128, 0); CHECK(f == 0 && count(1), "a place that scrolls has plain sides: %.1f", (double)f); }
+    old_ = 1; for (int i = 0; i < 12; i++) show(place, 0, 1, 0, 128, 0);
+    old_ = 0; { float least = 1; for (int i = 0; i < 80; i++) { fell = 20 + i / 2; least = fminf(least, show(place, 0, 1, 0, 128 + i / 4, 0)); } CHECK(least == 1 && plain_sides() && !out[0][0].c1, "old pieces of map beside a place come and go: %.1f", (double)least); } fell = 0;
+    scene(); { float f = show(street, 0, 1, 0, 128, 0); CHECK(f == 1 && plain_sides(), "a place with a hole in its map right beside the screen has sides plain by %.1f", (double)f); } other_ = 0;
     /* a circle that closes and opens, and a wipe with teeth: they go on beside the screen as if it were wider */
     scene(); show(dots, 0, 0, 0, 0, 0);
     for (wide_ = 155; wide_ > 20; wide_ -= 6) { int m = wipe(ring, 3); CHECK(m < 60, "a circle of %.0f that closes: %d columns are wrong", (double)wide_, m); }
@@ -244,6 +287,7 @@ int main(void) {
     CHECK(!framed(), "a picture before a view does not keep its shape, or its edges do not go on");
     { int one; CHECK(framed_edge(0, &one) && !one, "a frame's even edge does not go on line by line"); CHECK(!framed_edge(1, &one), "a frame's streaked edge is smeared outwards"); }
     CHECK(!disc_grows(1) && !disc_grows(1.004f) && !disc_grows(1.015f) && !disc_grows(.99f), "a wipe's circle as wide as the screen gets bars at its sides");
+    CHECK(covers(1) == 2 * SCREEN_H && !covers(0), "a wipe far larger than the screen covers %d lines at its sides, one of the screen's size %d", covers(1), covers(0));
     float tx; float x = sheet(0, 0, 40, &tx); CHECK(x > 171, "a sheet that gets lighter downwards ends at %.0f", (double)x);
     x = sheet(1u << 30 | 3u << 16, 256, 40, &tx); CHECK(x > 171 && fabsf(tx - (128 + x)) < 1, "a pattern goes on to %.0f, with the texel %.0f", (double)x, (double)tx);
     x = sheet(1u << 30, 256, 40, &tx); CHECK(x < 129, "a picture that does not come round was made wider: %.0f", (double)x);

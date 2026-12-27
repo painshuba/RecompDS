@@ -610,6 +610,39 @@ static void hud_line(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, Hd
     }
 }
 
+/* A place larger than its map is written into it row by row, as a whole at first and then just before a row comes into sight. Some games write all of a row, others no more
+ * of it than the screen shows, and beside that lies what was there before. Told by what has changed in the map since the picture before (HdSide.alone). */
+u8 gpu2d_left_out(Nds *s, int engine, u32 dispcnt, int bg, u32 cnt, u32 hofs, u32 vofs) {
+    static struct { u32 name; u16 map[64 * 64]; u8 how[64]; } kept[2][4];       /* how: of each row: 1, 2: written as far as the screen's left, right edge, 4: and beyond */
+    const u32 base = (cnt >> 8 & 31) * 0x800 + (engine ? 0 : (dispcnt >> 27 & 7) << 16), W = 64, H = cnt & 0x8000 ? 64 : 32;
+    const u32 name = base << 8 | 1u << 31 | (cnt >> 14 & 3); const int known = kept[engine][bg].name == name;
+    for (u32 b = 0; b < H / 16; b++) if (!vram_engine_ptr(s, engine, 0, base + b * 0x800)) return 0;
+    u16 *old = kept[engine][bg].map; u8 *how = kept[engine][bg].how, now[64] = {0}; int many = 0, rows[3] = {0};
+    if (!known) { memset(how, 0, 64); kept[engine][bg].name = name; }
+    for (u32 b = 0; b < H / 16; b++) {
+        const u8 *m = vram_engine_ptr(s, engine, 0, base + b * 0x800);
+        if (!known) memcpy(old + b * 1024, m, 2048);
+        else if (memcmp(old + b * 1024, m, 2048)) for (u32 y = 0; y < 32; y++) if (memcmp(old + (b * 32 + y) * 32, m + y * 64, 64)) now[(b / 2) * 32 + y] = 1;
+    }
+    for (u32 y = 0; y < H; y++) many += now[y];
+    if (many > 19) memset(how, 0, 64);          /* another place */
+    for (u32 y = 0; y < H && many; y++) {
+        if (!now[y]) continue;
+        u8 new_[64] = {0}; int n = 0, wide = 0;     /* by columns from the screen's left edge on */
+        for (u32 x = 0; x < W; x++) {
+            const u32 b = (y >> 5) * 2 + (x >> 5); const u16 v = rd16v(vram_engine_ptr(s, engine, 0, base + b * 0x800) + (y & 31) * 64 + (x & 31) * 2);
+            u16 *o = &old[(b * 32 + (y & 31)) * 32 + (x & 31)]; if (v != *o) new_[(x - (hofs >> 3)) & 63] = 1; *o = v;
+        }
+        const u32 from = (y - (vofs >> 3)) & (H - 1);
+        if (many < 20 && from > 0 && from < 23) continue;       /* in sight: something in the place itself changed */
+        for (int i = 0; i < 33; i++) n += new_[i];
+        for (int i = 35; i < 62; i++) wide += new_[i];
+        if (wide > 1) how[y] = 4;
+        else if (n > 7) { const u8 to = (u8)((new_[0] + new_[1] + new_[2] + new_[3] > 1) | (new_[29] + new_[30] + new_[31] + new_[32] > 1) << 1); if (to) how[y] = to; }
+    }
+    for (u32 y = 0; y < H; y++) for (int k = 0; k < 3; k++) rows[k] += how[y] >> k & 1;
+    return (u8)((rows[0] > 1 && rows[0] > rows[2]) | (rows[1] > 1 && rows[1] > rows[2]) << 1);
+}
 static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_px) {
     u32 dispcnt; memcpy(&dispcnt, io, 4);
     int bgmode = dispcnt & 7;
@@ -685,14 +718,14 @@ static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_p
         D->on = 1; D->is3d = (u8)is3d; D->backdrop = backdrop & 0x7FFF;
         Layer far;
         for (int i = 0; i < 4; i++) {
-            D->kind[i] = 0;
+            D->kind[i] = 0; D->alone[i] = 0;
             if (!en[i] || (i == 0 && is3d)) continue;
             u16 cnt = rd16v(io + 8 + 2 * i);
             D->kind[i] = types[i] ? 2 : 1; D->cnt[i] = cnt; D->again[i] = 0;
             if (types[i]) {
                 D->at[i] = (s16)(s->bgref[engine][i - 2].v[0] >> 8); D->down[i] = (s16)((s->bgref[engine][i - 2].v[1] >> 8) - s->bgref[engine][i - 2].line[1]);
                 D->round[i] = (cnt & 0x2000) && (types[i] == 2 && (cnt & 0x80) ? (cnt >> 14) == 1 : (cnt >> 14) <= 1);
-            } else { D->at[i] = (s16)(rd16v(io + 0x10 + 4 * i) & 0x1FF); D->down[i] = (s16)(rd16v(io + 0x12 + 4 * i) & 0x1FF); D->round[i] = !(cnt & 0x4000); }
+            } else { D->at[i] = (s16)(rd16v(io + 0x10 + 4 * i) & 0x1FF); D->down[i] = (s16)(rd16v(io + 0x12 + 4 * i) & 0x1FF); D->round[i] = !(cnt & 0x4000); if (!line && !part && cnt & 0x4000) D->alone[i] = gpu2d_left_out(s, engine, dispcnt, i, cnt, (u32)D->at[i], (u32)D->down[i]); }
             int same = 1;
             for (int x = 1; x < SCREEN_W; x++) same &= bgs[i].px[x] == bgs[i].px[0];
             if (same) D->again[i] = 0x80;       /* one colour, which tells nothing */
@@ -734,7 +767,9 @@ static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_p
         if (blind) { memset(line_px, 0, SCREEN_W * 2); return; }       /* nobody shows a line without its 3D */
     }
     HiLine hl;
-    int noted = is3d && s->hi && !H && hires_line(s->hi, line, &hl), simple = !winen && effect == 0 && !any_semi;
+    /* See-through 3D blends with a second target under it whatever else is asked for: no first target, another effect, a window without effects (GBATEK's note, BlocksDS, melonDS) */
+    const int glass = is3d && (bldcnt >> 8 & 0x3F);
+    int noted = is3d && s->hi && !H && hires_line(s->hi, line, &hl), simple = !winen && effect == 0 && !any_semi && !glass;
     if (noted && simple) {
         /* the same as below where nothing blends: a pass for each layer, back to front */
         for (int x = 0; x < SCREEN_W; x++) hl.without[x] = backdrop & 0x7FFF;
@@ -770,9 +805,10 @@ static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_p
             else if (fx && effect >= 2 && first) c = brighten(c, ey, effect == 2);
             if (front == 0) {
                 kind = HK_FRONT;
+                const int lets = (bldcnt >> (8 + id1)) & 1; o = c1 & 0x7FFF;
+                if (lets) kind = HK_ALPHA;
                 if (fx && (bldcnt & 1)) {
-                    if (effect == 1 && ((bldcnt >> (8 + id1)) & 1)) { kind = HK_ALPHA; o = c1 & 0x7FFF; }
-                    else if (effect >= 2) { kind = effect == 2 ? HK_UP : HK_DOWN; ea = (u8)ey; }
+                    if (effect >= 2) { kind = effect == 2 ? HK_UP : HK_DOWN; ea = (u8)ey; eb = (u8)lets; }
                 }
             } else if (front == 1) {
                 int second = (bldcnt >> 8) & 1;
@@ -788,7 +824,7 @@ static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_p
         }
     }
     /* the layer behind the first is only looked at when a blend can use it */
-    int need2 = effect == 1 || any_semi;
+    int need2 = effect == 1 || any_semi || glass;
     if (simple) {
         /* nothing but the front-most opaque layer shows: paint the layers back to front, a plain pass each */
         for (int x = 0; x < SCREEN_W; x++) line_px[x] = backdrop & 0x7FFF;
@@ -822,16 +858,14 @@ static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_p
             else { id2 = id; c2 = col; break; }
         }
         u16 c = c1 & 0x7FFF;
-        if (m & 0x20) {                         /* effects are on in this window region */
+        if (id1 == 0 && is3d && a3d[x] < 31 && (bldcnt >> (8 + id2)) & 1) c = blend_alpha(c1, c2, a3d[x] / 2u, 16 - a3d[x] / 2u);       /* by its own alpha, never EVA/EVB (GBATEK's guess); 31 is opaque */
+        else if (m & 0x20) {                    /* effects are on in this window region */
             int first = (bldcnt >> id1) & 1, second = (bldcnt >> (8 + id2)) & 1;
             if (id1 == 4 && obj.semi[x] && second) {
                 if (obj.semi[x] == 2) c = blend_alpha(c1, c2, obj.eva[x], 16u - obj.eva[x]);
                 else c = blend_alpha(c1, c2, eva, evb);
             }
-            else if (effect == 1 && first && second) {
-                if (id1 != 0 || !is3d) c = blend_alpha(c1, c2, eva, evb);
-                else if (a3d[x] < 31) c = blend_alpha(c1, c2, a3d[x] / 2u, 16 - a3d[x] / 2u);   /* the 3D layer blends by its own alpha, never EVA/EVB (GBATEK's guess); 31 is opaque */
-            }
+            else if (effect == 1 && first && second) { if (id1 != 0 || !is3d) c = blend_alpha(c1, c2, eva, evb); }
             else if (effect == 2 && first) c = brighten(c, ey, 1);
             else if (effect == 3 && first) c = brighten(c, ey, 0);
         }

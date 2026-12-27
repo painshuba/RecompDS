@@ -87,7 +87,7 @@ void hires_frame(struct Nds *s, int drawn);     /* line 262: the next one's 3D s
 enum { HK_FINAL, HK_FRONT, HK_ALPHA, HK_UP, HK_DOWN, HK_BEHIND, HK_OVER };
 typedef struct {
     u16 *without;       /* the colour with no 3D pixel there */
-    u16 *other;         /* the layer it blends with, or (HK_OVER) the colour with a 3D pixel behind */
+    u16 *other;         /* the layer see-through 3D blends with (HK_ALPHA; HK_UP and HK_DOWN: when eb is set), or (HK_OVER) the colour with a 3D pixel behind */
     u8 *kind, *ea, *eb;
 } HiLine;
 HdLine *hires_hd_line(Hires *h, int engine, int line, HdRec **rec);      /* for the remastered picture; NULL: not wanted */

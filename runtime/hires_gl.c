@@ -233,7 +233,7 @@ static const char fs_compose[] = HEAD PREC "uniform ivec4 size, how; uniform usa
     "            ivec2 sub = at * size.z / size.y; uvec4 v = texelFetch(cl, ivec2(int(sx) * size.z + sub.x - ds.x * size.z, sub.y), 0);\n"
     "            if (v.a != 0u) {\n"
     "                uvec3 t = v.rgb << 2 | v.rgb >> 4, o = rgb8(texelFetch(ot, ds, 0).r);\n"
-    "                if (k.x == 2u) t = v.a < 31u ? blend(t, o, v.a / 2u, 16u - v.a / 2u) : t; else if (k.x == 3u) t = bright(t, 1u, k.y); else if (k.x == 4u) t = bright(t, 2u, k.y);\n"
+    "                if (k.x == 2u || (k.z == 1u && v.a < 31u && (k.x == 3u || k.x == 4u))) t = v.a < 31u ? blend(t, o, v.a / 2u, 16u - v.a / 2u) : t; else if (k.x == 3u) t = bright(t, 1u, k.y); else if (k.x == 4u) t = bright(t, 2u, k.y);\n"
     "                else if (k.x == 5u) t = blend(o, t, k.y, k.z); else if (k.x == 6u) t = o;\n"
     "                c = bright(t, mm, mf);\n"
     "            }\n"

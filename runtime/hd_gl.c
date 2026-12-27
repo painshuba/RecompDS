@@ -165,11 +165,13 @@ static const char fs_screen[] = HEAD
 " vec3 c=c1;bool f1=((B>>id1)&1u)!=0u,f2=((B>>(8u+id2))&1u)!=0u;\n"
 " if((fl&1u)!=0u){\n"
 "  if(id1==4u&&!d3&&(fl&12u)!=0u&&f2){float k=(float(fl>>4)+1.)/16.;c=(fl&8u)!=0u?mix(c2,c1,k):c1*ea+c2*eb;}\n"
-"  else if(ef==1u&&f1&&f2)c=d3?mix(c2,c1,a):c1*ea+c2*eb;\n"
+"  else if(ef==1u&&f1&&f2&&!d3)c=c1*ea+c2*eb;\n"
 "  else if(ef==2u&&f1)c=mix(c1,vec3(1.),ey);else if(ef==3u&&f1)c=c1*(1.-ey);}\n"
+/* see-through 3D blends with a second target under it, whether it is a first one or not, and by its own alpha */
+" if(d3&&f2)c=mix(c2,c,a);\n"
 /* the smooth rim of a 3D shape lets what is behind it through, which the DS, without such rims, does only when told to. H.w: the scene has a ground of
  * its own everywhere, so there are no such rims, and what is not solid covers all the same */
-" if(d3&&a<1.&&H.w==0u&&!(ef==1u&&f1&&f2&&(fl&1u)!=0u))c=mix(c0,c,smoothstep(0.,1.,a));\n"
+" else if(d3&&a<1.&&H.w==0u)c=mix(c0,c,smoothstep(0.,1.,a));\n"
 " uint mb=H.z&255u;float mf=float((H.z>>8)&31u)/16.;if(mb==1u)c=mix(c,vec3(1.),mf);else if(mb==2u)c*=1.-mf;return min(c,1.);}\n"
 /* v: the picture's middle, and its pixels to one of the DS's, down and (w) across; d: the place on the DS's screen, which goes on beyond its edges */
 "void main(){vec2 d=vec2((gl_FragCoord.x-v.x)/v.w,(gl_FragCoord.y-v.y)/v.z)+vec2(128.,96.);\n"
@@ -917,7 +919,7 @@ static int engine_of(const HdSnap *n, int screen, int *is3d) {
 /* Whether a screen's 3D goes on at its sides: not where it does not reach the edge itself (a level drawn in 2D with figures in 3D, a small window). What
  * lies before it does not matter: a menu that opens must not change the picture round it. */
 static struct { u32 at, since; int wide, known, now; } was[2];
-static int sides(const HdSnap *n, int e, int screen, int is3d) {
+static int sides(const HdSnap *n, int e, int screen, int is3d, float ex) {
     if (was[screen].known && n->frame == was[screen].at) return was[screen].wide;
     int flat = 0;
     for (int y = 0; y < 192; y++) for (int k = 0; k < 2; k++) flat += !(n->rec[e][y][k ? 254 : 1].fl & HD_SOLID3D);
@@ -955,6 +957,7 @@ static int sides(const HdSnap *n, int e, int screen, int is3d) {
             }
         }
     }
+    if (n->has3d) { static u8 on[2][192]; scene_covers(n->geo, ex, on); for (int k = 0; k < 2; k++) for (int s = 0; s < 192; s++) if (on[k][s]) sheet[k][s] = 0; }
     memcpy(side_sheet[screen], sheet, sizeof sheet);
     int drawn = 0;
     for (int s = 0; s < 192; s++) drawn += sheet[0][s] + sheet[1][s];
@@ -1094,12 +1097,12 @@ int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) 
     }
     if (ex <= 128) { if (pic[screen].ex > 128) memset(pic[screen].beside, 0, sizeof pic[screen].beside); pic[screen].stretch = 0; }
     else if (!pic[screen].there || pic[screen].at != n->frame || pic[screen].mid != n->mid || pic[screen].ex != ex) {
-        int three = sides(n, e, screen, is3d && t3);
+        int three = sides(n, e, screen, is3d && t3, ex);
         side_read(n, e, screen, three | was[screen].now << 1, pic[screen].beside);
         pic[screen].stretch = 0; pic[screen].at = n->frame; pic[screen].mid = n->mid;         /* the picture keeps its shape, always */
     }
     /* stretched, its edges are the display's already */
-    int news = notes(n, e, S, pic[screen].beside, ex > 128 ? (int)((ex - 128 < SIDE ? ex - 128 : SIDE) * (1 - pic[screen].stretch)) : 0);
+    int news = notes(n, e, S, pic[screen].beside, ex > 128 && !side_home[screen] ? (int)((ex - 128 < SIDE ? ex - 128 : SIDE) * (1 - pic[screen].stretch)) : 0);
     /* a screen where nothing has changed keeps its picture */
     if (!news && pic[screen].there && pic[screen].e == e && pic[screen].layer == (t3 ? layers : 0) && pic[screen].ex == ex && pic[screen].soft2 == S->smooth2d && pic[screen].three == (t3 != 0)) { clock_out(); return 1; }
     pic[screen].there = 1; pic[screen].e = e; pic[screen].layer = t3 ? layers : 0; pic[screen].ex = ex; pic[screen].soft2 = S->smooth2d; pic[screen].three = t3 != 0;

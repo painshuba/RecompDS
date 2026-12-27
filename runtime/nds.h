@@ -123,6 +123,7 @@ void nds_gxfifo_dma(Nds *s);
 void gpu2d_render_line(Nds *s, int engine, int line, u32 *out);
 int gpu2d_skip_line(Nds *s, int engine, int line);      /* 0 when the line must be drawn all the same */
 /* Notes writes to the affine reference points; never claims an access (returns 0). */
+u8 gpu2d_left_out(Nds *s, int engine, u32 dispcnt, int bg, u32 cnt, u32 hofs, u32 vofs);       /* HdSide.alone, once a frame */
 int gpu2d_io_write(Nds *s, int cpu, u32 off, int size, u32 v);
 u8 *vram_engine_ptr(Nds *s, int engine, int obj, u32 offset);    /* engine-relative VRAM */
 u8 *const *vram_engine_table(int engine, int obj, u32 *mask);    /* its 16 KB blocks, and the index mask */

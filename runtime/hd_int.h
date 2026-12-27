@@ -34,7 +34,7 @@ typedef struct HdTex {
 #define GEO_PROJ 32
 #define GEO_MTX 2048
 typedef struct { s32 x, y, z, w, s, t; u8 r, g, b, pad; } GeoVtx;       /* clip space, before anything is cut off */
-typedef struct { u32 attr, tex, pltt, viewport; u16 first, mtx; u8 n, proj, hidden, wide; } GeoPoly;       /* wide: scene_sheets took it to the edges of the display */
+typedef struct { u32 attr, tex, pltt, viewport; u16 first, mtx; u8 n, proj, hidden, wide; } GeoPoly;       /* wide: scene_sheets took it to the edges of the display; 2: a plain piece beside a picture */
 typedef struct {
     u32 npoly, nvtx, nproj, nmtx, swap;
     GeoPoly poly[GEO_POLYS];
@@ -93,6 +93,7 @@ typedef struct { MeshVtx *v; const float (*f)[3]; u32 nv; const u32 *idx; u32 ni
  * roll: as in HdSettings when this scene is wrapped like that, or 0; at: where one of its blocks is, unrolled */
 void mesh_unroll(const float *roll, const float *p, float *flat);         /* a place, as if the ground were flat */
 void scene_sheets(Geo *g, float ext);                   /* hd_scene.c: a tint or a blind over the whole screen covers the whole display. ext: half its width in DS pixels */
+void scene_covers(const Geo *g, float ext, u8 on[2][SCREEN_H]);       /* which lines have a sheet of 3D as far as the display's edges */
 int scene_camera(const s32 *raw, float *P, float *view);                /* hd_scene.c: a projection taken apart; 1 if it has no eye */
 void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use, const HdSettings *set, Mesh *m);
 const u8 *keep_read(const Geo *g, const float (*at)[3], const u8 *how, const u32 *id, const float *age, const float *size, const float *cam, const float *back, int fresh, float step, int which, Mesh *m);     /* hd_keep.c */
@@ -106,6 +107,7 @@ void mesh_build(const Geo *g, u32 disp3dcnt, const HdSettings *set, Mesh *m);
 
 /* hd_side.c: what a screen shows beside the DS's own columns. three: whether its 3D goes on there, bit 0 as it has been, bit 1 in this picture. Fills the notes for them (left, right), and
  * gives how far they are plain, for want of anything to show there: 0 not at all, 1 up to the DS's screen. */
+extern u8 side_home[2];                 /* by screen: its sides are plain, and the HUD stays where the DS has it */
 extern u8 side_sheet[2][2][SCREEN_H];       /* by screen, side and line: where a picture made of polygons, without a view, reaches the screen's edge */
 float side_read(const HdSnap *n, int engine, int screen, int three, HdRec out[SCREEN_H][2 * SIDE]);
 
