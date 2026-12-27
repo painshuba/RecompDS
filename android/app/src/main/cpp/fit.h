@@ -33,7 +33,7 @@ static void fit_step(Fit *f, int remaster, int want, int patience, double ns, do
         fit_to(f, area, to);
     } else if (!late && behind < 0.1 && f->size < want) {
         const double next = fit_would(f, area, f->size + 1) / due;
-        if ((f->count > f->wait && next < FIT_FITS) || (f->count > FIT_WAIT * 2 && next < 0.55)) fit_to(f, area, f->size + 1);
+        if ((f->count > f->wait && next < FIT_FITS) || (!f->knows && f->count > FIT_WAIT * 8 && next < 0.95) || (f->count > FIT_WAIT * 2 && next < 0.55)) fit_to(f, area, f->size + 1);
     }
 }
 #endif
