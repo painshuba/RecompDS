@@ -816,7 +816,7 @@ static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_p
     }
     if (H) {            /* the two front-most 2D layers of each pixel, and where the 3D layer lies among them: the remastered picture puts its own 3D in */
         H->is3d = (u8)is3d; H->effect = (u8)effect; H->eva = (u8)eva; H->evb = (u8)evb; H->ey = (u8)ey; H->bldcnt = bldcnt;
-        H->hofs = rd16v(io + 0x10) & 0x1FF; H->blind = (u8)blind;
+        H->hofs = rd16v(io + 0x10) & 0x1FF; H->blind = (u8)blind; H->taken = engine == 0 && capture_covers(s, line) ? (u8)capture_whole(s) : 0;
         if (blind && !backed && hides_2d(seq_id, seq_pr, nseq, bgs, &obj, wmask)) { bg0_3d(s, io, line, &bgs[0], a3d); blind = 0; H->blind = 2; }
         if (!is3d && hires_hd_plain(s->hi, H->screen)) H->unnoted = 1;
         else {
@@ -1010,7 +1010,7 @@ void gpu2d_render_line(Nds *s, int engine, int line, u32 *out) {
     if (H) {
         H->mb = (u8)mmode; H->mf = (u8)mf;
         if (dmode != 1) {               /* a plain picture, not the layers */
-            H->is3d = 0; H->effect = 0; H->unnoted = (u8)hires_hd_plain(s->hi, H->screen);
+            H->is3d = 0; H->effect = 0; H->taken = 0; H->unnoted = (u8)hires_hd_plain(s->hi, H->screen);
             if (!H->unnoted) for (int x = 0; x < SCREEN_W; x++) rec[x] = (HdRec){line_px[x] & 0x7FFF, 0, 5, 5, 3, 0};
         }
     } else if (engine == 0 && s->hi && dmode == 1 && (dispcnt & 0x108) == 0x108)

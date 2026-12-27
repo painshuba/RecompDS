@@ -21,6 +21,7 @@ typedef struct {
     u8 is3d, effect, eva, evb, ey, mb, mf;      /* mb, mf: master brightness, mode and factor */
     u8 screen;                  /* 0 top, 1 bottom */
     u8 blind;                   /* the DS's own 3D layer was not drawn: HD_SOLID3D is a guess */
+    u8 taken;                   /* the game takes a copy of its picture for itself on this line (a capture): 1 with its 2D layers, 2 the 3D alone */
     u8 unnoted;                 /* nothing wants this line's pixels: its HdRecs are not filled in */
 } HdLine;
 

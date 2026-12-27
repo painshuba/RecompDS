@@ -324,6 +324,22 @@ static void plain_sides(const HdSnap *n, const HdRec (*rec)[SCREEN_W], int scree
     }
 }
 
+static u16 took[SCREEN_H][SCREEN_W]; static int copy[2];         /* copy: by engine, as side_copy found it */
+void side_took(const HdSnap *n) { memcpy(took, n->taken, sizeof took); }
+int side_copy(const HdSnap *n, int e) {              /* n NULL: none is kept */
+    if (!n) return copy[e] = 0;
+    const HdSide *S = n->beside[e]; int bg = 1, all = 0, off = 0, plain_ = 0;
+    while (bg < 4 && (S[96].on != 1 || S[96].kind[bg] != 2 || S[96].round[bg])) bg++;
+    for (int y = 0; bg < 4 && y < SCREEN_H; y += 3) {
+        if (S[y].on != 1 || S[y].kind[bg] != 2) return copy[e] = 0;
+        for (int x = y & 3; x < SCREEN_W; x += 4) {
+            const HdRec *r = &n->rec[e][y][x]; const int two = r->id1 != bg; if (two && r->id2 != bg) continue;
+            all++; off += ((two ? r->c2 : r->c1) ^ took[y][x]) & 0x7FFF ? 1 : 0; plain_ += !((took[y][x] ^ took[96][128]) & 0x7FFF);
+        }
+    }
+    return copy[e] = bg < 4 && all > 400 && off * 50 <= all && plain_ * 10 < all * 9 ? bg : 0;
+}
+
 /* the colour a note is seen in, white or black where the light is all the way up or down */
 static u16 looks(const HdSnap *n, int e, int y, const HdRec *r) {
     const HdLine *H = &n->line[e][y]; const int by = (r->fl & 1) && H->bldcnt >> r->id1 & 1 && H->ey > 15 ? H->effect : 0;
@@ -410,7 +426,9 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             else if (old_there >> k & 1) ok = 0;            /* the game leaves out what is there */
             else if (slid) ok = 1;
             else ok = go < 0 ? !anything(S, bg, k) : clash < 20 && !ends(S, bg, k);
-            if (!L->seen || fresh || box || L->fills > 1 || old_there >> k & 1) L->ok[k] = (u8)ok, L->turn[k] = 0;
+            const int kept = bg && copy[e] == bg;
+            if (kept) ok = 1;
+            if (!L->seen || fresh || box || kept || L->fills > 1 || old_there >> k & 1) L->ok[k] = (u8)ok, L->turn[k] = 0;
             else if (ok == L->ok[k]) L->turn[k] = 0;
             else if (++L->turn[k] > 8) L->ok[k] = (u8)ok, L->turn[k] = 0;
             if (L->ok[k] || old_there >> k & 1) continue;
@@ -535,7 +553,8 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                             first[b][x] = rec[y][at].c1 | 0x8000;
                         }
                         what[ns] = 1; px[ns] = first[b];
-                    } else if (lays[e][b].ok[k]) { what[ns] = 1; px[ns] = D->bg[b][k]; }
+                    } else if (b && copy[e] == b) { what[ns] = 2; one[ns] = 0x8000; }              /* its colours come from what was kept */
+                    else if (lays[e][b].ok[k]) { what[ns] = 1; px[ns] = D->bg[b][k]; }
                     else { one[ns] = flat[b][k][y]; if (!(one[ns] & 0x8000)) continue; what[ns] = 2; }
                     ns++;
                 }

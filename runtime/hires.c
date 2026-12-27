@@ -62,7 +62,7 @@ typedef struct {
     /* for the remastered picture, instead of what lines[] is about */
     int bare;                       /* fb is without the 3D layer */
     int hd, turns, side;            /* turns: see HdSnap; side: the screen with the 3D */
-    HdRec rec[2][H][W]; HdLine line[2][H]; HdSide beside[2][H]; HdHud hud;
+    HdRec rec[2][H][W]; HdLine line[2][H]; HdSide beside[2][H]; HdHud hud; u16 taken[H][W];
     HdTex *hdt[HPOLYS];             /* by the list's polygons */
 } Shot;
 
@@ -328,6 +328,7 @@ HdLine *hires_hd_line(Hires *h, int e, int y, HdRec **rec) {
     *rec = c->rec[e][y];
     return &c->line[e][y];
 }
+void hires_taken(Hires *h, int y, const u16 *px) { Shot *c = h->cur; if (c && c->hd) memcpy(c->taken[y], px, sizeof c->taken[y]); }
 HdSide *hires_side(Hires *h, int e, int y) { Shot *c = h->cur; return c && c->hd && atomic_load(&h->wider) >> c->line[e][y].screen & 1 ? h->mid_line ? &h->mid_line->beside[y] : &c->beside[e][y] : 0; }        /* its line's screen is set before */
 HdHud *hires_hud(Hires *h, int e, int y, int *world) {
     Shot *c = h->cur;
@@ -1157,7 +1158,7 @@ static HdSnap snap_of(Hires *h, const Shot *S, const Way *const mid[2], const Ge
     if (a && b) at = (double)a->first + (double)t * (double)(b->first - a->first);
     double step = at - h->hd_at;
     h->hd_next = at;
-    HdSnap n = {h->rd_frame, h->hg, a ? h->hg_list : 0, step < 0 || step > 4 ? 1 : (float)step, S->regs, S->disp3d, S->tex + 0x40000, S->has3d && a, {S->rec[0], S->rec[1]}, {S->line[0], S->line[1]}, {S->beside[0], S->beside[1]}, &S->hud, S->turns, 0};
+    HdSnap n = {h->rd_frame, h->hg, a ? h->hg_list : 0, step < 0 || step > 4 ? 1 : (float)step, S->regs, S->disp3d, S->tex + 0x40000, S->has3d && a, {S->rec[0], S->rec[1]}, {S->line[0], S->line[1]}, {S->beside[0], S->beside[1]}, &S->hud, S->turns, 0, S->taken};
     for (int e = 0; e < 2 && mid; e++) if (mid[e]) {
         n.rec[e] = mid[e]->rec; n.line[e] = mid[e]->line; n.beside[e] = mid[e]->beside; n.mid = n.mid * 31 + mid[e]->made;
         if (!mid[e]->line[0].screen) n.hud = &mid[e]->hud;
