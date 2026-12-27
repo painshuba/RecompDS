@@ -184,8 +184,8 @@ int main(int argc, char **argv) {
     if (hires_remastered(h) < 0) { printf("no OpenGL ES 3 here: the remastered picture is not tested\n"); return bad; }
 
     /* mostly nobody looks at the DS's own, and it is not made; asked for, it is there in the next frame */
-    hires_whole = 0; frame(.7); frame(.5); CHECK(hires_bare(h) && fb_hash() != plain[1], "the DS's own picture is made for nobody");
-    hires_all(h); frame(.5); CHECK(!hires_bare(h) && fb_hash() == plain[1], "the DS's own picture was asked for and is not there");
+    hires_whole = 0; frame(.7); hires_all(h); frame(.4); CHECK(hires_bare(h) && fb_hash() != plain[0], "the DS's own picture is made for nobody");
+    frame(.5); CHECK(!hires_bare(h) && fb_hash() == plain[1], "the DS's own picture was asked for and is not there");
     hires_whole = 1;
     /* against the DS's own */
     for (int k = 0; k < 2; k++) {
