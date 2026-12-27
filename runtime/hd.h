@@ -36,6 +36,7 @@ typedef struct {
     u8 id[8], pr[8];            /* the layers, front to back */
     u8 kind[4];                 /* of a background: 0 not shown, 1 text, 2 affine or a bitmap */
     u8 round[4];                /* its map is as wide as the screen: what is beside it is its other edge again */
+    s8 sway[4];                 /* a frame before the 3D whose map is as wide as the screen has swayed so far to the left (or, below nothing, to the right): as many columns of it came round, and belong here */
     u8 again[4];                /* bit k: this line repeats every 8 << k pixels; bit 7: it has one colour only */
     u16 cnt[4]; s16 at[4], down[4];     /* BGxCNT, and how far it is scrolled */
     u8 grain[2];                /* how many pixels across and down show one, in layers that dissolve (a mosaic, BGxCNT bit 6) */

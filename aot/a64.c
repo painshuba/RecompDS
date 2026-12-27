@@ -369,11 +369,22 @@ static void alu(T *t, u32 op, int rd, int a, Op2 o, int s, int sc) {
         alu(t, 4, rd, a, o, 0, sc);
         return;
     }
+    if (op == 2 || op == 4) for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].side == 6) {        /* one side of a box about the camera, taken from it or added to it: a longer one */
+        u32 w = 0; if (t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + ((t->now & ~1u) - t->s->addr), t->now & 1 ? 2 : 4);
+        if (w != t->r->site[i].w || ((t->now & 1) && w >> 11 != 3)) continue;
+        const int b = op2_reg(t, o, 12);
+        ldrw(t, 16, 19, OFF(beside));
+        rrr(t, 0x9B207C00, 16, b, 16);                                  /* smull x16, b, w16 */
+        e(t, 0x9340FC00u | (u32)t->r->site[i].shift << 16 | 16u << 5 | 16u);     /* asr x16, x16, #shift */
+        rrr(t, 0x0B000000u, 12, b, 16);
+        o = (Op2){0, 0, 12, 0, 0};
+        break;
+    }
     if (op == 10 || op == 11) {         /* is it one that is to count in the sides of a wide picture? */
         u32 w = 0;
         if (t->r->nsite && t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + ((t->now & ~1u) - t->s->addr), t->now & 1 ? 2 : 4);
         for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].w == w) {
-            if (t->r->site[i].side == 4) continue;
+            if (t->r->site[i].side == 4 || t->r->site[i].side == 6) continue;
             ldrw(t, 16, 19, OFF(beside));
             if (t->r->site[i].side == 5) {
                 more(t, (u32)t->r->site[i].shift);
