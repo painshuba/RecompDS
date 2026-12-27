@@ -186,6 +186,20 @@ static int written(const HdSide *S, int e, int bg, u32 frame) {        /* the co
     }
     return col;
 }
+/* the outermost column of tiles there is one tile over and over, with a drawing in it, and the screen's own edge is not: a part of the map that was never filled */
+static int unfilled(const HdSide *S, int bg, int k) {
+    const HdSide *D = &S[96]; if (D->kind[bg] != 1 || D->round[bg]) return 0;
+    const int x0 = k ? (SIDE - 8) - ((D->at[bg] + SCREEN_W + SIDE - 8) & 7) : (8 - ((D->at[bg] - SIDE) & 7)) & 7, first = (8 - (D->down[bg] & 7)) & 7;
+    int drawn = 0, own = 0;
+    for (int y = first; y < SCREEN_H; y++) {
+        if (S[y].on != 1 || S[y].kind[bg] != 1 || S[y].at[bg] != D->at[bg] || S[y].down[bg] != D->down[bg]) return 0;
+        const u16 *p = S[y].bg[bg][k] + x0, *q = S[first + (y - first) % 8].bg[bg][k] + x0;
+        if (memcmp(p, q, 16)) return 0;
+        for (int x = 0; x < 8; x++) drawn |= p[x] != S[first].bg[bg][k][x0];
+        own += y >= first + 8 && memcmp(S[y].in[bg][k], S[y - 8].in[bg][k], sizeof S[y].in[bg][k]) != 0;
+    }
+    return drawn && own > 60;
+}
 /* how far a layer went, when a pattern is put back by a tile of 64 now and then */
 static int short_way(int d) { return abs(d) > 60 && abs(d) < 68 ? d - (d < 0 ? -64 : 64) : d; }
 static int anything(const HdSide *S, int bg, int k) {
@@ -423,7 +437,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         for (int k = 0; k < (clear > 8 ? 3 : 5); k++) pattern |= lines > 7 && again[k] * 10 >= lines * 9;
         if (before >> bg & 1 && !D->round[bg]) for (int k = 0; k < 2; k++) { rim[bg][k] = brim(S, bg, k, L->brim >> k & 1); if (rim[bg][k] > 0) L->brim |= (u8)(1 << k); }
         const int seam = D->round[bg] && !pattern && !box && (across_seam(S, bg) || curved(S, bg));
-        const int old_there = L->old = before >> bg & 1 ? 0 : S[0].alone[bg] & (u8)((anything(S, bg, 0) != 0) | (anything(S, bg, 1) != 0) << 1);
+        const int old_there = L->old = before >> bg & 1 ? 0 : (S[0].alone[bg] & (u8)((anything(S, bg, 0) != 0) | (anything(S, bg, 1) != 0) << 1)) | unfilled(S, bg, 0) | unfilled(S, bg, 1) << 1;
         for (int k = 0; k < 2; k++) {
             int clash, go = goes_on(S, bg, k, &clash), ok;
             if (D->round[bg]) ok = pattern || seam || L->goes > 1 || (moved && (go > 0 || (go < 0 && L->moved != 99))) || (go > 0 && stripes(S, bg, k));
