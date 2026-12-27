@@ -383,7 +383,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
             if (!L->seen || fresh || L->fills > 1 || S[0].alone[bg] >> k & 1) L->ok[k] = (u8)ok, L->turn[k] = 0;
             else if (ok == L->ok[k]) L->turn[k] = 0;
             else if (++L->turn[k] > 8) L->ok[k] = (u8)ok, L->turn[k] = 0;
-            if (L->ok[k]) continue;
+            if (L->ok[k] || S[0].alone[bg] >> k & 1) continue;
             int some = 0, even = 0, steps = 0, bands = 0; static u8 whole[SCREEN_H];  /* a bar or a box; a drawing would leave stripes */
             for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg] && (whole[y] = 0, S[y].in[bg][k][k ? SIDE_IN - 1 : 0] & 0x8000)) { some++; even += plain(S[y].in[bg][k], k);
                 int all = 1; for (int x = 1; x < SIDE_IN; x++) all &= S[y].in[bg][k][x] == S[y].in[bg][k][0];

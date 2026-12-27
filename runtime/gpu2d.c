@@ -612,10 +612,11 @@ static void hud_line(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, Hd
 
 /* A place larger than its map is written into it row by row, as a whole at first and then just before a row comes into sight. Some games write all of a row, others no more
  * of it than the screen shows, and beside that lies what was there before. Told by what has changed in the map since the picture before (HdSide.alone). */
-static u8 left_out(Nds *s, int engine, u32 dispcnt, int bg, u32 cnt, u32 hofs, u32 vofs) {
+u8 gpu2d_left_out(Nds *s, int engine, u32 dispcnt, int bg, u32 cnt, u32 hofs, u32 vofs) {
     static struct { u32 name; u16 map[64 * 64]; u8 how[64]; } kept[2][4];       /* how: of each row: 1, 2: written as far as the screen's left, right edge, 4: and beyond */
     const u32 base = (cnt >> 8 & 31) * 0x800 + (engine ? 0 : (dispcnt >> 27 & 7) << 16), W = 64, H = cnt & 0x8000 ? 64 : 32;
     const u32 name = base << 8 | 1u << 31 | (cnt >> 14 & 3); const int known = kept[engine][bg].name == name;
+    for (u32 b = 0; b < H / 16; b++) if (!vram_engine_ptr(s, engine, 0, base + b * 0x800)) return 0;
     u16 *old = kept[engine][bg].map; u8 *how = kept[engine][bg].how, now[64] = {0}; int many = 0, rows[3] = {0};
     if (!known) { memset(how, 0, 64); kept[engine][bg].name = name; }
     for (u32 b = 0; b < H / 16; b++) {
@@ -724,7 +725,7 @@ static void compose_line(Nds *s, int engine, int line, const u8 *io, u16 *line_p
             if (types[i]) {
                 D->at[i] = (s16)(s->bgref[engine][i - 2].v[0] >> 8); D->down[i] = (s16)((s->bgref[engine][i - 2].v[1] >> 8) - s->bgref[engine][i - 2].line[1]);
                 D->round[i] = (cnt & 0x2000) && (types[i] == 2 && (cnt & 0x80) ? (cnt >> 14) == 1 : (cnt >> 14) <= 1);
-            } else { D->at[i] = (s16)(rd16v(io + 0x10 + 4 * i) & 0x1FF); D->down[i] = (s16)(rd16v(io + 0x12 + 4 * i) & 0x1FF); D->round[i] = !(cnt & 0x4000); if (!line && !part && cnt & 0x4000) D->alone[i] = left_out(s, engine, dispcnt, i, cnt, (u32)D->at[i], (u32)D->down[i]); }
+            } else { D->at[i] = (s16)(rd16v(io + 0x10 + 4 * i) & 0x1FF); D->down[i] = (s16)(rd16v(io + 0x12 + 4 * i) & 0x1FF); D->round[i] = !(cnt & 0x4000); if (!line && !part && cnt & 0x4000) D->alone[i] = gpu2d_left_out(s, engine, dispcnt, i, cnt, (u32)D->at[i], (u32)D->down[i]); }
             int same = 1;
             for (int x = 1; x < SCREEN_W; x++) same &= bgs[i].px[x] == bgs[i].px[0];
             if (same) D->again[i] = 0x80;       /* one colour, which tells nothing */

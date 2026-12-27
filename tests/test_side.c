@@ -4,11 +4,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../runtime/hd_int.h"
+#include "../runtime/nds.h"
 static int bad;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAILED: " __VA_ARGS__); printf("\n"); bad = 1; } } while (0)
 static HdRec rec[2][SCREEN_H][SCREEN_W]; static HdLine line[2][SCREEN_H]; static HdSide side[2][SCREEN_H];
 static HdRec out[SCREEN_H][2 * SIDE];
 static u32 now = 100; static int fell;        /* how far the maps are scrolled down */
+static u8 old_; static u16 other_;             /* HdSide.alone of the front layer; and a bit that makes the layers others than before */
 typedef u16 (*Draw)(int x, int y);          /* a map: its colour | 0x8000 at a place, or 0 */
 /* one picture of two layers, front and back, scrolled by at; wide: the maps are 512 and not 256 pixels across */
 static float show(Draw front, Draw back, int fwide, int bwide, int at, int three) {
@@ -22,7 +24,8 @@ static float show(Draw front, Draw back, int fwide, int bwide, int at, int three
             if (!d[b]) continue;
             const int m = wide[b] ? 511 : 255; int bg = b + 1;
 #define AT(x) d[b]((x) + at & m, y + fell & 255)
-            D->kind[bg] = 1; D->cnt[bg] = (u16)(b | (wide[b] ? 0x4000 : 0)); D->round[bg] = !wide[b]; D->at[bg] = (s16)(at & 511); D->down[bg] = (s16)(fell & 511);
+            if (!b) D->alone[1] = old_;
+            D->kind[bg] = 1; D->cnt[bg] = (u16)(b | other_ | (wide[b] ? 0x4000 : 0)); D->round[bg] = !wide[b]; D->at[bg] = (s16)(at & 511); D->down[bg] = (s16)(fell & 511);
             for (int x = 0; x < SIDE; x++) { D->bg[bg][0][x] = AT(x - SIDE); D->bg[bg][1][x] = AT(256 + x); }
             for (int x = 0; x < SIDE_IN; x++) { D->in[bg][0][x] = AT(x); D->in[bg][1][x] = AT(256 - SIDE_IN + x); }
             int same = 1; for (int x = 1; x < 256; x++) same &= AT(x) == AT(0);
@@ -150,6 +153,21 @@ static float film(void) {
     for (int y = 0; y < SCREEN_H; y++) { side[0][y].is3d = 1; for (int x = 0; x < SCREEN_W; x++) { rec[0][y][x].pos3d = 0; if (y > 20 && y < 170) rec[0][y][x].fl |= HD_SOLID3D; } }
     HdSnap n = {.frame = now, .has3d = 1, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; return side_read(&n, 0, 0, 0, out);
 }
+static u16 place(int x, int y) { return (u16)(0x8200 + (x / 24 * (x / 24) + y / 40 * 3) % 11); }
+static u16 street(int x, int y) { return x < 126 && y > 60 && y < 120 ? 0 : place(x, y); }          /* seen from 128 on: nothing was written beside it for a while */
+/* a place of any height in a map of 64 x 32 that is written as the camera goes down, a row at a time: all of the row, or what the screen shows and a column more. What gpu2d.c makes of it */
+static int left_out(int whole, int first) {
+    static u8 rom[0x8000]; static Nds *s; if (!s) { s = nds_create(rom, sizeof rom); s->vramcnt[0] = 0x81; nds_remap(s); }
+    const int hofs = 128, from = whole ? 0 : 15, to = whole ? 64 : 50; int r = 0;
+    #define PUT(x, y) do { u16 e_ = (u16)(1 + ((x) * 7 + (y) * 13) % 900); memcpy(vram_engine_ptr(s, 0, 0, (u32)(((x) >> 5 & 1) * 0x800 + ((y) & 31) * 64 + ((x) & 31) * 2)), &e_, 2); } while (0)
+    for (int x = 0; x < 64; x++) for (int y = 0; y < 32; y++) PUT(x + 5, y + 77);          /* another place */
+    gpu2d_left_out(s, 0, 0, 1, 0x4000, (u32)hofs, 0);
+    for (int y = 0; y < 26; y++) for (int x = from; x < to; x++) PUT(x, y + 200);
+    r = gpu2d_left_out(s, 0, 0, 1, 0x4000, (u32)hofs, 0);
+    if (first) return r;
+    for (int v = 0; v < 100; v++) { if (v % 8 == 0) for (int x = from; x < to; x++) PUT(x, 26 + v / 8); r = gpu2d_left_out(s, 0, 0, 1, 0x4000, (u32)hofs, (u32)v); }
+    return r;
+}
 int main(void) {
     const int all = SCREEN_H * 2 * SIDE;
     scene(); CHECK(show(panel, dots, 0, 0, 0, 0) == 0 && count(2) == all, "a menu on a pattern: the pattern goes on, %d of %d", count(2), all);
@@ -234,6 +252,13 @@ int main(void) {
     scene(); show(0, screenful, 0, 0, 0, 1); now += 100;
     for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < SCREEN_W; x++) rec[0][y][x] = (HdRec){screenful(x, y) & 0x7FFF, 0, side[0][y].id[1], 5, 0, 0};
     { HdSnap n = {.frame = now, .has3d = 1, .rec = {rec[0], rec[1]}, .line = {line[0], line[1]}, .beside = {side[0], side[1]}}; float to = side_read(&n, 0, 0, 3, out); CHECK(to == 1, "a page behind 3D that ends at the edges has sides plain by %.2f", (double)to); }
+    /* a place that is written for the screen alone: old things lie beside it. Plain, and for as long as the scene is there */
+    for (int first = 0; first < 2; first++) CHECK(!left_out(1, first) && left_out(0, first) == 3, "a map written as a whole, and for the screen alone: %d, %d", left_out(1, first), left_out(0, first));
+    other_ = 16; scene(); show(place, 0, 1, 0, 128, 0); for (int i = 0; i < 40; i++) { fell = i / 2; show(place, 0, 1, 0, 128, 0); }
+    { float f = show(place, 0, 1, 0, 128, 0); CHECK(f == 0 && count(1), "a place that scrolls has plain sides: %.1f", (double)f); }
+    old_ = 1; for (int i = 0; i < 12; i++) show(place, 0, 1, 0, 128, 0);
+    old_ = 0; { float least = 1; for (int i = 0; i < 80; i++) { fell = 20 + i / 2; least = fminf(least, show(place, 0, 1, 0, 128 + i / 4, 0)); } CHECK(least == 1 && plain_sides() && !out[0][0].c1, "old pieces of map beside a place come and go: %.1f", (double)least); } fell = 0;
+    scene(); { float f = show(street, 0, 1, 0, 128, 0); CHECK(f == 1 && plain_sides(), "a place with a hole in its map right beside the screen has sides plain by %.1f", (double)f); } other_ = 0;
     /* a circle that closes and opens, and a wipe with teeth: they go on beside the screen as if it were wider */
     scene(); show(dots, 0, 0, 0, 0, 0);
     for (wide_ = 155; wide_ > 20; wide_ -= 6) { int m = wipe(ring, 3); CHECK(m < 60, "a circle of %.0f that closes: %d columns are wrong", (double)wide_, m); }
