@@ -118,7 +118,8 @@ const u8 *keep_read(const Geo *g, const float (*at)[3], const u8 *how, const u32
     /* what is not sent now, or was sent at another place: that has moved */
     static u32 here[256]; memset(here, 0, sizeof here);
     for (u32 i = 0, last = 0; id && i < g->npoly; i++) if (id[i] && id[i] != last && how[i]) { last = id[i]; here[last & 255] = last; }
-    u32 n = 0; m->nkv = m->nkr = 0;
+    static u32 left_[256]; memset(left_, 0, sizeof left_);          /* things that are gone: with one face of a thing all of it goes, or the rest of a ring in the water would lie there for good */
+    u32 n = 0, some = 0; m->nkv = m->nkr = 0;
     const float ew = 1 / sqrtf(1 + m->wide_ * m->wide_), eh = 1 / sqrtf(1 + m->high_ * m->high_);
     for (u32 i = 0; i < S->n; i++) {
         Kept *k = &S->k[i];
@@ -128,12 +129,13 @@ const u8 *keep_read(const Geo *g, const float (*at)[3], const u8 *how, const u32
             /* all of the thing it belongs to is in the picture, but the game shows none of it: it is gone */
             float big = k->size > m->body * 4 ? m->body * 4 : k->size; if (big < k->r) big = k->r;
             if (m->roll[2] > 0) { float a = c[2] / m->roll[2], y = (c[1] + m->roll[2]) * cosf(a) + m->roll[0], z = (c[1] + m->roll[2]) * sinf(a) + m->roll[1]; c[1] = y; c[2] = z; }
-            if ((-c[2] * m->wide_ - fabsf(c[0])) * ew > big && (-c[2] * m->high_ - fabsf(c[1])) * eh > big && ++k->gone > 3) continue;
+            if ((-c[2] * m->wide_ - fabsf(c[0])) * ew > big && (-c[2] * m->high_ - fabsf(c[1])) * eh > big && ++k->gone > 3) { if (k->id) left_[k->id & 255] = k->id, some = 1; continue; }
         }
         if (n != i) S->k[n] = *k;
         n++;
     }
     S->n = n;
+    if (some) { n = 0; for (u32 i = 0; i < S->n; i++) { const Kept *k = &S->k[i]; if (k->used == t || !k->id || left_[k->id & 255] != k->id) S->k[n++] = *k; } S->n = n; }
     for (u32 i = 0; i < n; i++) {
         Kept *k = &S->k[i];
         if (k->tex) k->tex->keep = m->frame;

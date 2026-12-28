@@ -382,7 +382,7 @@ static float differs(const Part *p, const Thing *t, const Pose *c) {     /* how 
     return len(d) / (len(p->a.t) + p->size + 1e-3f) + .5f * sqrtf(rot / (sc + 1e-9f));
 }
 
-static void follow(u32 np) {
+static void follow(u32 np, u32 idle) {       /* idle: how many frames there was no 3D before this one */
     C->calm += step_;
 anew:
     if (!C->have_cam) {
@@ -390,7 +390,7 @@ anew:
         C->have_cam = 1; C->nthing = 0;
     }
     Pose best = C->cam, back;
-    float most = 0, all = 0;
+    float most = 0, all = 0; u32 count = 0, known = 0;
     if (undo(&C->cam, &back)) { C->have_cam = 0; return; }
     for (u32 i = 0; i < C->nthing; i++) C->thing[i].used = 0;
     /* each part's likeliest thing: of those that look like it, the one nearest to where it would stand if the camera had not moved */
@@ -398,6 +398,7 @@ anew:
         Part *p = &part[i];
         p->thing = -1;
         if (!p->n) continue;
+        count += p->n;
         Pose w = then(&p->a, &back);
         float near = 1e30f;
         for (u32 k = 0; k < C->nthing; k++) if (C->thing[k].sig == p->sig && !C->thing[k].used) {
@@ -405,7 +406,7 @@ anew:
             float l = dot(d, d);
             if (l < near) { near = l; p->thing = (s32)k; }
         }
-        if (p->thing >= 0) { C->thing[p->thing].used = 1; all += (float)(p->n > 300 ? 300 : p->n) * (1 + (float)C->thing[p->thing].good); }
+        if (p->thing >= 0) { known += p->n; C->thing[p->thing].used = 1; all += (float)(p->n > 300 ? 300 : p->n) * (1 + (float)C->thing[p->thing].good); }
     }
     /* the camera that the most of them agree on: tried from the heaviest */
     static u32 tried[24];
@@ -429,9 +430,11 @@ anew:
         if (sum > most) { most = sum; best = c; }
         if (most > all * .5f) break;
     }
-    int ok = all > 0 && most > all * .3f;
+    /* After a while without a picture most of what is there has never been seen: a new place, though the player may stand in it as he stood in the last */
+    const int other = idle > 8 && known * 2 < count;
+    int ok = all > 0 && most > all * .3f && !other;
     if (!ok && C->nthing) hd_moved[7]++;
-    if (ok) { C->cam = best; C->lost = 0; } else if (C->nthing && (++C->lost > 3 || most <= all * .08f)) { hd_moved[3]++; C->have_cam = 0; C->nthing = 0; C->have_up = 0; C->lost = 0; C->fade = 0; C->dark = -1; C->cut = C->calm > 20; C->calm = 0; goto anew; }
+    if (ok) { C->cam = best; C->lost = 0; } else if (C->nthing && (++C->lost > 3 || other || most <= all * .08f)) { hd_moved[3]++; C->have_cam = 0; C->nthing = 0; C->have_up = 0; C->lost = 0; C->fade = 0; C->dark = -1; C->cut = C->calm > 20; C->calm = 0; idle = 0; goto anew; }
     if (undo(&C->cam, &back)) { C->have_cam = 0; return; }
     /* Now that the camera is known: what stands where it stood is that thing, and only what is left is looked for elsewhere. A tree that comes in is not to take the place of its neighbour */
     if (ok) {
@@ -565,19 +568,20 @@ static float hit(const float *p, const float *d, float least, int any, u32 *whic
     }
     return best < 1e29f ? best : -1;
 }
+static float bare_;             /* the share of the picture that nothing was seen in, by the last call */
 /* adds up in sum[0] what is covered, of sum[1] rays; wide, high: the picture's edges at distance 1 */
 static void covered(const float *sun, const float *up, float wide, float high, u32 many, float *sum) {
     static u32 turn_;
     float side[3], back[3];
     cross(up, sun, side); if (len(side) < 1e-3f) return;
-    unit(side); cross(side, up, back);
+    unit(side); cross(side, up, back); bare_ = 0;
     for (u32 n = 0; n < many; n++) {
         turn_++;
         float x = (float)(turn_ * 40503u & 65535) / 32768 - 1, y = (float)(turn_ * 25717u & 65535) / 32768 - 1;       /* evenly spread, however many there are */
         const float o[3] = {0, 0, 0}, d[3] = {x * wide * .95f, y * high * .95f, -1};
         u32 w = 0;
         float l = hit(o, d, 1e-4f, 0, &w);
-        if (l <= 0) continue;                           /* only the sky is there */
+        if (l <= 0) { bare_ += 1.f / (float)many; continue; }           /* only the sky is there */
         float p[3], nrm[3], eps = l * .004f;
         { const float e[3] = {tri3[3][w], tri3[4][w], tri3[5][w]}, f[3] = {tri3[6][w], tri3[7][w], tri3[8][w]}; cross(e, f, nrm); unit(nrm); }
         if (dot(nrm, d) > 0) for (int i = 0; i < 3; i++) nrm[i] = -nrm[i];
@@ -716,14 +720,15 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
     }
     for (u32 i = 0; i < np; i++) part[i].size = sqrtf(part[i].size);
     if (!np) { C->fade = C->fade > .1f * step_ ? C->fade - .1f * step_ : 0; return; }
-    follow(np);
+    static u32 last[2]; const u32 idle = last[which_] ? m->frame - last[which_] : 0; last[which_] = m->frame;
+    follow(np, idle);
     /* The sky: something all round the camera with nothing of it near. As a part of its own, or, where the whole level is one part, as a shell of
      * faces with a wide gap before it. What was the sky a moment ago needs less to stay it. */
-    static struct { float near, far; u16 round; } ring[GEO_MTX];
+    static struct { float near, far; u16 round; u8 lit; } ring[GEO_MTX];
     static float close_[GEO_POLYS];                 /* how near each polygon comes, by its corners */
     static u16 arc[GEO_POLYS];                      /* the directions it covers */
     float far = 0;
-    for (u32 i = 0; i < np; i++) { ring[i].near = 1e30f; ring[i].far = 0; ring[i].round = 0; }
+    for (u32 i = 0; i < np; i++) { ring[i].near = 1e30f; ring[i].far = 0; ring[i].round = 0; ring[i].lit = 0; }
     for (u32 i = 0; i < g->npoly; i++) if (of_part[i] != ~0u) {
         const GeoPoly *p = &g->poly[i];
         u32 k = of_part[i];
@@ -735,6 +740,7 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
             if (l < close_[i]) close_[i] = l;
             if (l > ring[k].far) ring[k].far = l;
             if (l > far) far = l;
+            const GeoVtx *c = &g->vtx[p->first + v]; ring[k].lit |= g->tex[i] || c->r > 11 || c->g > 11 || c->b > 11;
             int a = (int)floorf(atan2f(q[0], -q[2]) * 8 / 3.14159265f + 8) & 15;
             if (!v) first = a; else { int d = ((a - first + 8) & 15) - 8; if (d < lo) lo = d; if (d > hi) hi = d; }
         }
@@ -742,7 +748,7 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
         if (close_[i] < ring[k].near) ring[k].near = close_[i];
         ring[k].round |= arc[i];
     }
-    float land = 0, sky_near = 1e30f, reach = 0;
+    float land = 0, sky_near = 1e30f, reach = 0; int black = 0;          /* black: the sky is nothing but the dark round a room */
     static u8 dome[GEO_MTX];
     for (u32 i = 0; i < np; i++) {
         float ease = 1;
@@ -760,7 +766,7 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
             for (u32 k = 0; k < 8; k++) { if (C->sky[k].sig == part[i].sig) { at = k; break; } if (C->sky[k].seen < C->sky[at].seen) at = k; }
             C->sky[at].sig = part[i].sig; C->sky[at].seen = now_;
             part[i].thing = -2;
-            if (ring[i].near < sky_near) sky_near = ring[i].near;
+            if (ring[i].near < sky_near) { sky_near = ring[i].near; black = !ring[i].lit; }
         } else if (ring[i].far > land) land = ring[i].far;
     }
     if (sky_near > 1e29f && far > 0) {
@@ -807,13 +813,16 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
         if (fresh || !(now_ & 7)) C->walls = walled(g, pos, use, m->up);
         m->closed = C->dark; m->walls = C->walls;
         /* A new place is a room or is not. Within it that hardly changes, though what the camera sees of it does: the sun is not to go out behind
-         * a hill or a row of trees. Under a sky it takes a real roof; without one, walls all round are enough. */
-        const int sky = m->sky > 0, roof = C->dark > (fresh ? .75f : .9f), room = !sky && C->walls + C->dark > (fresh ? .65f : .85f), out = C->dark < .5f && (sky || C->walls + C->dark < .4f);
+         * a hill or a row of trees. Under a sky it takes a real roof; without one, walls all round are enough. A black
+         * one is no sky: it is what a cave, or a room without a ceiling, has round it.
+         * And where the ground fills the picture to all its edges, buildings must look much like walls: a town square is no room,
+         * least of all seen from above, where no horizon could show. */
+        const int sky = m->sky > 0 && !black, roof = C->dark > (fresh ? .75f : .9f), room = !sky && (black || C->walls + C->dark > (!fresh ? .85f : bare_ > .05f ? .65f : m->up[2] > m->up[1] * m->high_ ? .8f : .74f)), out = C->dark < .5f && !black && (sky || C->walls + C->dark < .4f);
         /* A roof that comes or goes is a doorway. Walls are less sure, as a painted backdrop can pass for some, or for a sky, as the camera swings: they
          * decide at the start, and later only after a long while, and then the light changes slowly. */
         if (fresh) { C->closed = roof ? 1 : room ? 2 : 0; C->turn_age = 0; C->slow = 0; }
         else if (C->closed ? out : roof || room) {
-            const int sure = C->closed == 1 || roof;
+            const int sure = C->closed == 1 || roof || black;
             if ((C->turn_age += step_) > (sure ? 45 : C->calm < 30 ? 10 : 400)) { C->slow = !sure && C->calm >= 30; C->closed = C->closed ? 0 : roof ? 1 : 2; C->turn_age = 0; }
         } else C->turn_age = 0;
         if (C->closed == 2 && roof) C->closed = 1;
