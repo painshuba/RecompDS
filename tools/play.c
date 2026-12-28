@@ -15,11 +15,13 @@
  *                      apart; the eight worst places, five pictures each, as PREFIX_k.png (PREFIX -: none); and what changes at once and stays, PREFIX_oncek.png. For a walk, best with `set smooth 60`
  *   edges N PREFIX [P] N frames: 3D shapes that come or go at once anywhere in the picture, far away too, and shadows that come late, with P pixels of 640 x 360 or
  *                      more (60); the worst three of each kept as PREFIX_born0.png... (tools/edges.h)
+ *   gaps N PREFIX [P]  the same for a camera that turns: what one picture lacks though the next (or the one before) has it and it would have been seen (tools/gaps.h)
  *   places             what all the `edges` before found, by its place: pictures | come: left right upper-corners lower-corners top inside | gone | shade | sprites: come left right, gone left right
  *   look FILE          both screens in one picture
  *   hud                the pieces of the upper screen that may be a HUD, and where each goes
  *   hudlog N           N frames: when one of them changes its place
  *   seen N FILE        N frames: how many shapes each new 3D list has, and how many of them the display shows
+ *   views              the viewports of the last scene
  *   runs               what the last scene is made of
  *   time N             N frames: how long the machine, the notes, the scene and the drawing take
  *   even N             N frames: this thread's own processor time for each, the worst ones and what they had to make
@@ -486,6 +488,7 @@ static void audit(int frames, const char *prefix) {
     for (int k = 0; k < 2; k++) free(st[k]);
 }
 #include "edges.h"
+#include "gaps.h"
 int main(int argc, char **argv) {
     u32 n; static Pack pack; char err[200], l[700], a[500], b[500]; int x, y;
     u8 *rom = slurp(argv[1], &n);
@@ -583,6 +586,7 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "minds %d", &x) == 1) minds(x);
         else if (sscanf(l, "steady %d %499s", &x, b) == 2) steady(x, b);
         else if (sscanf(l, "audit %d %499s", &x, b) == 2) audit(x, b);
+        else if (sscanf(l, "gaps %d %499s", &x, b) == 2) { y = 60; sscanf(l, "gaps %*d %*s %d", &y); gaps(x, b, y); }
         else if (sscanf(l, "edges %d %499s", &x, b) == 2) { y = 60; sscanf(l, "edges %*d %*s %d", &y); edges(x, b, y); }
         else if (!strncmp(l, "places", 6)) {                /* what all the `edges` before found, by its place in the picture */
             printf("places %s: %d", argv[1], sum_pics); for (int e = 0; e < E_N; e++) { printf(" |"); for (x = 0; x < P_N; x++) printf(" %d", sum_place[e][x]); } printf(" | %d %d %d %d\n", sum_row[0][0], sum_row[0][1], sum_row[1][0], sum_row[1][1]);
@@ -683,6 +687,10 @@ int main(int argc, char **argv) {
             s->keys = 0;
             printf("  roam: sun on or off %d times; faces to flat %u\n", swings, mesh_flips);
         }
+        else if (!strncmp(l, "views", 5)) {        /* the viewports of the last list, and how many shapes each has */
+            const Geo *g = hires_last_geo(h); u32 v[64]; int n[64], c = 0;
+            for (u32 i = 0; i < g->npoly; i++) { int k = 0; while (k < c && v[k] != g->poly[i].viewport) k++; if (k == c) { if (c == 64) continue; v[c] = g->poly[i].viewport; n[c++] = 0; } n[k]++; }
+            for (int k = 0; k < c; k++) printf("  %u,%u to %u,%u: %d\n", v[k] & 255, v[k] >> 8 & 255, v[k] >> 16 & 255, v[k] >> 24, n[k]); }
         else if (!strncmp(l, "runs", 4)) {
             const Mesh *m = hdgl_mesh();
             for (u32 i = 0; i < m->nrun; i++) { const MeshRun *q = &m->run[i]; const float *p = m->v[m->idx[q->first]].p; printf("  %u: mode %u alpha %u id %u attr %x%s%s floor %d flat %d seam %d tex %s %ux%u holes %d cut %d white %d, %u triangles at %.2f %.2f %.2f\n", i, q->attr >> 4 & 3, q->attr >> 16 & 31, q->attr >> 24 & 63, q->attr & 0xFFFF, q->late ? " late" : "", q->hidden ? " hidden" : "", q->floor, q->flat, q->seam, q->tex ? "yes" : "no", q->tex ? q->tex->w : 0, q->tex ? q->tex->h : 0, q->tex ? q->tex->holes : 0, q->tex ? q->tex->cutout : 0, q->tex ? q->tex->white : 0, q->count / 3, p[0], p[1], p[2]); }

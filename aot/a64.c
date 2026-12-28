@@ -347,7 +347,7 @@ static void logic_flags(T *t, int r, int sc, int x64) {
 
 /* A number here is so much more while the picture is wide (WideSite 8 to 10): 1, and how much is in w16; ask: only whether it is one. No flag of the host's is touched */
 static int roomier(T *t, int ask) {
-    for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].side >= 8 && !(t->now & 1)) {
+    for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].side >= 8 && t->r->site[i].side <= 10 && !(t->now & 1)) {
         u32 w = 0; if (t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + (t->now - t->s->addr), 4);
         if (w != t->r->site[i].w) continue;
         if (ask) return 1;
@@ -366,12 +366,20 @@ static void steps(T *t, u32 v) {
     konst(t, 17, v);
     rrr(t, 0x1B007C00u, 16, 16, 17);            /* mul w16, w16, w17 */
 }
-/* a corner of the screen that is handed over here to be taken back into the world lies further out */
+/* a corner of the screen that is handed over here to be taken back into the world lies further out, or a view is wider than 4/3 */
 static void corner(T *t) {
-    for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].side == 7) {
+    for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && (t->r->site[i].side == 7 || t->r->site[i].side == 11)) {
         const int is = t->r->site[i].shift; u32 w = 0;
         if (t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + ((t->now & ~1u) - t->s->addr), t->now & 1 ? 2 : 4);
         if (w != t->r->site[i].w) continue;
+        if (t->r->site[i].side == 11) {
+            const int a = get(t, is);
+            ldrw(t, 16, 19, OFF(out_x));
+            rrr(t, 0x9B207C00, 16, a, 16);                              /* smull x16, a, w16 */
+            e(t, 0x9347FC00u | 16u << 5 | 16u);                         /* asr x16, x16, #7 */
+            rrr(t, 0x0B000000u, def(t, is), a, 16);
+            return;
+        }
         for (int k = 0; k < 2; k++) {
             const int r = (is >> 2) + k, a = get(t, r);
             ldrw(t, 16, 19, k ? OFF(out_y) : OFF(out_x));
@@ -408,6 +416,26 @@ static void alu(T *t, u32 op, int rd, int a, Op2 o, int s, int sc) {
         e(t, 0x9340FC00u | (u32)t->r->site[i].shift << 16 | 16u << 5 | 16u);     /* asr x16, x16, #shift */
         rrr(t, 0x0B000000u, 12, b, 16);
         o = (Op2){0, 0, 12, 0, 0};
+        break;
+    }
+    if (op == 10 && !(t->now & 1)) for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].side >= 12) {     /* a corner of an opening that is looked through. No flag of the host's is touched */
+        u32 w = 0; if (t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + (t->now - t->s->addr), 4);
+        if (w != t->r->site[i].w) continue;
+        const int d = def(t, t->r->site[i].shift), left = t->r->site[i].side == 12;
+        ldrw(t, 16, 19, OFF(out_x));
+        const u32 from = here(t); e(t, 0x34000000u | 16);             /* cbz w16, over it all */
+        if (!left) {            /* x + (x >= 254 ? 2 : 0), and at least 2 */
+            konst(t, 17, 254u << 12); rrr(t, 0x4B000000u, 16, d, 17);
+            e(t, 0x131F7C00u | 16u << 5 | 16u);                         /* asr w16, w16, #31 */
+            konst(t, 17, 2u << 12); rrr(t, 0x0A200000u, 16, 17, 16);    /* bic */
+            rrr(t, 0x0B000000u, d, d, 16);
+        }
+        konst(t, 17, left ? 254u << 12 : 2u << 12); rrr(t, 0x4B000000u, d, d, 17);
+        e(t, 0x131F7C00u | (u32)d << 5 | 16u);
+        rrr(t, left ? 0x0A000000u : 0x0A200000u, d, d, 16);
+        rrr(t, 0x0B000000u, d, d, 17);
+        *at(t, from) |= (here(t) - from) << 5;
+        a = d;
         break;
     }
     if (op == 10 || op == 11) {         /* is it one that is to count in the sides of a wide picture? */

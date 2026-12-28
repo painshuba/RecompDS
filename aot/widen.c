@@ -487,6 +487,93 @@ static void rooms(const Rom *r, int cpu, const Tolds *T, WideSite **o, int *n, i
     for (int i = 0; i < *n; i++) for (int k = i + 1; k < *n && (*o)[i].side >= 8; k++) if ((*o)[k].key == (*o)[i].key) (*o)[k--] = (*o)[--*n];          /* one place may be told to several */
 }
 
+/* What is in view, and through a door into the next room, is asked by some engines with planes through the eye, made from the angle of the view by a routine that keeps what it
+ * needs for them at fixed places:
+ *
+ *     c = camera.cos;  [c] = c;  [right] = c / (4/3);  [left] = -(c / (4/3));  [lower] = -c;  [upper] = c
+ *
+ * A projection has them from its caller or hands them over at once; here they are only written down, and no call follows. The two calls that divide are given a wider view. */
+static void sides(const Seg *s, const I *q, int m, WideSite **o, int *n, int *cap) {
+    for (int i = 4; i < m; i++) {
+        const u32 w = q[i].w; const int num = (int)(w >> 16 & 15), less = (int)(w >> 12 & 15); s32 v, at; int calls = 0, call[2] = {0, 0}, kept = 0, minus = 0, same = 0, lost = 0; u32 fn = 0;
+        if ((w & 0xFFF00FFF) != 0xE2600000 || num > 12 || less == num) continue;                    /* -c, and where c was read from */
+        int from = i - 1; while (from > i - 12 && from > 0 && !((q[from].w & 0xFFF0FFFF) == (0xE5900000u | (u32)num << 12) && (q[from].w >> 16 & 15) != 15) && q[from].w >> 24 != 0xEB) from--;
+        if (from <= 0 || (q[from].w & 0xFFF00000) != 0xE5900000 || !constant(s, q, from, 0, (int)(q[from].w >> 16 & 15), &at) || (u32)at >> 24 != 2) continue;
+        for (int b = from; b >= 0 && b > i - 48 && (q[b].w & 0xFFFF4000) != 0xE92D4000; b--) {      /* the same one written down before, and divided twice by 4/3 */
+            const u32 z = q[b].w;
+            if (z >> 24 == 0xEB) {
+                const u32 to = q[b].a + 8 + (u32)((s32)(z << 8) >> 6);
+                lost |= calls == 2 || !constant(s, q, b, 0, 1, &v) || v < 0x1550 || v > 0x1558 || (calls && to != fn); fn = to;
+                if (calls < 2) call[calls++] = b;
+            } else if ((z & 0xFFF00FFF) == 0xE5800000 && constant(s, q, b, 0, (int)(z >> 16 & 15), &v) && v == at) same = 1;
+        }
+        for (int b = from; b < m && b < i + 14; b++) {
+            const u32 z = q[b].w; const int r = (int)(z >> 12 & 15);
+            if (z >> 24 == 0xEB || (z & 0x0FFFFFFF) == 0x012FFF1E) { lost |= z >> 24 == 0xEB; break; }
+            if ((z & 0xFFFF0FFF) == 0xE2600000) minus |= 1 << r;                                    /* minus what the last division gave */
+            if ((z & 0xFFF00FFF) == 0xE5800000 && constant(s, q, b, 0, (int)(z >> 16 & 15), &v) && (u32)v >> 24 == 2 && (r == num || r == less || minus >> r & 1)) kept++;
+        }
+        if (calls == 2 && same && kept == 3 && minus && !lost) for (int k = 0; k < 2; k++) put(o, n, cap, (WideSite){q[call[k]].a, q[call[k]].w, 11, 1});
+    }
+}
+
+/* The room behind an opening is drawn into the rectangle about its corners, as they come to lie on the screen, by some engines: beginning with 256 and 192 as the least and nothing
+ * as the most,
+ *
+ *     x = [corner];  if (x < left) left = x;  if (x > right) right = x;   y = [corner + 4];  if (y < top) top = y;  if (y > bottom) bottom = y
+ *
+ * then cut off at the screen's edges, and left out when nothing remains. One beside the screen is seen in a wide picture, and is to keep a little: the two questions about x are marked. */
+static int least_most(const I *q, int i, int m, int *lo, int *hi) {        /* i: cmp x, a. Where it is asked whether x is less, and where whether it is more, each time to put it down then */
+    const u32 w = q[i].w; const int x = (int)(w >> 16 & 15); int asked = i;
+    *lo = *hi = -1;
+    if ((w & 0xFFF0FFF0) != 0xE1500000) return 0;
+    for (int b = i + 1; b < m && b < i + 8 && (*lo < 0 || *hi < 0); b++) {
+        const u32 z = q[b].w, cc = z >> 28; const int kept = (z & 0x0FFF0FF0) == 0x01A00000 ? (int)(z & 15) : (z & 0x0E500000) == 0x04000000 ? (int)(z >> 12 & 15) : -1;
+        if ((z & 0xFFF0FFF0) == 0xE1500000 && (int)(z >> 16 & 15) == x) asked = b;
+        else if (kept == x && cc == 11 && *lo < 0) *lo = asked;
+        else if (kept == x && cc == 12 && *hi < 0) *hi = asked;
+        else if (cc != 14 || (z & 0x0E500000) != 0x04100000 || (int)(z >> 12 & 15) == x) return 0;       /* a load may lie between */
+    }
+    return *lo >= 0 && *hi >= 0 && *lo != *hi;
+}
+static void openings(const I *q, int m, WideSite **o, int *n, int *cap) {
+    int start = 0, wide = 0, high = 0;
+    for (int i = 0; i + 1 < m; i++) {
+        const u32 w = q[i].w; int lo, hi, lo2, hi2;
+        if ((w & 0xFFFF4000) == 0xE92D4000) { start = i; wide = high = 0; }
+        if ((w & 0xFFFF0FFF) == 0xE3A00601) wide = i;           /* 256 and 192, with 12 bits behind the point */
+        if ((w & 0xFFFF0FFF) == 0xE3A00703) high = i;
+        if (!wide || !high || i - start > 400) continue;
+        /* x and y are read from the same corner */
+        const int x = (int)(w >> 12 & 15), at = (int)(w >> 16 & 15);
+        if ((w & 0xFFF00FFF) != 0xE5900000) continue;
+        int c = i + 1; while (c < i + 4 && c < m && (q[c].w & 0xFFF0FFF0) != 0xE1500000) c++;
+        if (c >= m || (int)(q[c].w >> 16 & 15) != x || !least_most(q, c, m, &lo, &hi) || lo > hi) continue;
+        for (int k = hi + 1; k < m && k < hi + 6; k++) if ((q[k].w & 0xFFF00FFF) == 0xE5900004 && (int)(q[k].w >> 16 & 15) == at) {
+            int d = k + 1; while (d < k + 4 && d < m && (q[d].w & 0xFFF0FFF0) != 0xE1500000) d++;
+            if (d < m && (q[d].w >> 16 & 15) == (q[k].w >> 12 & 15) && least_most(q, d, m, &lo2, &hi2)) { put(o, n, cap, (WideSite){q[c].a, q[c].w, 12, x}); put(o, n, cap, (WideSite){q[hi].a, q[hi].w, 13, x}); }
+            break;
+        }
+    }
+}
+
+/* The four planes through the eye that hold a view in are made once by some engines, as the camera has them, and turned with it for each picture, one after the other:
+ *
+ *     turn(planes, matrix, turned);  turn(planes + 12, matrix, turned + 12);  turn(planes + 24, ...);  turn(planes + 36, ...)
+ *
+ * Where they lie is noted. Whether it is a view, and how wide, their numbers tell: see aspect.c. */
+static void turned(const Seg *s, const I *q, int m, WideSite **o, int *n, int *cap) {
+    u32 fn = 0; s32 a = 0, b = 0, v, u; int had = 0, last = 0;
+    for (int i = 0; i < m; i++) {
+        if (q[i].w >> 24 != 0xEB) continue;
+        const u32 to = q[i].a + 8 + (u32)((s32)(q[i].w << 8) >> 6);
+        if (!constant(s, q, i, 0, 0, &v) || !constant(s, q, i, 0, 2, &u) || (u32)v >> 24 != 2 || (u32)u >> 24 != 2) { had = 0; continue; }
+        if (had && to == fn && i - last < 10 && v == a + had * 12 && u == b + had * 12) had++; else had = 1, fn = to, a = v, b = u;
+        last = i;
+        if (had == 4) { put(o, n, cap, (WideSite){(u32)a, 0, 14, 12}); had = 0; }
+    }
+}
+
 void widen(Rom *r, int cpu) {
     int n = 0, cap = 0, runs = 0; Tolds told = {0, 0, 0};
     WideSite *o = 0;
@@ -523,6 +610,7 @@ void widen(Rom *r, int cpu) {
                 given(s, q, m, t, &o, &n, &cap);
                 corners(q, m, t, s, &o, &n, &cap);
                 if (!t) tells(q, m, i, runs++, &told);
+                if (!t) { sides(s, q, m, &o, &n, &cap); turned(s, q, m, &o, &n, &cap); openings(q, m, &o, &n, &cap); }
                 for (int a = 0; a < m; a++) {
                     Cmp x, y, z; u32 go, go2;
                     const int sum = t ? -1 : apart(s, q, a, m, 256);

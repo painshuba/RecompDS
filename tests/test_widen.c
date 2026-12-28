@@ -65,6 +65,19 @@ int main(void) {
     r = look(fill, 26); int kinds = 0; for (int k = 0; k < r.nsite; k++) { const u32 i = (r.site[k].key - 0x02000000u) / 4; kinds += (i == 2 && r.site[k].side == 10 && r.site[k].shift == 24) || (i == 5 && r.site[k].side == 10) || (i == 8 && r.site[k].side == 8) || (i == 23 && r.site[k].side == 9 && r.site[k].shift == 6); }
     CHECK(r.nsite == 4 && kinds == 4, "a level written into its map: %d places, %d right", r.nsite, kinds);
     fill[16] = 0xE1A00000; r = look(fill, 26); CHECK(!r.nsite, "a routine that knows no map in video memory was changed");
+    /* the four sides of a view worked out from one number and kept: both calls that divide it by 4/3 */
+    #define DATA(a, code) (memset(mark, 0, sizeof mark), ({ for (int k_ = 0; k_ < (code); k_++) mark[k_ * 2] = M_VISIT_A; }), s = (Seg){.cpu = 9, .addr = 0x02000000, .len = sizeof a, .data = (void *)a, .mark = mark}, r = (Rom){.seg = &s, .nseg = 1}, widen(&r, 9), r.nsite)
+    u32 view[] = {0xE92D4000, 0xE59000F0, 0xE59F2050, 0xE59F1050, 0xE5820000, 0xEB000040, 0xE59F2048, 0xE59F103C, 0xE5820000, 0xE5910000, 0xE59F1034, 0xEB00003A, 0xE59F1028, 0xE59F2030, 0xE59F4034, 0xE591C000, 0xE260E000, 0xE59F0024, 0xE26C3000, 0xE582E000, 0xE5803000, 0xE584C000, 0xE8BD4000, 0xE12FFF1E, 0x02000400, 0x00001555, 0x02000404, 0x02000408, 0x0200040C, 0x02000410};
+    n = DATA(view, 24); CHECK(n == 2 && r.site[0].side == 11 && r.site[1].side == 11 && r.site[0].key + r.site[1].key == 0x04000000 + 4 * 16, "the sides of a view: %d places", n);
+    view[25] = 0x1000; CHECK(!DATA(view, 24), "a division by something else was changed");
+    /* the rectangle about an opening's corners: least and most of x, then of y */
+    u32 door[] = {0xE92D4010, 0xE3A00601, 0xE3A03703, 0xE5941000, 0xE1510005, 0xB1A05001, 0xE1510000, 0xC58D100C, 0xE5941004, 0xE59D0010, 0xE1510000, 0xE59D0014, 0xC58D1010, 0xE1510000, 0xB58D1014, 0xE8BD8010};
+    r = look(door, 16); CHECK(r.nsite == 2 && r.site[0].key == 0x02000010 && r.site[0].side == 12 && r.site[0].shift == 1 && r.site[1].key == 0x02000018 && r.site[1].side == 13, "an opening that is looked through: %d places", r.nsite);
+    door[2] = 0xE3A03702; r = look(door, 16); CHECK(!r.nsite, "a rectangle about something else was changed");
+    /* four planes turned with the camera, one after the other */
+    u32 four_[] = {0xE92D4010, 0xE59F003C, 0xE59F203C, 0xE28D1000, 0xEB0000FA, 0xE59F0034, 0xE59F2034, 0xE28D1000, 0xEB0000F6, 0xE59F002C, 0xE59F202C, 0xE28D1000, 0xEB0000F2, 0xE59F0024, 0xE59F2024, 0xE28D1000, 0xEB0000EE, 0xE8BD8010, 0x02000800, 0x02000900, 0x0200080C, 0x0200090C, 0x02000818, 0x02000918, 0x02000824, 0x02000924};
+    n = DATA(four_, 18); CHECK(n == 1 && r.site[0].side == 14 && r.site[0].key == 0x02000800, "four planes of a view: %d places", n);
+    four_[24]++; CHECK(!DATA(four_, 18), "four things that do not lie side by side were taken for planes");
     if (!bad) printf("ok: sprites that a game leaves out beside the screen are found\n");
     return bad;
 }

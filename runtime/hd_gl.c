@@ -660,6 +660,22 @@ static int foggy(const Mesh *m, const u8 *regs, u32 rear) {
     return any && dense;
 }
 
+/* A room seen through a door has a viewport of its own, in whole pixels, and a projection made for just that piece of the screen, which was not whole ones: a narrow piece at the
+ * screen's edge would have the room, which goes on beside it, larger than it is by as much. Where the piece lies is told by its projection and the one of the picture. v: x, y, w, h */
+static void exactly(const float *M, const float *Q, float v[4]) {
+    if (M == Q || fabsf(M[11]) < 1e-6f || fabsf(Q[11]) < 1e-6f) return;
+    float o[4];
+    for (int k = 0; k < 2; k++) {
+        const int d = k * 5, c = 8 + k; const float half = k ? 96 : 128;
+        if (fabsf(Q[d]) < 1e-6f) return;
+        float e[2]; for (int i = 0; i < 2; i++) { const float r = ((i ? 1.f : -1.f) - Q[c] / Q[11]) * Q[11] / Q[d]; e[i] = half + (k ? -half : half) * (M[d] / M[11] * r + M[c] / M[11]); }
+        if (k) { const float t = e[0]; e[0] = e[1]; e[1] = t; }
+        if (!(fabsf(e[0] - v[k]) < 2.5f && fabsf(e[1] - v[k] - v[2 + k]) < 2.5f && e[1] - e[0] > .5f)) return;
+        o[k] = e[0]; o[2 + k] = e[1] - e[0];
+    }
+    memcpy(v, o, sizeof o);
+}
+
 static void blit(GLuint from, GLuint to, int w, int h, GLbitfield what) {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, from); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
     glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, what, GL_NEAREST);
@@ -878,8 +894,8 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
         if (once) { const int now = !first && !late; put_3(scene, U_CON, 1.0f / (float)w, 1.0f / (float)h, now && soft); put_2(scene, U_PX, now && edges ? .5f / (ext3 * 2) : 0, now && edges ? .5f / 192 : 0); }
         /* the viewport on the wider picture */
         float x1 = (float)(q->viewport & 255), y1 = (float)(q->viewport >> 8 & 255), vw = (float)(q->viewport >> 16 & 255) - x1 + 1, vh = (float)(q->viewport >> 24) - y1 + 1;
-        put_4(scene, U_VP, vw / 2 / ext3, vh / 192, (x1 + vw / 2 - 128) / ext3, (y1 * 2 + vh) / 192 - 1);
         int part_view = vw < 255 || vh < 191;
+        { float in[4] = {x1, y1, vw, vh}; if (part_view) exactly(m.proj[m.main_proj], m.proj[q->proj], in); put_4(scene, U_VP, in[2] / 2 / ext3, in[3] / 192, (in[0] + in[2] / 2 - 128) / ext3, (in[1] * 2 + in[3]) / 192 - 1); }
         if (part_view) {            /* one that ends at the screen's side (a room seen through a door that goes on there) goes on to the display's */
             const int from = x1 < 1 ? 0 : (int)((x1 - 128 + ext3) / ext3 / 2 * (float)tw), to = x1 + vw > 255 ? tw : (int)((x1 + vw - 128 + ext3) / ext3 / 2 * (float)tw);
             glEnable(GL_SCISSOR_TEST); glScissor(from, (int)(y1 / 192 * (float)th), to - from, (int)(vh / 192 * (float)th));

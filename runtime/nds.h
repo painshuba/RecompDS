@@ -106,6 +106,7 @@ void nds_run_frame(Nds *s);             /* lines 0 to 262 */
 void nds_run_to(Nds *s, u32 line);      /* on from where it stands, until `line` is next (0 to 262); at least one */
 void nds_remap(Nds *s);
 u32 aspect_seen(Nds *s, u32 v, int reach, int range);       /* aspect.c: the ARM9 divides by v. It may be how wide a game's camera sees, which is made wide where the game keeps it */
+void aspect_planes(Nds *s, int reach, int range);
 extern int aspect_log;
 void nds_lid(Nds *s, int closed);
 void nds_request_irq(Nds *s, int cpu, u32 bits);

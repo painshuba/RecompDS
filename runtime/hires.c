@@ -339,6 +339,7 @@ void hires_frame(Nds *s, int drawn) {
     if (s->arm9.beside && s->arm9.rows > 24 * 40) h->filled = next;
     s->arm9.rows = 0;
     range_step(s, h);
+    aspect_planes(s, hires_reach(h), hires_range(h));
     h->spare = h->hd_want && atomic_load(&h->hd) > 0 && !hires_whole && !h->all; h->all = 0;
     h->cur = s->skip_next || (h->rd_frame && n->frame == h->rd_frame) ? 0 : n;
     if (h->cur) n->frame = 0;
