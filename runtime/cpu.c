@@ -698,12 +698,12 @@ int dsr_interp_exit(Cpu *c, u32 pc) {
 
 /* Run for `cycles` cycles (or until stopped). Returns the cycles run. */
 s32 dsr_run(Cpu *c, s32 cycles) {
-    c->budget += cycles;
+    c->budget += cycles; c->given += (u32)cycles;
     s32 start = c->budget;
     while (c->budget > 0 && !c->stop) {
         if (c->halted) {
             if (c->irq_wake && c->irq_wake(c)) c->halted = 0;
-            else { c->budget = 0; break; }
+            else { c->idle += (u32)c->budget; c->budget = 0; break; }
         }
         if (irq_pending(c)) enter_irq(c);
         u32 pc = c->r[15];

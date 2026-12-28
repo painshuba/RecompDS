@@ -93,9 +93,9 @@ static int marked(const Cpu *c, u32 key) {
 static u32 beside(Cpu *c, u32 key, u32 w, u32 a, u32 *b, int sum) {
     if (marked(c, key)) for (u32 i = 0; i < c->nsites; i++) {
         const WideSite *s = &c->sites[i];
-        if (s->key != key || s->w != w || s->side == 4 || s->side == 6 || (sum && s->side > 1)) continue;
-        if (s->side == 5) return c->beside ? a + (u32)s->shift : a;
-        if (s->side == 3) return a - (u32)((s64)(s32)a * (s32)c->beside >> s->shift);
+        if (s->key != key || s->w != w || s->side == 4 || s->side >= 6 || (sum && s->side > 1)) continue;
+        if (s->side == 5) return a + (u32)s->shift * c->steps;
+        if (s->side == 3) return a - (u32)((s64)(s32)a * (s32)c->reach >> s->shift);
         u32 by = c->beside << s->shift;
         if (s->side == 2) *b += by * 2;
         return s->side > 0 ? a + by : a - by;
@@ -105,14 +105,23 @@ static u32 beside(Cpu *c, u32 key, u32 w, u32 a, u32 *b, int sum) {
 
 /* what a number that says how far a loop goes is more in a wide picture */
 static u32 further(const Cpu *c, u32 key, u32 w) {
-    if (c->beside && marked(c, key)) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side == 4 && c->sites[i].key == key && c->sites[i].w == w) return (u32)c->sites[i].shift;
+    if (c->steps && marked(c, key)) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side == 4 && c->sites[i].key == key && c->sites[i].w == w) return (u32)c->sites[i].shift * c->steps;
     return 0;
 }
 
 /* one side of a box about the camera, taken from its place or added to it: longer in a wide picture */
 static u32 limit(const Cpu *c, u32 key, u32 w, u32 b) {
-    if (c->beside && marked(c, key)) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side == 6 && c->sites[i].key == key && c->sites[i].w == w) return b + (u32)((s64)(s32)b * (s32)c->beside >> c->sites[i].shift);
+    if (c->reach && marked(c, key)) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side == 6 && c->sites[i].key == key && c->sites[i].w == w) return b + (u32)((s64)(s32)b * (s32)c->reach >> c->sites[i].shift);
     return b;
+}
+
+/* a corner of the screen that is handed over at a call to be taken back into the world */
+static void corner(Cpu *c, u32 key, u32 w) {
+    if (c->out_x && marked(c, key)) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side == 7 && c->sites[i].key == key && c->sites[i].w == w) {
+        const int is = c->sites[i].shift; u32 *r = &c->r[is >> 2];
+        r[0] += is & 1 ? c->out_x : 0u - c->out_x; r[1] += is & 2 ? c->out_y : 0u - c->out_y;
+        return;
+    }
 }
 
 /* ---- ARM -------------------------------------------------------------------------------- */
@@ -397,7 +406,7 @@ static void arm_step(Cpu *c, u32 pc, u32 w, Step *st) {
                        (int)((w >> 21) & 1), (int)((w >> 20) & 1), pc + 12, 1);
         break;
     case A_B:
-        if (w & (1u << 24)) { R[14] = pc + 4; st->call = 1; }
+        if (w & (1u << 24)) { if (cc == 14) corner(c, pc, w); R[14] = pc + 4; st->call = 1; }
         st->next = pc + 8 + (u32)(sx(w & 0xFFFFFF, 24) * 4);
         break;
     case A_SWI: {
@@ -588,6 +597,7 @@ static void thumb_step(Cpu *c, u32 pc, u32 hw, Step *st) {
         u32 o = (hw >> 11) & 3;
         if (o == 0) { st->next = pcv + (u32)(sx(hw & 0x7FF, 11) * 2); return; }     /* format 18: B */
         if (o == 2) {                       /* BL/BLX prefix */
+            corner(c, pc | 1, hw);
             u32 hi = (u32)sx(hw & 0x7FF, 11) << 12, nx;
             if (fetch16(c, pc + 2, &nx) && ((nx >> 11) == 0x1F || (nx >> 11) == 0x1D) &&
                 !(c->arch < 5 && (nx >> 11) == 0x1D)) {

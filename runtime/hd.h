@@ -67,6 +67,7 @@ typedef struct {
     int shading;                /* contact shading and a light edge */
     int shadows;                /* cast by a sun */
     int round;                  /* curved models */
+    int range;                  /* Load range: how much of the world a game is asked for: -1 what a DS's is, 0 what the picture shows and a little more, 1 far beyond that, 2 as far as goes */
     int wide;                   /* the picture fills a screen wider than the DS's: with 3D, or where there is none a soft copy of itself */
     int hud;                    /* there, counters and the like go from the DS's edges to the display's (the upper screen) */
     /* what a game's profile sets (hd_profile) */

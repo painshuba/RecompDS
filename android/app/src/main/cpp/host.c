@@ -202,7 +202,7 @@ static atomic_int opt_scale = 1, opt_smooth, opt_soften;
 static _Atomic(Hires *) hires;
 static atomic_int hires_on, pic_ms10, pic_fps10;
 static atomic_int opt_remaster, opt_fit;            /* the remastered picture is wanted; a screen's space may be wider than its picture, which then goes in the middle */
-static HdSettings opt_hd = {.scale = 2, .textures = HD_TEX_PAINTED, .shading = 1, .shadows = 1, .round = 1, .wide = 1, .hud = 1};      /* frame_mu */
+static HdSettings opt_hd = {.scale = 2, .textures = HD_TEX_PAINTED, .shading = 1, .shadows = 1, .round = 1, .wide = 1, .range = 1, .hud = 1};      /* frame_mu */
 static atomic_int present_tid;
 static int want_remaster(void) { Hires *h = atomic_load(&hires); return atomic_load(&opt_remaster) && h && hires_remastered(h) >= 0; }
 static int want_hires(void) { return (want_remaster() || atomic_load(&opt_scale) > 1 || atomic_load(&opt_smooth) || atomic_load(&opt_soften)) && atomic_load(&hires); }
@@ -1064,11 +1064,11 @@ FN(void, picture)(JNIEnv *e, jclass k, jint scale, jint smooth, jboolean soften,
     pthread_mutex_lock(&frame_mu); frame_no++; pthread_cond_signal(&frame_cv); pthread_mutex_unlock(&frame_mu);
 }
 /* The remastered picture: detail 1 to 4 (0.7, 1, 1.5, 2 times the display's resolution); textures 0 original, 1 smooth, 2 painted; what: 1 contact shading,
- * 2 shadows, 4 rounder models, 8 a wider view, 16 rounded text and sprites, 32 a HUD at the edges of the wider view. The game's code brings its profile; dark (percent, below 0: the profile's) and sun ("right,up,towards", or empty) change it. */
+ * 2 shadows, 4 rounder models, 8 a wider view, 16 rounded text and sprites, 32 a HUD at the edges of the wider view, 64 times 0 to 2 the Load range. The game's code brings its profile; dark (percent, below 0: the profile's) and sun ("right,up,towards", or empty) change it. */
 FN(void, remaster)(JNIEnv *e, jclass k, jboolean on, jint detail, jint textures, jint what, jint dark, jstring jsun, jstring jcode) {
     char code[8], sun[64]; float v[3];
     copy(e, jcode, code, sizeof code); copy(e, jsun, sun, sizeof sun);
-    HdSettings s = {.scale = detail < 1 ? 1 : detail > 4 ? 4 : detail, .textures = textures < 0 || textures > 2 ? 2 : textures, .shading = what & 1, .shadows = what >> 1 & 1, .round = what >> 2 & 1, .wide = what >> 3 & 1, .smooth2d = what >> 4 & 1, .hud = what >> 5 & 1};
+    HdSettings s = {.scale = detail < 1 ? 1 : detail > 4 ? 4 : detail, .textures = textures < 0 || textures > 2 ? 2 : textures, .shading = what & 1, .shadows = what >> 1 & 1, .round = what >> 2 & 1, .wide = what >> 3 & 1, .smooth2d = what >> 4 & 1, .hud = what >> 5 & 1, .range = (what >> 6 & 3) > 2 ? 2 : what >> 6 & 3};
     hd_profile(code, &s);
     if (dark >= 0) s.strength = (float)(dark > 100 ? 100 : dark) / 100.0f;
     if (sscanf(sun, "%f,%f,%f", &v[0], &v[1], &v[2]) == 3 && v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > 1e-4f && fabsf(v[0]) + fabsf(v[1]) + fabsf(v[2]) < 1e4f) memcpy(s.sun, v, sizeof v);

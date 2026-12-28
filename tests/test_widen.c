@@ -54,6 +54,11 @@ int main(void) {
     u32 glass[] = {0xEB000100, 0xE59F1020, 0xE59420BC, 0xE5D11000, 0xE3510000, 0x11A02082, 0xE1500002, 0xDA000001, 0xE3A00000, 0xE12FFF1E, 0xE3A00001, 0xE12FFF1E};
     r = look(glass, 12); CHECK(r.nsite == 1 && r.site[0].key == 0x02000018 && r.site[0].side == 3 && r.site[0].shift == 7, "a distance that a glass doubles: %d places", r.nsite);
     glass[5] = 0xE1A02082; r = look(glass, 12); CHECK(!r.nsite, "a distance that is always doubled was changed");
+    /* the screen's four corners, each handed to one routine that takes it back into the world: r0, r1; the 0 of y is copied from x once */
+    u32 seen_[] = {0xE92D4010, 0xE3A00000, 0xE1A01000, 0xEB000040, 0xE3A000FF, 0xE3A01000, 0xEB00003D, 0xE3A00000, 0xE3A010BF, 0xEB00003A, 0xE3A000FF, 0xE3A010BF, 0xEB000037, 0xE8BD8010};
+    r = look(seen_, 14); int all = r.nsite == 4; for (int k = 0; k < r.nsite; k++) all &= r.site[k].side == 7 && r.site[k].shift == k && r.site[k].key == 0x0200000Cu + 12 * (u32)k;
+    CHECK(all, "the screen's corners: %d places", r.nsite);
+    seen_[12] = 0xEB000038; r = look(seen_, 14); CHECK(!r.nsite, "corners handed to different routines were moved");
     if (!bad) printf("ok: sprites that a game leaves out beside the screen are found\n");
     return bad;
 }

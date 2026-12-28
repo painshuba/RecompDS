@@ -101,6 +101,7 @@ final class Settings {
         onOff("hdRound", true, true, "Rounder models", "");
         onOff("hdSoften", false, true, "Round off text and sprites", "");
         onOff("hdWide", true, true, "Widescreen", "Shows more of the game at the sides: its 3D, and levels, skies and patterns drawn in 2D. A video or a menu with nothing beside it keeps its shape, with plain sides. Not with “Whole pixels only”.");
+        list("hdRange", "1", true, "Load range", "How far out trees, houses and people are there. Farther means fewer of them that come up as you walk; it is held back by itself where a game would get slower.", "0", "Normal", "1", "Far", "2", "Farthest");
         onOff("hdHud", true, true, "HUD at the screen's edges", "In widescreen, counters, timers and the like near the old corners go out to the display's own. A touch hits them where they are seen.");
 
         section("Sound");

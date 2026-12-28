@@ -3,7 +3,7 @@
  *   run N | keys abxylrseUDWE or - | press KEYS [frames] | touch X Y | finger X Y (as the app does it: X may lie beside the DS's screen, and pieces of the HUD are hit where they are seen) | up | tap X Y | mash N | store FILE | load FILE
  *   ds FILE            both screens as the DS has them, PNG; under a remastered picture only with `set whole 1` before the last frame
  *   hd FILE [screen]   the remastered one of the screen with the 3D
- *   set NAME VALUE     w h scale percent tex shading shadows round wide hud soft smooth remaster size phase (microseconds from a frame to its picture)
+ *   set NAME VALUE     range (-1 to 2) w h scale percent tex shading shadows round wide hud soft smooth remaster size phase (microseconds from a frame to its picture)
  *   clock TIME         the machine's clock: YYYY-MM-DDTHH:MM:SS
  *   moves N, regs N E  N frames: how the 2D layers, windows and sprites are placed in each, of both engines or in full of engine E
  *   seq N PREFIX K [screen]  N frames, every K-th picture kept as PREFIX000.png...; K 0: none
@@ -15,6 +15,7 @@
  *                      apart; the eight worst places, five pictures each, as PREFIX_k.png (PREFIX -: none); and what changes at once and stays, PREFIX_oncek.png. For a walk, best with `set smooth 60`
  *   edges N PREFIX [P] N frames: 3D shapes that come or go at once anywhere in the picture, far away too, and shadows that come late, with P pixels of 640 x 360 or
  *                      more (60); the worst three of each kept as PREFIX_born0.png... (tools/edges.h)
+ *   places             what all the `edges` before found, by its place: pictures | come: left right upper-corners lower-corners top inside | gone | shade | sprites: come left right, gone left right
  *   look FILE          both screens in one picture
  *   hud                the pieces of the upper screen that may be a HUD, and where each goes
  *   hudlog N           N frames: when one of them changes its place
@@ -565,7 +566,7 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "hd %499s", a) == 1) { x = -1; sscanf(l, "hd %*s %d", &x); for (y = 0; y < 3; y++) { step(); draw(due); } hd(a, x); }
         else if (sscanf(l, "set %499s %d", a, &x) == 2) {
 #define S(name, where) if (!strcmp(a, name)) where = x;
-            S("w", o.view[0][0]) S("h", o.view[0][1]) S("w1", o.view[1][0]) S("h1", o.view[1][1]) S("scale", o.hd.scale) S("percent", o.hd.percent) S("tex", o.hd.textures) S("shading", o.hd.shading) S("shadows", o.hd.shadows) S("round", o.hd.round) S("wide", o.hd.wide) S("hud", o.hd.hud) S("soft", o.hd.smooth2d) S("smooth", o.smooth) S("remaster", o.remaster) S("size", o.scale) S("phase", phase) S("whole", hires_whole) S("alog", aspect_log)
+            S("w", o.view[0][0]) S("h", o.view[0][1]) S("w1", o.view[1][0]) S("h1", o.view[1][1]) S("scale", o.hd.scale) S("percent", o.hd.percent) S("tex", o.hd.textures) S("shading", o.hd.shading) S("shadows", o.hd.shadows) S("round", o.hd.round) S("wide", o.hd.wide) S("hud", o.hd.hud) S("range", o.hd.range) S("soft", o.hd.smooth2d) S("smooth", o.smooth) S("remaster", o.remaster) S("size", o.scale) S("phase", phase) S("whole", hires_whole) S("alog", aspect_log)
             { extern float gl_noise; if (!strcmp(a, "noise")) gl_noise = (float)x / 1000; }
         }
         else if (sscanf(l, "seq %d %499s %d", &x, b, &y) == 3) { int k = -1; sscanf(l, "seq %*d %*s %*d %d", &k); for (int i = 0; i < x; i++) { step(); draw(due); if (y && i % y == 0) { snprintf(a, sizeof a, "%s%03d.png", b, i); hd(a, k); } } }
@@ -583,6 +584,9 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "steady %d %499s", &x, b) == 2) steady(x, b);
         else if (sscanf(l, "audit %d %499s", &x, b) == 2) audit(x, b);
         else if (sscanf(l, "edges %d %499s", &x, b) == 2) { y = 60; sscanf(l, "edges %*d %*s %d", &y); edges(x, b, y); }
+        else if (!strncmp(l, "places", 6)) {                /* what all the `edges` before found, by its place in the picture */
+            printf("places %s: %d", argv[1], sum_pics); for (int e = 0; e < E_N; e++) { printf(" |"); for (x = 0; x < P_N; x++) printf(" %d", sum_place[e][x]); } printf(" | %d %d %d %d\n", sum_row[0][0], sum_row[0][1], sum_row[1][0], sum_row[1][1]);
+        }
         else if (sscanf(l, "look %499s", a) == 1) {             /* both screens in one picture, the upper one left; "look FILE" advances nothing */
             static u32 two[2 * 1024 * 1024]; const int w = o.view[0][0], w1 = o.view[1][0], hh = o.view[0][1] > o.view[1][1] ? o.view[0][1] : o.view[1][1]; draw(due); memset(two, 0, sizeof two);
             if ((w + w1 + 4) * hh <= 2 * 1024 * 1024) { for (int k = 0; k < 2; k++) if (paint(k)) for (int j = 0; j < o.view[k][1]; j++) memcpy(two + j * (w + w1 + 4) + (k ? w + 4 : 0), px + j * o.view[k][0], (size_t)o.view[k][0] * 4); png_write(a, two, (u32)(w + w1 + 4), (u32)hh); }
@@ -684,10 +688,10 @@ int main(int argc, char **argv) {
             for (u32 i = 0; i < m->nrun; i++) { const MeshRun *q = &m->run[i]; const float *p = m->v[m->idx[q->first]].p; printf("  %u: mode %u alpha %u id %u attr %x%s%s floor %d flat %d seam %d tex %s %ux%u holes %d cut %d white %d, %u triangles at %.2f %.2f %.2f\n", i, q->attr >> 4 & 3, q->attr >> 16 & 31, q->attr >> 24 & 63, q->attr & 0xFFFF, q->late ? " late" : "", q->hidden ? " hidden" : "", q->floor, q->flat, q->seam, q->tex ? "yes" : "no", q->tex ? q->tex->w : 0, q->tex ? q->tex->h : 0, q->tex ? q->tex->holes : 0, q->tex ? q->tex->cutout : 0, q->tex ? q->tex->white : 0, q->count / 3, p[0], p[1], p[2]); }
         }
         else if (sscanf(l, "time %d", &x) == 1) {
-            double m = 0, d = 0;
+            double m = 0, d = 0; const u32 idle = s->arm9.idle, given = s->arm9.given;
             for (int i = 0; i < x; i++) { double p = ms(); step(); double q = ms(); draw(due); double r = ms(); m += q - p; d += r - q; }
             int fps, pct; hires_info(h, &fps, &pct);
-            printf("a frame of the machine %.2f ms, a picture %.2f ms; the game's 3D %d a second, %d%% followed\n", m / x, d / x, fps, pct);
+            printf("a frame of the machine %.2f ms, a picture %.2f ms; the game's 3D %d a second, %d%% followed; the game waits %.1f%% of its time, Load range %d\n", m / x, d / x, fps, pct, (s->arm9.idle - idle) * 100.0 / (s->arm9.given - given), hires_range(h));
         }
         else if (sscanf(l, "even %d", &x) == 1) {          /* N frames: the processor's time of this thread for the machine and for the picture, whose worst frames say how even it is, and what those had to make */
             extern u32 hd_tex_made; static float m[20000], d[20000]; double ma = 0, da = 0; if (x > 20000) x = 20000;

@@ -100,6 +100,7 @@ game's menu (or on a button of your choice), where it changes over at once for t
 - **Round off text and sprites.**
 - **Sun shadows**, **contact shading**, **rounder models**, and **widescreen**, a switch each. For wide screen on the large display in a game with its 3D on the
   bottom screen, such as Animal Crossing, swap the screens.
+- **Load range** (Normal, Far, Farthest): how far out a game's trees, houses and people are there. One setting for all games and for every way of leaving things out that is known; each game may have its own. It is held back by itself where a game would get slower.
 - **HUD at the screen's edges**, for widescreen: counters, timers and the like near the corners of the DS's upper screen go out to the display's own. What is in the middle, wide or
   part of the scene stays, and so does the lower screen, which is touched.
 
@@ -111,7 +112,7 @@ game itself: keep it to yourself.
 
 What to expect: the sun's direction is a guess for games without a profile, and their own blob shadows stay. The sky, a camera's cut and whether a place is indoors (a roof, or walls all round, even when the room is cut open towards you) are told from the scene itself, in any game; indoors there is no sun. What stands still keeps its shadow while the game leaves it out off screen; the shadow of something the game sends for the first time comes in softly. At the sides is what the game really has there: more of its 3D, and of the maps
 its 2D layers are windows on (levels, skies, patterns), as the DS would show them if it were wider. A window that wipes one scene over another, or a circle that closes, goes on at the sides as it does on the screen. Where a game itself checks whether a sprite or an enemy is off screen, the compiler finds that check and widens it (`aot/widen.c`). When a game asks the DS whether a model is in view, the answer is that of the wide
-picture, so models are there up to the edge. A game that works that out by itself does so with how wide its camera sees; that number is found when the game makes its projection from it, and widened for all but the projection (`runtime/aspect.c`). One that keeps no such number may still leave some out. A logo, a dialogue or a menu page is told from what goes on, and not
+picture, so models are there up to the edge. A game that works that out by itself does so with how wide its camera sees; that number is found when the game makes its projection from it, and widened for all but the projection (`runtime/aspect.c`). One that takes the screen's four corners back to its ground and draws what stands on the squares between them is handed corners further out (`aot/widen.c`). One that keeps no such number may still leave some out. A logo, a dialogue or a menu page is told from what goes on, and not
 repeated. Where there is nothing to show at the sides, as in a video, they are plain: the picture's own colours at its edge where they are even, else black. The picture is never stretched. Games that show 3D on both screens in turn get no frames in between. Where the graphics chip has no OpenGL ES 3, 3D is drawn as the DS does.
 
 ### With Remaster off

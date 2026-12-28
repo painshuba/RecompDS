@@ -100,9 +100,10 @@ static void view_sides(Nds *s, u32 want) {
         for (u32 d = 0; d < 0x200 && !cams[i].planes; d += 4) for (u32 k = 0; k < 2; k++) if (A + d + 48 < 0x02400000u && open_planes(s, (A + d) | k, want)) { cams[i].planes = (A + d) | k; break; }
     }
 }
-/* the divider got v to divide by; reach: half of how wide the picture is, in DS pixels. What it is to divide by */
-u32 aspect_seen(Nds *s, u32 v, int reach) {
-    const u32 own = narrow(v), want = own + (reach <= 130 ? 0 : reach <= 177 ? WIDE : WIDER);
+/* the divider got v to divide by; reach: half of how wide the picture is, in DS pixels. What it is to divide by.
+ * range: Load range. Only with -1 does it matter: what a camera sees decides in some games who moves, too (Zelda's villagers), so it is asked for no more than the picture needs */
+u32 aspect_seen(Nds *s, u32 v, int reach, int range) {
+    const u32 own = narrow(v), want = own + (reach <= 130 || range < 0 ? 0 : reach <= 177 ? WIDE : WIDER);
     if (!own) return v;
     /* who divides: the call that led here and the one before it */
     u32 call = s->arm9.r[14];

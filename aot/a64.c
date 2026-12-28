@@ -345,11 +345,25 @@ static void logic_flags(T *t, int r, int sc, int x64) {
     }
 }
 
-/* w16, which is Cpu.beside, becomes v, or stays nothing. No flag of the host's is touched */
-static void more(T *t, u32 v) {
+/* w16: so many squares more, or their size, as often as Cpu.steps says. No flag of the host's is touched */
+static void steps(T *t, u32 v) {
+    ldrw(t, 16, 19, OFF(steps));
     konst(t, 17, v);
-    e(t, 0x34000000u | 2u << 5 | 16u);         /* cbz w16, past the next one */
-    rrr(t, 0x2A000000u, 16, ZR, 17);            /* mov w16, w17 */
+    rrr(t, 0x1B007C00u, 16, 16, 17);            /* mul w16, w16, w17 */
+}
+/* a corner of the screen that is handed over here to be taken back into the world lies further out */
+static void corner(T *t) {
+    for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].side == 7) {
+        const int is = t->r->site[i].shift; u32 w = 0;
+        if (t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + ((t->now & ~1u) - t->s->addr), t->now & 1 ? 2 : 4);
+        if (w != t->r->site[i].w) continue;
+        for (int k = 0; k < 2; k++) {
+            const int r = (is >> 2) + k, a = get(t, r);
+            ldrw(t, 16, 19, k ? OFF(out_y) : OFF(out_x));
+            rrr(t, is >> k & 1 ? 0x0B000000u : 0x4B000000u, def(t, r), a, 16);
+        }
+        return;
+    }
 }
 
 /* op: the ARM data-processing opcode; rd: a guest register, or -1 to leave the result in w0 (a write to the PC) */
@@ -358,8 +372,7 @@ static void alu(T *t, u32 op, int rd, int a, Op2 o, int s, int sc) {
         u16 w; memcpy(&w, t->s->data + ((t->now & ~1u) - t->s->addr), 2);
         if (w != t->r->site[i].w || !(w >> 11 == 4 || (w & 0xFA00) == 0x1800)) continue;
         t->inner = 1; alu(t, op, rd, a, o, s, sc); t->inner = 0;
-        ldrw(t, 16, 19, OFF(beside));
-        more(t, (u32)t->r->site[i].shift);
+        steps(t, (u32)t->r->site[i].shift);
         a = get(t, rd);
         rrr(t, 0x0B000000u, def(t, rd), a, 16);
         return;
@@ -373,7 +386,7 @@ static void alu(T *t, u32 op, int rd, int a, Op2 o, int s, int sc) {
         u32 w = 0; if (t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + ((t->now & ~1u) - t->s->addr), t->now & 1 ? 2 : 4);
         if (w != t->r->site[i].w || ((t->now & 1) && w >> 11 != 3)) continue;
         const int b = op2_reg(t, o, 12);
-        ldrw(t, 16, 19, OFF(beside));
+        ldrw(t, 16, 19, OFF(reach));
         rrr(t, 0x9B207C00, 16, b, 16);                                  /* smull x16, b, w16 */
         e(t, 0x9340FC00u | (u32)t->r->site[i].shift << 16 | 16u << 5 | 16u);     /* asr x16, x16, #shift */
         rrr(t, 0x0B000000u, 12, b, 16);
@@ -385,9 +398,10 @@ static void alu(T *t, u32 op, int rd, int a, Op2 o, int s, int sc) {
         if (t->r->nsite && t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + ((t->now & ~1u) - t->s->addr), t->now & 1 ? 2 : 4);
         for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].w == w) {
             if (t->r->site[i].side == 4 || t->r->site[i].side == 6) continue;
-            ldrw(t, 16, 19, OFF(beside));
+            if (t->r->site[i].side == 7) continue;
+            ldrw(t, 16, 19, t->r->site[i].side == 3 ? OFF(reach) : OFF(beside));
             if (t->r->site[i].side == 5) {
-                more(t, (u32)t->r->site[i].shift);
+                steps(t, (u32)t->r->site[i].shift);
                 rrr(t, 0x0B000000u, 16, a, 16);
                 a = 16;
                 break;
@@ -754,6 +768,7 @@ static int arm_insn(T *t, u32 pc, const Ins *in) {
         return 0;
     }
     int leaves = in->flow != FLOW_SEQ;
+    if (cc == 14 && in->flow == FLOW_CALL) { t->now = pc; corner(t); }
     if (cc == 14) {
         if (k == K_B) {
             if (in->flow == FLOW_CALL) { konst(t, def(t, 14), pc + 4); call_to(t, in->target, 0); }
@@ -938,6 +953,7 @@ static int thumb_insn(T *t, u32 pc, const Ins *in) {
     default:
         if (in->flow == FLOW_JUMP) { write_back(t); branch(t, in->target, 1); return 0; }
         if (in->pair) {
+            corner(t);
             konst(t, def(t, 14), (pc + 4) | 1);
             if (in->target_t) call_to(t, in->target, 1); else { set_t(t, 0); leave_to(t, in->target); }
             return 0;
