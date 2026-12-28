@@ -61,6 +61,7 @@ typedef struct {
     int turns;                  /* the 3D is on one screen and the other in turn, frame by frame, and the other shows a small copy of its last one */
     u32 mid;                    /* 0, or which 2D between two steps of the game this is, for the same frame */
     const u16 (*taken)[SCREEN_W];               /* the DS's picture as the game took a copy of it, on lines with HdLine.taken */
+    int split;                  /* a page slides from one screen to the other, and 3D the other way: this screen has a part of each */
 } HdSnap;
 
 /* hd_tex.c */

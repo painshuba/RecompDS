@@ -920,6 +920,7 @@ static void hud_row(const HdHud *U, int y, int out, HdRec rec[256], HdRec beside
         const int x = k ? 256 - HUD_WIDE + i + out : i - out;
         if (!p->pos3d || x < -SIDE || x >= 256 + SIDE) continue;
         HdRec *t = x < 0 ? &beside[SIDE + x] : x > 255 ? &beside[SIDE + x - 256] : &rec[x];
+        if (t->pos3d && t->id1 < 4 && U->over[y] >> t->id1 & 1) continue;         /* a box that has opened over it */
         const u8 solid = t->fl & HD_SOLID3D;
         if (p->pos3d > 1) *t = *p, t->pos3d = 3;
         else *t = (HdRec){p->c1, t->c1, p->id1, t->id1, (u8)(t->pos3d ? 3 : 1), p->fl};
@@ -1176,7 +1177,7 @@ void hdgl_textures(HdTex *const *list, u32 n, const HdSettings *S, int pictures)
 /* ---- a screen, 2D and 3D together ---- */
 static struct { GLuint t, f; int w, h, there, e; u32 layer, at, mid, made; float stretch, ex; int soft2, three, copy, had; HdRec beside[192][2 * SIDE]; } pic[2];
 float hdgl_across(int i) { return pic[i & 1].ex > 128 ? 1 + (pic[i & 1].ex / 128 - 1) * pic[i & 1].stretch : 1; }
-static int hud_out[2];
+static int hud_out[2], scene_wide = 1;          /* scene_wide: the 3D had something at its sides when it was last alone on a screen */
 int hdgl_hud_out(int i) { return hud_out[i & 1]; }
 u32 hdgl_made(int i) { return pic[i & 1].made; }
 HdPicture hdgl_picture(int i) { return (HdPicture){pic[i & 1].t, pic[i & 1].w, pic[i & 1].h}; }
@@ -1200,7 +1201,7 @@ static void keep(const HdSnap *n, int e, int screen, float ex, int pw, int ph, G
 }
 int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) {
     int is3d, e = engine_of(n, screen, &is3d), any = 0, bad = 0;
-    for (int y = 0; y < 192; y++) any |= n->line[0][y].is3d && n->line[0][y].screen == screen;
+    for (int y = 0; y < 192; y++) any |= n->line[e][y].is3d && n->line[e][y].screen == screen;
     GLuint t3 = any && n->has3d ? t_three : 0;
     float ex = width_of(S, w, h), k = (float)w / (ex * 2) < (float)h / 192 ? (float)w / (ex * 2) : (float)h / 192;
     int pw = (int)(ex * 2 * k + .5f), ph = (int)(192 * k + .5f);
@@ -1218,9 +1219,15 @@ int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) 
     }
     if (ex <= 128) { if (pic[screen].ex > 128) memset(pic[screen].beside, 0, sizeof pic[screen].beside); pic[screen].stretch = 0; pic[screen].copy = 0; }
     else if (!pic[screen].there || pic[screen].at != n->frame || pic[screen].mid != n->mid || pic[screen].ex != ex) {
-        int three = sides(n, e, screen, is3d && t3, ex);
-        pic[screen].copy = kept.there && kept.w == pw && kept.h == ph && kept.ex == ex ? side_copy(n, e) : side_copy(0, e);
-        side_read(n, e, screen, three | was[screen].now << 1, pic[screen].beside);
+        if (n->split) {         /* for as long as it slides the scene goes on at its sides as it did, and the page has none; nothing is learnt from it */
+            for (int y = 0; y < 192; y++) for (int x = 0; x < 2 * SIDE; x++) pic[screen].beside[y][x] = (HdRec){0, 0, 5, 5, n->line[e][y].is3d && t3 && scene_wide ? 0 : 3, 0};
+            pic[screen].copy = 0;
+        } else {
+            int three = sides(n, e, screen, is3d && t3, ex);
+            pic[screen].copy = kept.there && kept.w == pw && kept.h == ph && kept.ex == ex ? side_copy(n, e) : side_copy(0, e);
+            side_read(n, e, screen, three | was[screen].now << 1, pic[screen].beside);
+            if (is3d && t3) scene_wide = hd_side_to[screen] < .5f;
+        }
         pic[screen].stretch = 0; pic[screen].at = n->frame; pic[screen].mid = n->mid;         /* the picture keeps its shape, always */
     }
     /* stretched, its edges are the display's already */

@@ -104,7 +104,7 @@ void hud_decide(HudPiece *p, int n, const HudScene *c) {
         int i = 0;
         while (i < n && p[i].x == same[i].x && p[i].y == same[i].y && p[i].w == same[i].w && p[i].h == same[i].h && p[i].kind == same[i].kind) i++;
         if (i == n) {
-            for (i = 0; i < n; i++) { p[i].to = same[i].to; seen[i].last = c->frame; seen[i].calm = (u16)(seen[i].calm + (c->moves && seen[i].calm < 999)); }
+            for (i = 0; i < n; i++) { p[i].to = same[i].to; p[i].group = same[i].group; seen[i].last = c->frame; seen[i].calm = (u16)(seen[i].calm + (c->moves && seen[i].calm < 999)); }
             at = c->frame;
             return;
         }
@@ -162,6 +162,7 @@ void hud_decide(HudPiece *p, int n, const HudScene *c) {
             others = to != 0;
         }
         for (int i = g; i < n; i++) if (ROOT(i) == g) {
+            p[i].group = (s16)g;
             if (to && (was[i] == GOES || (was[i] == NEW && others))) { p[i].to = (s8)to; was[i] = GOES; }
             else was[i] = STAYS;
             if (edge && !c->closed && (quiet || (c->world && old))) learn(known, p[i].kind);

@@ -65,6 +65,7 @@ typedef struct {
     /* for the remastered picture, instead of what lines[] is about */
     int bare;                       /* fb is without the 3D layer */
     int hd, turns, side;            /* turns: see HdSnap; side: the screen with the 3D */
+    int cut;                        /* from this line on the engines show on the other screen than above it; 0: they do not change, -1: more than once */
     HdRec rec[2][H][W]; HdLine line[2][H]; HdSide beside[2][H]; HdHud hud; u16 taken[H][W];
     HdTex *hdt[HPOLYS];             /* by the list's polygons */
 } Shot;
@@ -127,7 +128,7 @@ struct Hires {
     Gl *gl; int gpu;                /* 0: not tried, 1: works, -1: does not */
     GlVertex *gv; u32 cgv;
     struct { u32 geo; int n, gpu, textures; u16 disp3d; u8 regs[0x100]; u32 texver[TEXPG], palver[PALPG]; } have;
-    u32 last_frame, last_geo, last_mid[2]; float last_t; HiresOptions last_o; HiresImage last_img[2]; int fresh;
+    u32 last_frame, last_geo, last_mid[2]; float last_t; int last_cut; HiresOptions last_o; HiresImage last_img[2]; int fresh;
     atomic_int fps3d, pct;
     atomic_int wide;                /* half of how wide the remastered picture is, in DS pixels: over 128, what is beside the screen is noted */
     atomic_int wider;               /* bit by screen: which of them */
@@ -278,9 +279,12 @@ void hires_shown(Nds *s) {
         int scr = -1;
         if (c->hd) {
             int n3 = 0, *side = h->sides;       /* which screen had the 3D lately, 1 or 2 */
+            c->cut = 0;
+            for (int y = 1; y < H; y++) if (c->line[0][y].screen != c->line[0][y - 1].screen) c->cut = c->cut ? -1 : y;
             for (int y = 0; y < H; y++) if (c->line[0][y].is3d) { n3++; if (scr < 0) scr = c->line[0][y].screen; }
+            if (scr >= 0 && c->cut) scr = atomic_load(&h->wider) == 2;         /* on both: one scene does for them, the wider one */
             for (int i = 7; i; i--) side[i] = side[i - 1];
-            side[0] = c->geo && n3 > H / 2 ? 1 + c->line[0][H / 2].screen : 0;
+            side[0] = c->geo && n3 > H / 2 ? 1 + (c->cut ? scr : c->line[0][H / 2].screen) : 0;
             int turned = 0;             /* now and then a game takes a frame longer, and one screen has two of them: that is no end of it */
             for (int i = 0; i < 7; i++) turned += side[i] && side[i + 1] && side[i] != side[i + 1];
             c->turns = turned >= 3;
@@ -373,7 +377,7 @@ void hires_part_same(Hires *h, int e, int y, const u32 *px) {
     w->line[y] = c->line[e][y];
     if (c->line[e][y].unnoted) memcpy(w->fb + y * W, px, W * sizeof *px); else memcpy(w->rec[y], c->rec[e][y], sizeof w->rec[y]);
     if (hires_side(h, e, y)) w->beside[y] = c->beside[e][y];
-    if (c->hud.on[y] == e + 1) { w->hud.on[y] = c->hud.on[y]; memcpy(w->hud.px[y], c->hud.px[y], sizeof w->hud.px[y]); }
+    if (c->hud.on[y] == e + 1) { w->hud.on[y] = c->hud.on[y]; w->hud.over[y] = c->hud.over[y]; memcpy(w->hud.px[y], c->hud.px[y], sizeof w->hud.px[y]); }
     hires_parted(h);
 }
 void hires_parted(Hires *h) { h->mid_line->lines++; h->mid_line = 0; }
@@ -1374,6 +1378,76 @@ static HdSnap snap_of(Hires *h, const Shot *S, const Way *const mid[2], const Ge
     }
     return n;
 }
+/* ---- the engines change their screens in the middle of a picture ----
+ * A page that slides from one screen to the other is drawn so: above a line the engines show on one screen each, below it on the other, and that line moves, and what the page's engine draws
+ * with it. The two screens together are 384 lines of which the page takes 192, and its engine draws all of them in every step, first those at the bottom end: a step's lines a little
+ * further on, round and round, are the page a little further on. */
+typedef struct { int cut, above; u8 from[2][H]; int own[2]; } Wipe;      /* from: which line of the engine is shown on each; own: it is the step's own, not one on its way */
+typedef struct { HdRec rec[2][H][W]; HdLine line[2][H]; HdSide beside[2][H]; HdHud hud; } Page;
+static const void *wipe_row(const Shot *s, int e, int y) { return s->line[e][y].unnoted ? (const void *)(s->fb[s->line[e][y].screen] + y * W) : (const void *)s->rec[e][y]; }
+static int wipe_like(const Shot *a, const Shot *b, int e, int by) {     /* how many of 48 lines of a are in b, so much further down */
+    int c = 0;
+    for (int y = 0; y < H; y += 4) { const int z = (y + by + H) % H, u = a->line[e][y].unnoted; c += u == b->line[e][z].unnoted && !memcmp(wipe_row(a, e, y), wipe_row(b, e, z), W * (u ? sizeof(u32) : sizeof(HdRec))); }
+    return c;
+}
+/* Where the line is at the moment v. mu is held. 1: S is to be shown by w */
+static int wipe_at(Hires *h, const Shot *S, double v, int period, int smooth, Wipe *w) {
+    const Shot *N = 0; int first = 0, a = S->cut, b, by = 0;
+    if (!S->hd || S->cut < 0) { w->cut = -1; return S->hd && S->cut < 0; }
+    w->cut = a; w->above = S->line[0][0].screen; w->own[0] = w->own[1] = 1;
+    for (int e = 0; e < 2; e++) for (int y = 0; y < H; y++) w->from[e][y] = (u8)y;
+    for (u32 f = S->frame + 1; smooth && !N && f <= S->frame + 4; f++) {
+        const Shot *s = h->shot[f % NSHOT];
+        if (s->frame != f || !s->hd || s->cut < 0) break;
+        if (s->cut != a || s->line[0][0].screen != w->above) N = s;
+    }
+    if (!N) return a != 0;
+    b = N->cut;
+    if (!a && b) { if (N->line[0][0].screen != w->above) { a = 0; w->above ^= 1; } else a = H; }       /* it begins at the top, or at the bottom */
+    else if (a && !b) b = N->line[0][0].screen == w->above ? H : 0;
+    else if (!a || N->line[0][0].screen != w->above) return a != 0;
+    if (abs(b - a) >= 4 * MOVE_FAR) return S->cut != 0;
+    while (first < (period > 1 ? period : 1) - 1) { const Shot *s = h->shot[(S->frame - (u32)first - 1) % NSHOT]; if (s->frame != S->frame - (u32)first - 1 || !s->hd || s->cut != S->cut || s->line[0][0].screen != S->line[0][0].screen) break; first++; }
+    double from = (double)S->frame - first;
+    if (period && (double)N->frame - from > period) from = (double)N->frame - period;            /* it rested before */
+    const double t = (v - from) / ((double)N->frame - from);
+    by = (int)lrint((t < 0 ? 0 : t > 1 ? 1 : t) * (b - a));
+    if (!by) return S->cut != 0;
+    int goes[2];
+    for (int e = 0; e < 2; e++) {
+        const int stays = e ? 0 : S->line[0][H / 2].is3d;
+        goes[e] = !stays && wipe_like(S, N, e, b - a) >= 24;
+        if (!goes[e] && !stays && wipe_like(S, N, e, 0) < 24) { if (S->cut && N->cut) return 1; goes[e] = 1; }       /* it does something else; or the page was changed a little as it set out or came to rest */
+    }
+    if (!goes[0] && !goes[1]) return S->cut != 0;
+    w->cut = a + by;
+    for (int e = 0; e < 2; e++) if (goes[e]) { w->own[e] = 0; for (int y = 0; y < H; y++) w->from[e][y] = (u8)((y - by + H) % H); }
+    return 1;
+}
+/* n as one screen shows it: the lines it has of the other engine are put in the place of its own */
+static HdSnap wipe_screen(const Shot *S, const HdSnap *n, const Wipe *w, int screen, Page *P) {
+    HdSnap o = *n; u8 shows[H];
+    for (int y = 0; y < H; y++) shows[y] = (u8)(w->cut < 0 ? S->line[0][y].screen != screen : (y < w->cut ? w->above : !w->above) != screen);         /* the engine of each line */
+    const int e = shows[H / 2];
+    memset(P->hud.on, 0, sizeof P->hud.on); P->hud.goes = n->hud ? n->hud->goes : 0; if (n->hud) memcpy(P->hud.go, n->hud->go, sizeof P->hud.go);
+    for (int y = 0; y < H; y++) for (int k = 0; k < 2; k++) {
+        const int q = shows[y] ^ (k != 0), to = k ? !e : e, z = w->cut < 0 ? y : w->from[q][y], own = w->cut < 0 || w->own[q];       /* k 1: what the other screen shows */
+        const HdLine *l = own ? &n->line[q][z] : &S->line[q][z];
+        P->line[to][y] = *l; P->line[to][y].screen = (u8)(k ? !screen : screen);
+        if (k) continue;
+        P->beside[to][y] = own ? n->beside[q][z] : S->beside[q][z];
+        if (l->unnoted) {
+            const u32 *f = S->fb[S->line[q][z].screen] + z * W;
+            for (int x = 0; x < W; x++) P->rec[to][y][x] = (HdRec){(u16)((f[x] >> 19 & 31) | (f[x] >> 11 & 31) << 5 | (f[x] >> 3 & 31) << 10), 0, 5, 5, 3, 0};
+            P->line[to][y] = (HdLine){.screen = (u8)screen}; P->beside[to][y].on = 2;
+        } else memcpy(P->rec[to][y], own ? n->rec[q][z] : S->rec[q][z], sizeof P->rec[to][y]);
+        const HdHud *u = own ? n->hud : &S->hud;
+        if (u && u->on[z] == q + 1) { P->hud.on[y] = (u8)(to + 1); P->hud.over[y] = u->over[z]; memcpy(P->hud.px[y], u->px[z], sizeof P->hud.px[y]); }
+    }
+    for (int k = 0; k < 2; k++) { o.rec[k] = P->rec[k]; o.line[k] = P->line[k]; o.beside[k] = P->beside[k]; }
+    o.hud = &P->hud; o.split = 1; o.mid = n->mid * 31 + 2 + (u32)(w->cut + 1);
+    return o;
+}
 static int hd_layer(Hires *h, HdSnap *n, const HiresOptions *o, int screen, int ahead) {
     if (screen < 0 || o->view[screen][0] < 1 || o->view[screen][1] < 1) return 0;
     int drew = hdgl_layer(n, &o->hd, screen, o->view[screen][0], o->view[screen][1], ahead);
@@ -1394,20 +1468,23 @@ static int shape(Hires *h, const HiresOptions *o) {
     atomic_store(&h->wide, reach > 220 ? 220 : reach < 131 ? 128 : reach);
     return wider;
 }
-static int remastered(Hires *h, const Shot *S, const Way *const mid[2], const Geo *a, const Geo *b, float t, const HiresOptions *o, HiresImage out[2]) {
+static int remastered(Hires *h, const Shot *S, const Way *const mid[2], const Wipe *wipe, const Geo *a, const Geo *b, float t, const HiresOptions *o, HiresImage out[2]) {
     const int wider = shape(h, o);
     HdSnap n = snap_of(h, S, mid, a, b, t);
     pthread_mutex_lock(&learnt_.mu);
     if (learnt_.fresh && S->loads == learnt_.loads) learnt_take(n.frame);
-    int ok = !n.has3d || hd_layer(h, &n, o, S->side, 0) >= 0;
+    int ok = !n.has3d || hd_layer(h, &n, o, wipe ? wider == 2 : S->side, 0) >= 0;
     for (int i = 0; ok && i < 2; i++) {
-        int mine = n.has3d && S->side == i, w = o->view[i][0], hh = o->view[i][1];
+        int mine = (n.has3d && S->side == i) || wipe, w = o->view[i][0], hh = o->view[i][1];
         if (S->turns && !mine && h->hd_there[i]) { out[i] = (HiresImage){0, 4, 2, hdgl_made(i)}; continue; }     /* its own turn comes next: until then it keeps its last picture */
         int more = o->hd.smooth2d || (o->hd.wide && w * 3 > hh * 4 + 12);
         if (more) atomic_fetch_and(&h->plain, ~(1 << i)); else atomic_fetch_or(&h->plain, 1 << i);
         if (!mine) for (int e = 0; e < 2; e++) more &= n.line[e][H / 2].screen != i || !n.line[e][H / 2].unnoted;
         if ((mine || more) && w > 0 && hh > 0) {
-            ok = hdgl_screen(&n, &o->hd, i, w, hh);
+            static Page *page;
+            if (wipe && !page) page = calloc(1, sizeof *page);
+            HdSnap m; if (wipe && page) m = wipe_screen(S, &n, wipe, i, page);
+            ok = hdgl_screen(wipe && page ? &m : &n, &o->hd, i, w, hh);
             atomic_store(&h->across[i], (int)(hdgl_across(i) * 1000));
             h->hd_there[i] = ok;
             out[i] = (HiresImage){0, 4, 2, hdgl_made(i)};
@@ -1424,8 +1501,8 @@ static int remastered(Hires *h, const Shot *S, const Way *const mid[2], const Ge
     return ok;
 }
 
-static void picture(Hires *h, const Shot *S, const Way *const mid[2], const Geo *a, const Geo *b, float t, const HiresOptions *o, HiresImage out[2]) {
-    if ((o->remaster || S->bare) && S->hd && hd_works(h) && remastered(h, S, mid, a, b, t, o, out)) return;
+static void picture(Hires *h, const Shot *S, const Way *const mid[2], const Wipe *wipe, const Geo *a, const Geo *b, float t, const HiresOptions *o, HiresImage out[2]) {
+    if ((o->remaster || S->bare) && S->hd && hd_works(h) && remastered(h, S, mid, wipe, a, b, t, o, out)) return;
     int n = o->scale < 1 ? 1 : o->scale > HIRES_MAX ? HIRES_MAX : o->scale;
     Job J = {.h = h, .s = S, .n = n, .w = W * n, .hh = H * n, .soften = o->soften, .textures = o->textures};
     J.m = !o->soften || n >= 4 ? n : n == 3 ? 6 : 4;
@@ -1521,12 +1598,13 @@ int hires_draw(Hires *h, s64 now, const HiresOptions *o, HiresImage out[2]) {
             if (t > 0) b = g;
         }
     }
-    int same = h->fresh && h->last_frame == S->frame && h->last_geo == S->geo && h->last_t == t && h->last_mid[0] == (mid[0] ? mid[0]->made : 0) && h->last_mid[1] == (mid[1] ? mid[1]->made : 0) && !memcmp(&h->last_o, o, sizeof *o);
+    static Wipe wipe; const int wiped = o->remaster && wipe_at(h, S, v, period, smooth, &wipe), cut = wiped ? wipe.cut + 1 : 0;
+    int same = h->fresh && h->last_cut == cut && h->last_frame == S->frame && h->last_geo == S->geo && h->last_t == t && h->last_mid[0] == (mid[0] ? mid[0]->made : 0) && h->last_mid[1] == (mid[1] ? mid[1]->made : 0) && !memcmp(&h->last_o, o, sizeof *o);
     if (same) { pthread_mutex_unlock(&h->mu); memcpy(out, h->last_img, sizeof h->last_img); return 0; }
     h->rd_frame = S->frame; h->rd_geo = a ? a->seq : 0; h->rd_mid[0] = mid[0]; h->rd_mid[1] = mid[1];
     for (int e = 0; e < 2; e++) h->last_mid[e] = mid[e] ? mid[e]->made : 0;
     pthread_mutex_unlock(&h->mu);
-    picture(h, S, mid, a, b, t, o, out);
+    picture(h, S, mid, wiped ? &wipe : 0, a, b, t, o, out);
     pthread_mutex_lock(&h->mu);
     h->rd_frame = h->rd_geo = 0; h->rd_mid[0] = h->rd_mid[1] = 0;
     const Shot *N = 0;                  /* the newest scene, which is shown some pictures from now */
@@ -1541,7 +1619,7 @@ int hires_draw(Hires *h, s64 now, const HiresOptions *o, HiresImage out[2]) {
         gl_current(h->gl);
         pthread_mutex_lock(&h->mu); h->rd_frame = h->rd_geo = 0; pthread_mutex_unlock(&h->mu);
     }
-    h->last_frame = S->frame; h->last_geo = S->geo; h->last_t = t; h->last_o = *o; h->fresh = 1;
+    h->last_frame = S->frame; h->last_geo = S->geo; h->last_t = t; h->last_cut = cut; h->last_o = *o; h->fresh = 1;
     memcpy(h->last_img, out, sizeof h->last_img);
     return 1;
 }
