@@ -345,6 +345,58 @@ static void given(const Seg *s, const I *q, int m, int t, WideSite **o, int *n, 
     }
 }
 
+/* Which part of a world laid out in squares is in view is asked by some engines with the screen's four corners: each is taken back into the world by one and the same routine,
+ *
+ *     place(0, 0, depth, ...);  place(255, 0, ...);  place(0, 191, ...);  place(255, 191, ...)
+ *
+ * and what stands on the squares between the four places is drawn. The corners of a wider picture lie further out, and what stands just outside has a height and a shadow: they are
+ * moved where they are handed over, at the call. Nothing else has all four corners of the screen in two registers side by side, for the same routine. */
+static int is_edge(s32 v, s32 px) { return v == 0 ? 0 : v == px || v == px - 1 ? 1 : -1; }
+static void corners(const I *q, int m, int t, const Seg *s, WideSite **o, int *n, int *cap) {
+    struct { u32 to; int at, x, y, r; } had[64]; int nh = 0; u32 known = 0; s32 v[16];
+    for (int i = 0; i < m; i++) {
+        const u32 w = q[i].w; int rd = -1, ok = 0; s32 is = 0;
+        if (t ? (w >> 8) == 0xB5 : (w & 0x0FFF4000) == 0x092D4000) { known = 0; nh = 0; continue; }
+        if (t ? (w >> 11) == 0x1E : (w >> 24) == 0xEB) {
+            u32 to = q[i].a + 8 + (u32)((s32)(w << 8) >> 6);
+            if (t) { const u32 l = q[i].a - s->addr + 2, z = l + 2 <= s->len ? g16(s->data + l) : 0; to = q[i].a + 4 + (u32)((s32)(w << 21) >> 9) + (z & 0x7FF) * 2; if ((z >> 11) != 0x1F && (z >> 11) != 0x1D) to = 0; }
+            for (int r = 0; r < 3; r++) {
+                if ((known >> r & 3) != 3) continue;
+                const int x = is_edge(v[r], 256), y = is_edge(v[r + 1], 192);
+                if (x < 0 || y < 0) continue;
+                if (nh == 64) { memmove(had, had + 1, sizeof *had * 63); nh--; }
+                had[nh].to = to; had[nh].at = i; had[nh].x = x; had[nh].y = y; had[nh++].r = r;
+                break;
+            }
+            known &= ~0x100Fu;
+            int all = 0;
+            for (int k = 0; k < nh; k++) if (to && had[k].to == to && had[k].r == had[nh - 1].r && i - had[k].at < 200) all |= 1 << (had[k].x + had[k].y * 2);
+            if (all == 15) { for (int k = 0; k < nh; k++) if (had[k].to == to && had[k].r == had[nh - 1].r) { put(o, n, cap, (WideSite){q[had[k].at].a | (u32)t, q[had[k].at].w, 7, had[k].x + had[k].y * 2 + had[k].r * 4}); had[k].to = 0; } }
+            continue;
+        }
+        if (t) {
+            if ((w >> 11) == 4) { rd = (int)(w >> 8 & 7); is = (s32)(w & 255); ok = 1; }
+            else if ((w >> 9) == 14 && !(w >> 6 & 7)) { rd = (int)(w & 7); ok = known >> (w >> 3 & 7) & 1; is = v[w >> 3 & 7]; }
+            else if ((w >> 8) == 0x46) { rd = (int)((w & 7) | (w >> 4 & 8)); ok = known >> (w >> 3 & 15) & 1; is = v[w >> 3 & 15]; }
+            else if ((w >> 13) <= 1 && (w >> 11) != 5) rd = (int)((w >> 13) == 1 ? w >> 8 & 7 : w & 7);
+            else if ((w >> 10) == 16) rd = (int)(w & 7);
+            else if ((w >> 11) == 9 || (w >> 12) == 10 || (w >> 11) == 0x13) rd = (int)(w >> 8 & 7);
+            else if (((w >> 13) == 3 || (w >> 12) == 8) && (w >> 11 & 1)) rd = (int)(w & 7);
+            else if ((w >> 12) == 5 && (w >> 9 & 7) >= 3) rd = (int)(w & 7);
+            else if ((w >> 11) == 0x19 || (w >> 9) == 0x5E) { known &= ~(w & 0xFF); continue; }
+        } else {
+            if ((w >> 25 & 7) == 4) { if (w >> 20 & 1) known &= ~(w & 0xFFFF); continue; }
+            if ((w >> 26 & 3) == 1 && !(w >> 20 & 1)) continue;
+            if ((w >> 25 & 7) > 3 || ((w >> 26 & 3) == 0 && (w >> 23 & 3) == 2 && (w >> 20 & 1))) continue;
+            rd = (int)(w >> 12 & 15);
+            if ((w & 0xFFEF0000) == 0xE3A00000) { is = (s32)ror32(w & 255, (w >> 8 & 15) * 2); ok = 1; }
+            else if ((w & 0xFFEF0FF0) == 0xE1A00000) { ok = known >> (w & 15) & 1; is = v[w & 15]; }
+        }
+        if (rd < 0) continue;
+        known = ok ? known | 1u << rd : known & ~(1u << rd); v[rd] = is;
+    }
+}
+
 void widen(Rom *r, int cpu) {
     int n = 0, cap = 0;
     WideSite *o = 0;
@@ -379,6 +431,7 @@ void widen(Rom *r, int cpu) {
                     m++;
                 }
                 given(s, q, m, t, &o, &n, &cap);
+                corners(q, m, t, s, &o, &n, &cap);
                 for (int a = 0; a < m; a++) {
                     Cmp x, y, z; u32 go, go2;
                     const int sum = t ? -1 : apart(s, q, a, m, 256);

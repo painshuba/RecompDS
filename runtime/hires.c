@@ -130,6 +130,8 @@ struct Hires {
     u32 last_frame, last_geo, last_mid[2]; float last_t; HiresOptions last_o; HiresImage last_img[2]; int fresh;
     atomic_int fps3d, pct;
     atomic_int wide;                /* half of how wide the remastered picture is, in DS pixels: over 128, what is beside the screen is noted */
+    atomic_int range;               /* HdSettings.range; the rest is this thread's: how much of it is held back, for how many frames more, and what tells so */
+    int back, hold; u32 lists, idle, given; float rate, best, rest;
     atomic_int wider;               /* bit by screen: which of them */
     atomic_int moving;              /* pictures between the game's own are wanted */
     atomic_int hud;                 /* a HUD goes to the display's edges */
@@ -301,6 +303,24 @@ void hires_shown(Nds *s) {
     if (c) { c->frame = h->cur_frame; h->frame = h->cur_frame; }
     pthread_mutex_unlock(&h->mu);
 }
+
+/* Load range: how far each of the limits known in a game's code (aot/widen.c) lies out, once a frame. More to draw is more work for the game's processor too, and a DS game that has none
+ * to spare makes fewer pictures then: when it never waits any more and its pictures get fewer than they were a little while ago, or a list gets nearly as long as can be, one step
+ * less is asked for, and after half a minute it is tried again. */
+static void range_step(Nds *s, Hires *h) {
+    Cpu *c = &s->arm9; const u32 lists = h->build_seq - h->lists, idle = c->idle - h->idle, given = c->given - h->given;
+    h->lists = h->build_seq; h->idle = c->idle; h->given = c->given;
+    h->rate += ((lists > 2 ? 2 : (float)lists) - h->rate) / 24; h->rest += ((given ? (float)idle / (float)given : 0) - h->rest) / 24;
+    h->best = h->rate > h->best ? h->rate : h->best * .9995f;
+    const Geo *g = h->seq ? h->geo[h->seq % NGEO] : 0;
+    if (h->hold > 0) { if (!--h->hold && h->back) { h->back--; h->hold = -96; } }
+    else if (h->hold < 0) h->hold++;                    /* what it does now is not known yet */
+    else if (hires_range(h) > 0 && ((h->rate < h->best * .85f && h->best > .1f && h->rest < .03f) || (g && g->n > HPOLYS * 7 / 8))) { h->back++; h->hold = 1800; h->best = h->rate; }
+    const int r = hires_range(h), wide = hires_reach(h) > 128, k = r < 0 ? 0 : r + wide;         /* a picture as wide as the DS's gets a step less, and with Normal nothing */
+    static const u32 part[4] = {0, SIDE, 72, 96};
+    c->reach = part[k]; c->steps = (u32)k; c->out_x = k ? part[k] * 3 - 96 : 0; c->out_y = k ? part[k] * 2 - 96 : 0;
+}
+
 void hires_frame(Nds *s, int drawn) {
     Hires *h = s->hi;
     Gpu3d *G = &s->g3d;
@@ -309,6 +329,7 @@ void hires_frame(Nds *s, int drawn) {
     u32 next = ++h->cur_frame;
     Shot *n = h->shot[next % NSHOT];
     s->arm9.beside = hires_reach(h) > 128 ? SIDE : 0;       /* sprites the game would leave out are wanted beside the screen */
+    range_step(s, h);
     h->spare = h->hd_want && atomic_load(&h->hd) > 0 && !hires_whole && !h->all; h->all = 0;
     h->cur = s->skip_next || (h->rd_frame && n->frame == h->rd_frame) ? 0 : n;
     if (h->cur) n->frame = 0;
@@ -403,6 +424,7 @@ HdHud *hires_hud(Hires *h, int e, int y, int *world) {
     return h->mid_line ? &h->mid_line->hud : &c->hud;
 }
 void hires_touch(Hires *h, int down, int *x, int *y) { pthread_mutex_lock(&h->mu); hud_touch(&h->finger, h->go, h->told, h->told_out, down, x, y); pthread_mutex_unlock(&h->mu); }
+int hires_range(Hires *h) { return h->hd_want ? atomic_load(&h->range) - (h->back < atomic_load(&h->range) ? h->back : atomic_load(&h->range) > 0 ? atomic_load(&h->range) : 0) : -1; }
 int hires_reach(Hires *h) { int w = h->hd_want ? atomic_load(&h->wide) : 0; return w > 128 ? w : 128; }
 int hires_hd_plain(Hires *h, int screen) { return atomic_load(&h->plain) >> screen & 1; }
 const HdRec *hires_last(Hires *h, int e, int y, HdLine *l) { const Shot *c = h->shot[h->frame % NSHOT]; if (!c->hd) return 0; *l = c->line[e][y]; return c->rec[e][y]; }      /* for the tools */
@@ -1390,7 +1412,7 @@ static int shape(Hires *h, const HiresOptions *o) {
         if (x > 130) wider |= 1 << i;
         if (x > reach) reach = x;
     }
-    atomic_store(&h->wider, wider); atomic_store(&h->hud, o->hd.hud);
+    atomic_store(&h->wider, wider); atomic_store(&h->hud, o->hd.hud); atomic_store(&h->range, o->hd.range);
     atomic_store(&h->wide, reach > 220 ? 220 : reach < 131 ? 128 : reach);
     return wider;
 }

@@ -103,6 +103,7 @@ u32 *hires_part_px(Hires *h, int engine, int line);             /* for a screen 
 void hires_part_same(Hires *h, int engine, int line, const u32 *px);       /* or: nothing moves in this line, whose own colours are px */
 void hires_parted(Hires *h);
 HdHud *hires_hud(Hires *h, int engine, int line, int *world);      /* where the HUD's pieces of that line go; NULL: they stay. world (or NULL): the 3D of this frame is a place, seen with a view */
+int hires_range(Hires *h);                /* Load range as it is now: -1 to 2 (HdSettings.range), less while a game would get slower by it */
 int hires_reach(Hires *h);                /* half the width of the view that is shown, in DS pixels: 128, or more in widescreen */
 int hires_hud_screen(Hires *h);          /* whose HUD goes out to the display's edges */
 void hires_touch(Hires *h, int down, int *x, int *y);     /* a touch of the lower screen, in DS pixels, x also beside it: so that what is seen there is hit. One thread */

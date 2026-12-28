@@ -30,8 +30,9 @@ enum { MODE_USR = 0x10, MODE_FIQ = 0x11, MODE_IRQ = 0x12, MODE_SVC = 0x13, MODE_
 typedef struct Cpu Cpu;
 /* a compare by which a game leaves out what is beside the screen. key: its address, bit 0 for Thumb; w: the instruction; side: 1: the place gets Cpu.beside << shift
  * more, -1: less, 2: more, and what it is compared with twice that: the width of the view; 3: it is a distance to the
- * left or right of the middle, and gets smaller by itself * Cpu.beside >> shift. 4: no compare, but a number put in a register, or a sum: in a wide picture it is `shift` more;
- * 5: a compare whose place is `shift` more then; 6: no compare either: what is taken away or added gets larger by itself * Cpu.beside >> shift */
+ * left or right of the middle, and gets smaller by itself * Cpu.reach >> shift. 4: no compare, but a number put in a register, or a sum: it is `shift` * Cpu.steps more;
+ * 5: a compare whose place is as much more; 6: no compare either: what is taken away or added gets larger by itself * Cpu.reach >> shift; 7: a call that is handed a corner of
+ * the screen: 1 the right one, 2 the lower one, and 4 times the register its x is in; it is moved out by Cpu.out_x and out_y */
 typedef struct WideSite { u32 key, w; s32 side, shift; } WideSite;
 typedef u32 (*GuestFn)(Cpu *c, u32 pc);
 
@@ -48,6 +49,8 @@ struct Cpu {
     u32 arch;                   /* 5: ARM946E-S (ARMv5TE), 4: ARM7TDMI (ARMv4T) */
     const void *const *aot;     /* helper table the ahead-of-time code calls through (aot/helpers.c) */
     u32 beside;                 /* widescreen: how many columns the picture has on each side of the DS's; the compares in `sites` count them in (aot/widen.c) */
+    u32 reach, steps, out_x, out_y;     /* how much of the world is asked for beyond that, by the setting Load range (cpu_range): a part of a limit, in 128ths; how many times the squares; and how far out the screen's corners are */
+    u32 idle, given;            /* cycles it waited for an interrupt, of those it had: for Load range, which is not to slow a game down */
     u32 nsites;
     const struct WideSite *sites;
     u8 *rp[PAGE_COUNT];         /* read pages: host pointer or NULL for the slow path */
