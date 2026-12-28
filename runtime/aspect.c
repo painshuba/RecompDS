@@ -92,7 +92,7 @@ static int open_planes(Nds *s, u32 a, u32 want) {        /* a: the upright ones.
 /* Planes that lie at a place of their own, made once for a whole race or level, and are only turned with the camera for each picture: where, the game's code tells (aot/widen.c). Once a frame */
 void aspect_planes(Nds *s, int reach, int range) {
     const u32 want = 0x1555 + (reach <= 130 || range < 0 ? 0 : reach <= 177 ? WIDE : WIDER);
-    for (u32 i = 0; i < s->arm9.nsites; i++) if (s->arm9.sites[i].side == 11) { narrow_again = 0; open_planes(s, s->arm9.sites[i].key | 1, want); }
+    for (u32 i = 0; i < s->arm9.nsites; i++) if (s->arm9.sites[i].side == 14) { narrow_again = 0; open_planes(s, s->arm9.sites[i].key | 1, want); }
 }
 /* the cameras known, as the number is read by one of them */
 static void view_sides(Nds *s, u32 want) {

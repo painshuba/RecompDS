@@ -423,7 +423,7 @@ static void sides(const Seg *s, const I *q, int m, WideSite **o, int *n, int *ca
             if ((z & 0xFFFF0FFF) == 0xE2600000) minus |= 1 << r;                                    /* minus what the last division gave */
             if ((z & 0xFFF00FFF) == 0xE5800000 && constant(s, q, b, 0, (int)(z >> 16 & 15), &v) && (u32)v >> 24 == 2 && (r == num || r == less || minus >> r & 1)) kept++;
         }
-        if (calls == 2 && same && kept == 3 && minus && !lost) for (int k = 0; k < 2; k++) put(o, n, cap, (WideSite){q[call[k]].a, q[call[k]].w, 8, 1});
+        if (calls == 2 && same && kept == 3 && minus && !lost) for (int k = 0; k < 2; k++) put(o, n, cap, (WideSite){q[call[k]].a, q[call[k]].w, 11, 1});
     }
 }
 
@@ -461,7 +461,7 @@ static void openings(const I *q, int m, WideSite **o, int *n, int *cap) {
         if (c >= m || (int)(q[c].w >> 16 & 15) != x || !least_most(q, c, m, &lo, &hi) || lo > hi) continue;
         for (int k = hi + 1; k < m && k < hi + 6; k++) if ((q[k].w & 0xFFF00FFF) == 0xE5900004 && (int)(q[k].w >> 16 & 15) == at) {
             int d = k + 1; while (d < k + 4 && d < m && (q[d].w & 0xFFF0FFF0) != 0xE1500000) d++;
-            if (d < m && (q[d].w >> 16 & 15) == (q[k].w >> 12 & 15) && least_most(q, d, m, &lo2, &hi2)) { put(o, n, cap, (WideSite){q[c].a, q[c].w, 9, x}); put(o, n, cap, (WideSite){q[hi].a, q[hi].w, 10, x}); }
+            if (d < m && (q[d].w >> 16 & 15) == (q[k].w >> 12 & 15) && least_most(q, d, m, &lo2, &hi2)) { put(o, n, cap, (WideSite){q[c].a, q[c].w, 12, x}); put(o, n, cap, (WideSite){q[hi].a, q[hi].w, 13, x}); }
             break;
         }
     }
@@ -480,7 +480,7 @@ static void turned(const Seg *s, const I *q, int m, WideSite **o, int *n, int *c
         if (!constant(s, q, i, 0, 0, &v) || !constant(s, q, i, 0, 2, &u) || (u32)v >> 24 != 2 || (u32)u >> 24 != 2) { had = 0; continue; }
         if (had && to == fn && i - last < 10 && v == a + had * 12 && u == b + had * 12) had++; else had = 1, fn = to, a = v, b = u;
         last = i;
-        if (had == 4) { put(o, n, cap, (WideSite){(u32)a, 0, 11, 12}); had = 0; }
+        if (had == 4) { put(o, n, cap, (WideSite){(u32)a, 0, 14, 12}); had = 0; }
     }
 }
 
