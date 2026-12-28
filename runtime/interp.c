@@ -93,8 +93,7 @@ static int marked(const Cpu *c, u32 key) {
 static u32 beside(Cpu *c, u32 key, u32 w, u32 a, u32 *b, int sum) {
     if (marked(c, key)) for (u32 i = 0; i < c->nsites; i++) {
         const WideSite *s = &c->sites[i];
-        if (s->key != key || s->w != w || s->side == 4 || (s->side >= 6 && s->side < 8) || (sum && s->side > 1)) continue;
-        if (s->side >= 8) { if (s->side == 9) *b += c->beside ? (u32)s->shift : 0, c->rows++; return a; }
+        if (s->key != key || s->w != w || s->side == 4 || s->side >= 6 || (sum && s->side > 1)) continue;
         if (s->side == 5) return a + (u32)s->shift * c->steps;
         if (s->side == 3) return a - (u32)((s64)(s32)a * (s32)c->reach >> s->shift);
         u32 by = c->beside << s->shift;
@@ -110,9 +109,19 @@ static u32 further(const Cpu *c, u32 key, u32 w) {
     return 0;
 }
 
+/* a number that is more for as long as the picture is wide (WideSite 8 to 10) */
+static u32 roomier(Cpu *c, u32 key, u32 w, u32 v) {
+    if (marked(c, key)) for (u32 i = 0; i < c->nsites; i++) {
+        const WideSite *s = &c->sites[i];
+        if (s->side < 8 || s->key != key || s->w != w) continue;
+        c->rows += s->side > 8;
+        return (s->side == 10 ? c->roomy : c->beside) ? v + (u32)s->shift : v;
+    }
+    return v;
+}
+
 /* one side of a box about the camera, taken from its place or added to it: longer in a wide picture */
-static u32 limit(Cpu *c, u32 key, u32 w, u32 b) {
-    if (marked(c, key)) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side >= 8 && c->sites[i].key == key && c->sites[i].w == w) { c->rows += c->sites[i].side == 10; return (c->sites[i].side == 10 ? c->roomy : c->beside) ? b + (u32)c->sites[i].shift : b; }
+static u32 limit(const Cpu *c, u32 key, u32 w, u32 b) {
     if (c->reach && marked(c, key)) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side == 6 && c->sites[i].key == key && c->sites[i].w == w) return b + (u32)((s64)(s32)b * (s32)c->reach >> c->sites[i].shift);
     return b;
 }
@@ -151,20 +160,20 @@ static void arm_dataproc(Cpu *c, u32 pc, u32 w, Step *st) {
     u32 a = RG(rn, pcv), res = 0;
     int flags = s && rd != 15;
     switch (op) {
-    case 0: a = limit(c, pc, w, a); __attribute__((fallthrough));
+    case 0: res = (s ? a : roomier(c, pc, w, a)) & op2; break;
     case 8: res = a & op2; break;
     case 1: case 9: res = a ^ op2; break;
     case 12: res = a | op2; break;
     case 13: res = op2; break;
-    case 14: res = limit(c, pc, w, a) & ~op2; break;
+    case 14: res = (s ? a : roomier(c, pc, w, a)) & ~op2; break;
     case 15: res = ~op2; break;
-    case 2: op2 = limit(c, pc, w, op2); res = flags ? SUBS(c, a, op2) : a - op2; break;
+    case 2: op2 = roomier(c, pc, w, limit(c, pc, w, op2)); res = flags ? SUBS(c, a, op2) : a - op2; break;
     case 3: res = flags ? SUBS(c, op2, a) : op2 - a; break;
-    case 4: op2 = limit(c, pc, w, op2); res = a + op2; if (flags) { u32 b = op2, l = beside(c, pc, w, a, &b, 1); if (b == op2) a = l; ADDS(c, a, op2); } break;
+    case 4: op2 = roomier(c, pc, w, limit(c, pc, w, op2)); res = a + op2; if (flags) { u32 b = op2, l = beside(c, pc, w, a, &b, 1); if (b == op2) a = l; ADDS(c, a, op2); } break;
     case 5: res = flags ? ADCS(c, a, op2) : a + op2 + c->fc; break;
     case 6: res = flags ? SBCS(c, a, op2) : a - op2 - !c->fc; break;
     case 7: res = flags ? SBCS(c, op2, a) : op2 - a - !c->fc; break;
-    case 10: if (flags) { a = beside(c, pc, w, a, &op2, 0); SUBS(c, a, op2); } break;
+    case 10: if (flags) { op2 = roomier(c, pc, w, op2); a = beside(c, pc, w, a, &op2, 0); SUBS(c, a, op2); } break;
     case 11: if (flags) { a = beside(c, pc, w, a, &op2, 0); ADDS(c, a, op2); } break;
     }
     if (!((op >= 2 && op <= 7) || op == 10 || op == 11) && flags) {      /* the logical operations */

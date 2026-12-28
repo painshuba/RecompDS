@@ -87,6 +87,7 @@ int main(int argc, char **argv) {
         discover(&r, s.cpu, &ex, 1);
         WideSite wide[64]; u32 columns = below(2) ? 48 : below(300);        /* every compare is one that counts in the sides */
         for (u32 a = 0; a < len && r.nsite < 64; a += th ? 2 : 4) { u32 w = 0; memcpy(&w, code + a, th ? 2 : 4); static const int by[4] = {0, 4, 8, 12}; const int kind = below(3); if (th ? (w & 0xF800) == 0xF000 : (w >> 24 & 15) == 11) wide[r.nsite++] = (WideSite){(BASE + a) | (u32)th, w, 7, (s32)below(12)}; else if (kind == 2) wide[r.nsite++] = (WideSite){(BASE + a) | (u32)th, w, 4 + below(2), below(2) ? below(20) : (s32)rnd()}; else if (kind && !below(4)) wide[r.nsite++] = (WideSite){(BASE + a) | (u32)th, w, 6, 7 + below(2)}; else if (kind) wide[r.nsite++] = (WideSite){(BASE + a) | (u32)th, w, below(4) ? (below(3) ? (below(2) ? 1 : -1) : 2) : 3, by[below(4)]}; }
+        for (int i = 0; i < r.nsite && !th; i++) if (wide[i].side != 7 && !below(4)) wide[i].side = 8 + (int)below(3), wide[i].shift = (s32)below(400) - 200;
         r.site = wide;
         Code c; a64_translate(&r, s.cpu, &c);
         nat += c.n_native; stp += c.n_step;
@@ -101,7 +102,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 2; i++) {
             Cpu *q = cpu[i];
             memcpy(ram[i], page0, DLEN);
-            q->arch = (u32)arch; q->read_slow = rslow; q->write_slow = wslow; q->aot = aot_helpers; q->sites = wide; q->nsites = (u32)r.nsite; dsr_sites_set++; q->beside = q->reach = columns; q->steps = columns % 4; q->out_x = columns * 3; q->out_y = columns & 1 ? 0 : columns; q->mode = mode; q->irq_off = q->fiq_off = 0; q->stop = q->halted = 0; q->spsr = 0x5000001F;
+            q->arch = (u32)arch; q->read_slow = rslow; q->write_slow = wslow; q->aot = aot_helpers; q->sites = wide; q->nsites = (u32)r.nsite; dsr_sites_set++; q->beside = q->reach = columns; q->roomy = columns % 3; q->rows = 0; q->steps = columns % 4; q->out_x = columns * 3; q->out_y = columns & 1 ? 0 : columns; q->mode = mode; q->irq_off = q->fiq_off = 0; q->stop = q->halted = 0; q->spsr = 0x5000001F;
             for (int b = 0; b < 8; b++) { q->bank_r13[b] = 0x100u * (u32)b; q->bank_r14[b] = 0x101u * (u32)b; q->bank_spsr[b] = 0x1F; }
             memcpy(q->r, regs, sizeof regs); q->fn = fl[0]; q->fz = fl[1]; q->fc = fl[2]; q->fv = fl[3]; q->fq = fl[4]; q->t = (u32)th; q->budget = 1000;
             for (u32 p = 0; p < 4; p++) { q->rp[(DATA >> 12) + p] = p == 2 ? 0 : ram[i] + p * 0x1000; q->wp[(DATA >> 12) + p] = p == 2 ? 0 : ram[i] + p * 0x1000; q->wp8[(DATA >> 12) + p] = p >= 1 ? 0 : ram[i] + p * 0x1000; }
