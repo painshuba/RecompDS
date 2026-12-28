@@ -58,9 +58,10 @@ typedef struct {
     u32 sw, sh, base, pbase;            /* texture size in texels, image address, palette address */
 } Poly;
 
-/* where a polygon edge crosses a scanline's centre */
+/* where a polygon edge crosses a scanline's centre; what is interpolated is that of the row's start, where the edge is at `ax`: the DS counts whole
+ * steps from a polygon's edges, so a pixel shows its upper left corner (games mirror a picture by texture coordinates from 255 down, not 256) */
 typedef struct {
-    s64 x, lo, hi;                      /* 16.16: the crossing, and the edge's run within the row */
+    s64 x, ax, lo, hi;                  /* 16.16: the crossing, and the edge's run within the row */
     s64 w;                              /* clip w */
     s32 z, wn;                          /* Z depth, w scaled to 16 bits */
     s32 r, g, b;                        /* 6-bit colour * 256 */
@@ -232,6 +233,10 @@ static void fragment(const Poly *P, int x, int y, u32 depth, u32 r, u32 g, u32 b
     G->pattr[i] = pa;
 }
 
+/* The share of the way between two corners has so many bits. Pixels lie just on the borders of texels where a picture is shown in its own size, so what
+ * rounding down took away twice is given back: a 256th of a texel. */
+#define P_BITS 20
+#define NEXT 16
 /* thin: the polygon has no area or is no bigger than a pixel, so its run in the row is drawn
  * whole, and at least a pixel */
 static void span(const Poly *P, int y, const Cross *l, const Cross *r, int edge_row, int thin) {
@@ -243,28 +248,28 @@ static void span(const Poly *P, int y, const Cross *l, const Cross *r, int edge_
         if (rhi > end) end = rhi;
         if (end <= start) end = start + 1;
     }
-    s64 den = r->x - l->x;
+    s64 den = r->ax - l->ax;
     if (den <= 0) den = 1;
     s64 dz = (s64)r->z - l->z;
     int x0 = start < 0 ? 0 : start, x1 = end > 256 ? 256 : end;
     for (int x = x0; x < x1; x++) {
         int on_edge = edge_row || x == start || x == end - 1 || (x >= llo && x < lhi) || (x >= rlo && x < rhi);
         if (P->wire && !on_edge) continue;
-        s64 num = ((s64)x << 16) + 0x8000 - l->x;
+        s64 num = ((s64)x << 16) - l->ax;
         num = num < 0 ? 0 : num > den ? den : num;
         s64 pd = (den - num) * r->wn + num * l->wn;
         s64 p = 0;
         u32 depth;
         if (P->wbuf) {
-            p = pd ? ((num * l->wn) << 16) / pd : 0;
-            s64 w = l->w + (((r->w - l->w) * p) >> 16); depth = (u32)(w < 0 ? 0 : w > 0xFFFFFF ? 0xFFFFFF : w);
+            p = pd ? ((num * l->wn) << P_BITS) / pd : 0;
+            s64 w = l->w + (((r->w - l->w) * p) >> P_BITS); depth = (u32)(w < 0 ? 0 : w > 0xFFFFFF ? 0xFFFFFF : w);
         } else {
             depth = (u32)(l->z + (dz ? (s32)(dz * num / den) : 0));
         }
         /* a pixel behind what is drawn costs nothing more: the perspective factor and the attributes are
          * worked out only for the pixels that pass (fragment tests again, with the same answer) */
         if (!depth_pass(P, depth, P->g->depth[(u32)y * 256 + (u32)x])) continue;
-        if (!P->wbuf) p = pd ? ((num * l->wn) << 16) / pd : 0;
+        if (!P->wbuf) p = pd ? ((num * l->wn) << P_BITS) / pd : 0;
         /* anti-aliasing: the side pixels of a polygon's row are partly covered, by how far the
          * edge's crossing is from the pixel's outer side (the crossing at a row's centre only:
          * no coverage along the top and bottom edges) */
@@ -281,10 +286,10 @@ static void span(const Poly *P, int y, const Cross *l, const Cross *r, int edge_
             cov = c > 31 ? 31 : c < 1 ? 1 : (u32)c;
         }
         fragment(P, x, y, depth,
-                 (u32)(l->r + (s32)((((s64)r->r - l->r) * p) >> 16)) >> 8,
-                 (u32)(l->g + (s32)((((s64)r->g - l->g) * p) >> 16)) >> 8,
-                 (u32)(l->b + (s32)((((s64)r->b - l->b) * p) >> 16)) >> 8,
-                 l->s + (s32)((((s64)r->s - l->s) * p) >> 16), l->t + (s32)((((s64)r->t - l->t) * p) >> 16),
+                 (u32)(l->r + (s32)((((s64)r->r - l->r) * p) >> P_BITS)) >> 8,
+                 (u32)(l->g + (s32)((((s64)r->g - l->g) * p) >> P_BITS)) >> 8,
+                 (u32)(l->b + (s32)((((s64)r->b - l->b) * p) >> P_BITS)) >> 8,
+                 l->s + (s32)((((s64)r->s - l->s) * p) >> P_BITS) + NEXT, l->t + (s32)((((s64)r->t - l->t) * p) >> P_BITS) + NEXT,
                  cov, right, on_edge);
     }
 }
@@ -298,21 +303,22 @@ static void cross(const G3dVertex *a, const G3dVertex *b, s32 wa, s32 wb, int y,
     s64 num = 2 * (s64)(y - a->y) + 1, den = 2 * (s64)(b->y - a->y);
     c->x = (s64)a->x * 65536 + ((s64)(b->x - a->x) * 65536 * num) / den;
     s64 xt = edge_x(a, b, y), xb = edge_x(a, b, y + 1);
-    c->lo = xt < xb ? xt : xb; c->hi = xt < xb ? xb : xt;
+    c->ax = xt; c->lo = xt < xb ? xt : xb; c->hi = xt < xb ? xb : xt;
+    num = y - a->y; den = b->y - a->y;
     s64 pd = (den - num) * wb + num * wa;
-    s64 p = pd ? ((num * wa) * 65536) / pd : 0;
+    s64 p = pd ? ((num * wa) << P_BITS) / pd : 0;
     c->z = a->z + (s32)(((s64)b->z - a->z) * num / den);
-    c->w = a->w + ((((s64)b->w - a->w) * p) >> 16);
-    c->wn = wa + (s32)((((s64)wb - wa) * p) >> 16);
-    c->r = a->r * 256 + (s32)((((s64)(b->r - a->r) * 256) * p) >> 16);
-    c->g = a->g * 256 + (s32)((((s64)(b->g - a->g) * 256) * p) >> 16);
-    c->b = a->b * 256 + (s32)((((s64)(b->b - a->b) * 256) * p) >> 16);
-    c->s = a->s * 256 + (s32)((((s64)(b->s - a->s) * 256) * p) >> 16);
-    c->t = a->t * 256 + (s32)((((s64)(b->t - a->t) * 256) * p) >> 16);
+    c->w = a->w + ((((s64)b->w - a->w) * p) >> P_BITS);
+    c->wn = wa + (s32)((((s64)wb - wa) * p) >> P_BITS);
+    c->r = a->r * 256 + (s32)((((s64)(b->r - a->r) * 256) * p) >> P_BITS);
+    c->g = a->g * 256 + (s32)((((s64)(b->g - a->g) * 256) * p) >> P_BITS);
+    c->b = a->b * 256 + (s32)((((s64)(b->b - a->b) * 256) * p) >> P_BITS);
+    c->s = a->s * 256 + (s32)((((s64)(b->s - a->s) * 256) * p) >> P_BITS);
+    c->t = a->t * 256 + (s32)((((s64)(b->t - a->t) * 256) * p) >> P_BITS);
 }
 
 static void at_vertex(const G3dVertex *v, s32 wn, Cross *c) {
-    c->x = c->lo = c->hi = (s64)v->x * 65536;
+    c->x = c->ax = c->lo = c->hi = (s64)v->x * 65536;
     c->w = v->w; c->z = v->z; c->wn = wn;
     c->r = v->r * 256; c->g = v->g * 256; c->b = v->b * 256;
     c->s = v->s * 256; c->t = v->t * 256;
