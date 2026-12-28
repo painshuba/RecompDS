@@ -181,14 +181,17 @@ static const char fs_screen[] = HEAD
 " float q=smooth2==1?4.:1.;vec2 g=vec2(d.x+48.,d.y)*q-.5,b=floor(g),f=clamp((g-b-.5)*max(v.wz/q,1.)+.5,0.,1.);vec3 s=vec3(0.);\n"
 " int ly=clamp(int(d.y),0,191);uvec4 H=texelFetch(line,ivec2(0,ly),0);vec4 t=vec4(0.);\n"
 " if((has3&1)!=0&&(H.y&1u)!=0u){float ho=float((H.x>>16)&511u);if(ho>=256.)ho-=512.;vec2 u=vec2((d.x+ho-128.)/(2.*ext.y)+.5,1.-d.y/192.);if(u.x>=0.&&u.x<=1.)t=texture(c3,u);}\n"
+/* four places round it; most often they are the same in all that shows, and then one of them is worked out for all */
+" uvec2 R,R0;float m0=0.;uint j,j0=0u;\n"
 " for(int i=0;i<4;i++){ivec2 k=ivec2(b)+ivec2(i&1,i>>1);float m=((i&1)==1?f.x:1.-f.x)*((i>>1)==1?f.y:1.-f.y);if(m<=0.)continue;\n"
 "  bool far=k.x<0||k.x>=352*int(q);k=clamp(k,ivec2(0),ivec2(352,192)*int(q)-1);\n"
-"  if(q>1.){uint j=texelFetch(idx,k,0).r;k=ivec2(int(j&511u),int(j>>9));}uvec2 R=texelFetch(rec,k,0).xy;\n"
+"  if(q>1.){j=texelFetch(idx,k,0).r;if(m0>0.&&j==j0&&!far){m0+=m;continue;}k=ivec2(int(j&511u),int(j>>9));}R=texelFetch(rec,k,0).xy;\n"
 /* further out than the 2D is known the 3D goes on alone */
 "  if(far&&(has3&1)!=0&&((R.y>>16)&255u)<3u)R.y&=0xFF00FFFFu;\n"
 /* some games hide the outermost column of the 3D, which is seen on no DS but would be a black line in the middle of this picture */
 "  else if(ext.x>128.&&k.x>47&&k.x<304&&(k.x<51||k.x>300)&&(has3&1)!=0&&(R.y&0xFF00FFu)==0x30005u){uvec2 J=texelFetch(rec,ivec2(k.x<176?k.x+5:k.x-5,k.y),0).xy;if((J.y>>16&255u)==0u)R=J;}\n"
-"  s+=show(R,H,t)*m;}\n"
+"  if(m0==0.){R0=R;m0=m;j0=far?0xFFFFFFFFu:j;}else if(R==R0)m0+=m;else s+=show(R,H,t)*m;}\n"
+" if(m0>0.)s+=show(R0,H,t)*m0;\n"
 " o=vec4(s,1.);}";
 #define WIDE (SCREEN_W + 2 * SIDE)      /* the columns the 2D layers are known for */
 typedef struct { GLuint p; GLint u[40]; float is[40][16]; u8 n[40]; } Prog;      /* is: what the chip has for them, n numbers each */
