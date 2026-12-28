@@ -37,7 +37,7 @@ static const char fs_scene[] = PREC
 "uniform int mode,hastex,high,cutout,part,lit;uniform float alpha,ref,id,shade,smap;uniform vec3 sun;uniform float ground;\n"
 /* the contact shading and the light edge (fs_shade) at once, where they are known from a small picture of the same shapes: ao, d0. One over the distance between
  * four of its places is right on any plane. con: one over the picture's size, and whether it is so. The outlines (fs_edge) as well, where px is not nothing: g0 */
-"uniform sampler2D ao,d0,g0;uniform vec4 un;uniform vec3 rim,con;uniform vec2 px;uniform vec3 ecol[8];\n"
+"uniform sampler2D ao,d0,g0;uniform vec4 un;uniform vec3 rim,con;uniform vec2 px;uniform vec3 ecol[8];uniform vec3 pull;\n"
 "float near(float z){return z>=un.y?1./6e4:un.x==0.?1./max(z*4096.*un.w,1e-6):(z*2.-1.+un.z)/(un.x*un.w);}\n"
 "float near(vec2 u){ivec2 m=textureSize(d0,0)-1;vec2 g=u*vec2(m+1)-.5,b=floor(g),f=g-b;ivec2 a=clamp(ivec2(b),ivec2(0),m),c=min(a+1,m);\n"
 " return mix(mix(near(texelFetch(d0,a,0).r),near(texelFetch(d0,ivec2(c.x,a.y),0).r),f.x),mix(near(texelFetch(d0,ivec2(a.x,c.y),0).r),near(texelFetch(d0,c,0).r),f.x),f.y);}\n"
@@ -77,9 +77,10 @@ static const char fs_scene[] = PREC
 "#else\n"
 " float z0=gl_FragCoord.z;\n"
 "#endif\n"
-" vec2 q=gl_FragCoord.xy*con.xy;int k=int(id+.5);\n"
+/* a layer that is pulled to the front to be seen lies as far off as what it is on */
+"  vec2 q=gl_FragCoord.xy*con.xy;int k=int(id+.5);bool on=pull.x>0.&&(con.z>0.||px.x>0.);if(on)z0=texture(d0,q).r;\n"
 " if(con.z>0.&&lit==1){float f=texture(ao,q).r;\n"
-"  if(rim.z>0.&&z0<un.y){float w0=1./near(z0),e=1.+w0*near(q+rim.xy)-2.*w0*near(q+rim.xy*.5);f*=1.+rim.z*(step(.0476,e)+step(e,-.0476)*.5);}r=min(r,1.)*f;}\n"
+"  if(rim.z>0.&&z0<un.y){float w0=1./(on?near(q):near(z0)),e=1.+w0*near(q+rim.xy)-2.*w0*near(q+rim.xy*.5);f*=1.+rim.z*(step(.0476,e)+step(e,-.0476)*.5);}r=min(r,1.)*f;}\n"
 " if(px.x>0.&&(k&64)!=0){ivec2 m=textureSize(d0,0)-1;bool e=false;for(int i=0;i<4;i++){\n"
 "  ivec2 p=clamp(ivec2((q+px*vec2(float(i==0)-float(i==1),float(i==2)-float(i==3)))*vec2(m+1)),ivec2(0),m);\n"
 "  e=e||(z0<texelFetch(d0,p,0).r&&(int(texelFetch(g0,p,0).z*255.+.5)&63)!=(k&63));}if(e)r=ecol[(k&63)>>3];}\n"
@@ -104,12 +105,14 @@ static const char fs_ao[] = HEAD
 "in vec2 q;out vec4 o;\n" FAR
 /* rows of ground do not quite meet, and the step is not to be seen: ground is shaded only by what stands higher than such a step.
  */
+/* the middle of the place that is read: beside it a slope would be thought higher or lower than it is, in bands */
+"vec2 mid(vec2 u){vec2 s=vec2(textureSize(d0,0));return(floor(u*s)+.5)/s;}\n"
 "vec3 at(vec2 u,float w){return vec3((u*2.-1.)*un.xy*w,-w);}\n"
 "void main(){vec4 c=texture(g,q);int k0=int(c.w*255.+.5);float w=far(q);if((k0&12)!=4||w<=0.){o=vec4(1.);return;}\n"
-" vec2 m0=c.xy*2.-1.;vec3 N=vec3(m0,sqrt(max(0.,1.-dot(m0,m0))));bool gr=(k0&1)!=0;if((k0&2)!=0)N.z=-N.z;\n"
-" vec3 p=at(q,w);float R=.045,wr=R*2.*un.y*w,s=0.;\n"
+" vec2 q0=mid(q);vec2 m0=c.xy*2.-1.;vec3 N=vec3(m0,sqrt(max(0.,1.-dot(m0,m0))));bool gr=(k0&1)!=0;if((k0&2)!=0)N.z=-N.z;\n"
+" vec3 p=at(q0,w);float R=.045,wr=R*2.*un.y*w,s=0.;\n"
 " ivec2 m=ivec2(gl_FragCoord.xy)&3;float ph=float((m.x*5+m.y*2+m.x*m.y*4)&15)/16.*6.2832;\n"
-" for(int i=0;i<12;i++){float k=(float(i)+.5)/12.,an=ph+float(i)*2.39996;vec2 u=q+vec2(cos(an),sin(an))*vec2(asp.x,1.)*R*sqrt(k)*(.3+.7*k);\n"
+" for(int i=0;i<12;i++){float k=(float(i)+.5)/12.,an=ph+float(i)*2.39996;vec2 u=mid(q0+vec2(cos(an),sin(an))*vec2(asp.x,1.)*R*sqrt(k)*(.3+.7*k));\n"
 "  float z=far(u);if(z<=0.)continue;vec3 d=at(u,z)-p;float l=length(d);\n"
 "  s+=max(0.,(dot(d,N)-(gr?.2:0.))/max(l,1e-6)-.12)*max(0.,1.-l/wr);}\n"
 " o=vec4(clamp(1.-s*.26,0.,1.));}";
