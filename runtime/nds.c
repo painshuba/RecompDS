@@ -395,16 +395,30 @@ static void card_finish(Nds *s) {
     if (s->auxspicnt & 0x4000) nds_request_irq(s, (s->exmemcnt >> 11) & 1, IRQ_CARD_DONE);
 }
 
+/* The chip's size, a power of two: what the header says (128 KB << n), or more when the file is longer. A file that was cut short reads as FFh behind its end. */
+static u32 card_capacity(const Nds *s) {
+    u32 n = s->rom_size > 0x14 && s->rom[0x14] < 15 ? 0x20000u << s->rom[0x14] : 0x20000u;
+    while (n < s->rom_size && n < 0x80000000u) n <<= 1;
+    return n;
+}
+/* C2h is Macronix; then the size: megabytes less one, or from 256 MB on 100h less how often 256 MB. The flags in the upper half stay 0: a cartridge
+ * without infrared, NAND or DSi parts that is never busy. */
+static u32 card_id(const Nds *s) {
+    const u32 n = card_capacity(s) >> 20;
+    return 0xC2 | (n >= 256 ? 0x100 - (n >> 8) : n ? n - 1 : 0) << 8;
+}
+
 static void card_start(Nds *s, u32 ctrl) {
-    s->romctrl = ctrl & ~(1u << 23);
+    s->romctrl = (ctrl & ~(1u << 23 | 1u << 15)) | (s->romctrl & 1u << 29);     /* the seed bit is only written, and a card once released stays released */
     if (!(ctrl & (1u << 31))) return;
     u32 bs = (ctrl >> 24) & 7;
     u32 len = bs == 0 ? 0 : bs == 7 ? 4 : 0x100u << bs;
     u8 *cmd = s->card_cmd;
     s->card_left = len;
     switch (cmd[0]) {
-    case 0xB7: {
+    case 0xB7: {        /* past the chip's end it begins again, and what lies below 8000h answers with the 512 bytes from there: also in what is mirrored */
         u32 a = ((u32)cmd[1] << 24) | ((u32)cmd[2] << 16) | ((u32)cmd[3] << 8) | cmd[4];
+        a &= card_capacity(s) - 1;
         if (a < 0x8000) a = 0x8000 + (a & 0x1FF);
         s->card_addr = a;
         break;
@@ -423,8 +437,13 @@ static u32 card_read(Nds *s) {
     u32 v;
     if (s->card_cmd[0] == 0xB7) {
         u32 a = s->card_addr;
-        if (a < s->rom_size && s->rom_size - a >= 4) memcpy(&v, s->rom + a, 4); else v = 0xFFFFFFFFu;
-        s->card_addr += 4;
+        if (a < s->rom_size && s->rom_size - a >= 4 && (a & 0xFFF) <= 0xFFC) memcpy(&v, s->rom + a, 4);
+        else {
+            u8 b[4];
+            for (u32 i = 0; i < 4; i++) { u32 k = (a & ~0xFFFu) | ((a + i) & 0xFFF); b[i] = k < s->rom_size ? s->rom[k] : 0xFF; }
+            memcpy(&v, b, 4);
+        }
+        s->card_addr = (a & ~0xFFFu) | ((a + 4) & 0xFFF);      /* a read never leaves its 4 KB: it goes on from their start */
     } else v = s->chip_id;
     s->card_left -= 4;
     if (!s->card_left) card_finish(s);
@@ -444,9 +463,10 @@ static u8 spi_transfer(Nds *s, u8 b) {
     u8 out = 0;
     int pos = s->spi_pos++;
     if (dev == 0) {
+        /* the first DS's chip, as the firmware's console type says: four registers, seen again above; the battery's can only be read (0: full) */
         if (pos == 0) s->pm_index = b;
-        else if (s->pm_index & 0x80) out = s->pm_regs[s->pm_index & 7];
-        else s->pm_regs[s->pm_index & 7] = b;
+        else if (s->pm_index & 0x80) out = s->pm_regs[s->pm_index & 3];
+        else if ((s->pm_index & 3) != 1) s->pm_regs[s->pm_index & 3] = b;
     } else if (dev == 1) {
         out = firmware_spi_byte(s, pos, b, !(s->spicnt & 0x800));
     } else if (dev == 2) {
@@ -458,7 +478,7 @@ static u8 spi_transfer(Nds *s, u8 b) {
             if (ch == 5) adc = s->touch_down ? touch_adc(s->touch_x, 0xE00 - 0x200, 0xE0 - 0x20) : 0;
             else if (ch == 1) adc = s->touch_down ? touch_adc(s->touch_y, 0x800 - 0x200, 0xA0 - 0x20) : 0xFFF;
             else if (ch == 6 && s->blow) adc = 0x800 + ((u32)(s->time * 2654435761u) >> 21) - 0x400;     /* the microphone: loud noise */
-            else adc = 0x800;
+            else adc = ch == 2 ? 0 : 0x800;     /* the battery's channel is tied to ground */
             s->touch_adc = (u16)(adc & 0xFFF);
             out = 0;
             s->spi_pos = 1;
@@ -528,9 +548,10 @@ static u16 io_read16(Nds *s, int cpu, u32 a) {
     case 0x1A2: return 0xFF;            /* no save memory yet */
     case 0x1C0: return cpu == 1 ? (u16)(s->spicnt & ~0x80) : 0;
     case 0x1C2: return cpu == 1 ? s->spi_data : 0;
-    case 0x204: return s->exmemcnt;
+    case 0x204: return (u16)((s->exmemcnt & 0xFF80) | (raw16(s, cpu, a) & 0x7F));     /* the GBA slot's timing: each CPU has its own */
     case 0x208: return (u16)s->ime[cpu];
     case 0x240: return cpu == 1 ? (u16)(((s->vramcnt[2] & 0x87) == 0x82) | (((s->vramcnt[3] & 0x87) == 0x82) << 1) | (s->wramcnt << 8)) : raw16(s, cpu, a);
+    case 0x246: return cpu == 0 ? (u16)(s->wramcnt << 8) : raw16(s, cpu, a);
     case 0x280: return cpu == 0 ? s->divcnt : 0;
     case 0x2B0: return cpu == 0 ? s->sqrtcnt : 0;
     case 0x304: return cpu == 0 ? s->powcnt1 : raw16(s, cpu, a);
@@ -586,6 +607,7 @@ static void debug_char(Nds *s, int ch) {
 static void io_write32(Nds *s, int cpu, u32 a, u32 v);
 
 static void io_write16(Nds *s, int cpu, u32 a, u16 v) {
+    if (a == 0x130) return;                     /* the buttons are only read; keypad_irq keeps its note there */
     if (a < 0x2000) memcpy(&s->io[cpu][a], &v, 2);
     switch (a) {
     case 0x004: s->dispstat[cpu] = (u16)((s->dispstat[cpu] & 7) | (v & 0xFFB8)); return;
@@ -610,8 +632,7 @@ static void io_write16(Nds *s, int cpu, u32 a, u16 v) {
     case 0x1C0: if (cpu == 1) s->spicnt = v; return;
     case 0x1C2: if (cpu == 1 && (s->spicnt & 0x8000)) s->spi_data = spi_transfer(s, (u8)v); return;
     case 0x204:
-        if (cpu == 0) s->exmemcnt = (u16)((s->exmemcnt & 0x007F) | (v & 0xFF80));
-        else s->exmemcnt = (u16)((s->exmemcnt & 0xFF80) | (v & 0x7F));
+        if (cpu == 0) s->exmemcnt = (u16)((v & 0xFF80) | 0x2000);
         return;
     case 0x208: s->ime[cpu] = v & 1; return;
     case 0x240: case 0x242: case 0x244: case 0x246: case 0x248:
@@ -619,7 +640,7 @@ static void io_write16(Nds *s, int cpu, u32 a, u16 v) {
         return;
     case 0x280: if (cpu == 0) { s->divcnt = v & 3; div_compute(s); } return;
     case 0x2B0: if (cpu == 0) { s->sqrtcnt = v & 1; sqrt_compute(s); } return;
-    case 0x300: return;
+    case 0x300: s->io[cpu][0x300] = (u8)(cpu == 0 ? (v & 2) | 1 : 1); s->io[cpu][0x301] = 0; return;      /* POSTFLG: once set, only a reset clears it */
     case 0x304: if (cpu == 0) s->powcnt1 = v; return;
     }
     if ((a >= 0xB0 && a < 0xE0) || (a >= 0x210 && a < 0x218) || (a >= 0x1A4 && a < 0x1A8) ||
@@ -736,7 +757,9 @@ static u32 read_slow(Cpu *c, u32 a, int size) {
     }
     case 0x05: if (cpu == 0) { u32 v = 0; memcpy(&v, &s->pal[a & 0x7FF], (size_t)size); return v; } break;
     case 0x07: if (cpu == 0) { u32 v = 0; memcpy(&v, &s->oam[a & 0x7FF], (size_t)size); return v; } break;
-    case 0x08: case 0x09: return size == 1 ? 0xFF : size == 2 ? 0xFFFF : 0xFFFFFFFFu;   /* no GBA cartridge */
+    case 0x08: case 0x09: case 0x0A:
+        if ((s->exmemcnt >> 7 & 1) != cpu) return 0;            /* the other CPU has the slot */
+        return size == 1 ? 0xFF : size == 2 ? 0xFFFF : 0xFFFFFFFFu;   /* no GBA cartridge */
     }
     return 0;
 }
@@ -770,7 +793,7 @@ Nds *nds_create(const u8 *rom, u32 rom_size) {
     s->ram = calloc(1, 0x400000);
     s->vram = calloc(1, 0xA4000);
     s->rom = rom; s->rom_size = rom_size;
-    s->chip_id = 0x00001FC2;
+    s->chip_id = card_id(s);
     s->vcount = 262;                            /* line 0 is next */
     for (int k = 0; k < 2; k++) {
         Cpu *c = k ? &s->arm7 : &s->arm9;
@@ -853,8 +876,18 @@ static void run_cycles(Nds *s, u32 cycles) {
     }
 }
 
+/* KEYCNT: an interrupt when one of the chosen buttons, or all of them, come to be held (bit 14: on, bit 15: all). Whether they were already is
+ * noted under KEYINPUT, whose place in `io` nothing else uses. */
+static void keypad_irq(Nds *s, int cpu) {
+    const u16 cnt = raw16(s, cpu, 0x132), want = cnt & 0x3FF, held = s->keys & want;
+    const int on = (cnt & 0x4000) && (cnt & 0x8000 ? held == want : held != 0);
+    if (on && !s->io[cpu][0x130]) nds_request_irq(s, cpu, IRQ_KEYPAD);
+    s->io[cpu][0x130] = (u8)on;
+}
+
 static void line_start(Nds *s, u32 line) {
     s->vcount = line;
+    keypad_irq(s, 0); keypad_irq(s, 1);
     capture_line_start(s, line);
     if (line < SCREEN_H && capture_fifo_wanted(s))      /* main memory display: the DMA sends 8 pixels a burst */
         for (int i = 0; i < SCREEN_W / 8; i++) dma_trigger(s, 0, 4);

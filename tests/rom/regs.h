@@ -20,6 +20,7 @@ typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int32_t 
 #define REG_TM0CNT_L    R16(0x04000100)
 #define REG_TM0CNT_H    R16(0x04000102)
 #define REG_KEYINPUT    R16(0x04000130)
+#define REG_KEYCNT      R16(0x04000132)
 #define REG_IPCSYNC     R16(0x04000180)
 #define REG_IPCFIFOCNT  R16(0x04000184)
 #define REG_IPCFIFOSEND R32(0x04000188)
@@ -46,6 +47,7 @@ typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int32_t 
 
 #define IRQ_VBLANK (1u << 0)
 #define IRQ_TIMER0 (1u << 3)
+#define IRQ_KEYPAD (1u << 12)
 #define IRQ_FIFO_NOT_EMPTY (1u << 18)
 
 #define FIFO_SEND_EMPTY (1u << 0)
