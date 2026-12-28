@@ -688,10 +688,10 @@ int main(int argc, char **argv) {
             for (u32 i = 0; i < m->nrun; i++) { const MeshRun *q = &m->run[i]; const float *p = m->v[m->idx[q->first]].p; printf("  %u: mode %u alpha %u id %u attr %x%s%s floor %d flat %d seam %d tex %s %ux%u holes %d cut %d white %d, %u triangles at %.2f %.2f %.2f\n", i, q->attr >> 4 & 3, q->attr >> 16 & 31, q->attr >> 24 & 63, q->attr & 0xFFFF, q->late ? " late" : "", q->hidden ? " hidden" : "", q->floor, q->flat, q->seam, q->tex ? "yes" : "no", q->tex ? q->tex->w : 0, q->tex ? q->tex->h : 0, q->tex ? q->tex->holes : 0, q->tex ? q->tex->cutout : 0, q->tex ? q->tex->white : 0, q->count / 3, p[0], p[1], p[2]); }
         }
         else if (sscanf(l, "time %d", &x) == 1) {
-            double m = 0, d = 0;
+            double m = 0, d = 0; const u32 idle = s->arm9.idle, given = s->arm9.given;
             for (int i = 0; i < x; i++) { double p = ms(); step(); double q = ms(); draw(due); double r = ms(); m += q - p; d += r - q; }
             int fps, pct; hires_info(h, &fps, &pct);
-            printf("a frame of the machine %.2f ms, a picture %.2f ms; the game's 3D %d a second, %d%% followed\n", m / x, d / x, fps, pct);
+            printf("a frame of the machine %.2f ms, a picture %.2f ms; the game's 3D %d a second, %d%% followed; the game waits %.1f%% of its time, Load range %d\n", m / x, d / x, fps, pct, (s->arm9.idle - idle) * 100.0 / (s->arm9.given - given), hires_range(h));
         }
         else if (sscanf(l, "even %d", &x) == 1) {          /* N frames: the processor's time of this thread for the machine and for the picture, whose worst frames say how even it is, and what those had to make */
             extern u32 hd_tex_made; static float m[20000], d[20000]; double ma = 0, da = 0; if (x > 20000) x = 20000;
