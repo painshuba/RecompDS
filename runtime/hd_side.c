@@ -485,6 +485,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     if (fresh) mem[screen].young = 20;          /* a new scene comes together over some pictures */
     else if (mem[screen].young) { mem[screen].young--; fresh = 1; }
     { static int roomy; if (n->roomy > 1 && roomy < 2) { memset(fills, 0, sizeof fills); for (int i = 0; i < 8; i++) lays[i >> 2][i & 3].fills = 0; } roomy = n->roomy; }          /* what was seen of its maps before holds no more */
+    const int place = n->filled && n->frame - n->filled < 90;         /* a level whose map has just been written, sides and all: no need to wait until it scrolls */
     memset(flat, 0, sizeof flat);
     static u8 strip[4][SCREEN_H]; memset(strip, 0, sizeof strip);
     /* begin: by engine: lines of a level's ground at its beginning; they stay when a gap comes into sight at the other side */
@@ -541,6 +542,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         for (int k = 0; k < 2; k++) if (k ? L->pos > seen[1] : L->pos < seen[0]) { reach_[e][bg].cols += wrote ? 0 : abs((L->pos >> 3) - (seen[k] >> 3)); seen[k] = L->pos; }
         if (reach_[e][bg].cols > 7 && L->fills) { L->fills = 0; for (int i = 0; i < 16; i++) if (fills[i] == name) fills[i] = 0; }
         L->begins = !D->round[bg] && L->start > 0 && L->start <= 64 && L->pos < L->start + SIDE;
+        if (place && !D->round[bg] && D->kind[bg] == 1 && !L->slid) L->slid = 1;
         int moved = L->moved > 2, slid = L->slid, lines = 0, again[5] = {0}, pattern = 0, clear = 0;
         for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg] && !(S[y].again[bg] >> 7)) { lines++; for (int k = 0; k < 5; k++) again[k] += S[y].again[bg] >> k & 1; }
         /* two or four alike with nothing round them are a menu's buttons, not a pattern */
@@ -589,8 +591,13 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
                 from = y + 1;
             }
         }
-        if (!L->begins || !L->ok[0] || fresh || ay) memset(begin[e][bg], 0, sizeof begin[e][bg]);
-        if (L->begins && L->ok[0]) { static u8 now_[SCREEN_H]; strips(S, rec, bg, L, fresh, n->frame, now_); for (int y = 0; y < SCREEN_H; y++) begin[e][bg][y] |= now_[y]; }
+        if (!L->begins || !L->ok[0] || fresh || dy > 23) memset(begin[e][bg], 0, sizeof begin[e][bg]);
+        else if (ay) { static u8 went_[SCREEN_H]; memcpy(went_, begin[e][bg], sizeof went_); for (int y = 0; y < SCREEN_H; y++) begin[e][bg][y] = y + ay >= 0 && y + ay < SCREEN_H && went_[y + ay]; }        /* they go with the ground */
+        if (L->begins && L->ok[0]) {
+            static u8 now_[SCREEN_H]; int lone = 1; strips(S, rec, bg, L, fresh, n->frame, now_); for (int y = 0; y < SCREEN_H; y++) begin[e][bg][y] |= now_[y];
+            for (int y = SCREEN_H - 8; y < SCREEN_H; y++) lone &= !begin[e][bg][y] && S[y].in[bg][0][0] >> 15;        /* a path alone, with nothing of the ground under it, is not to stand out over the end */
+            if (lone) memset(begin[e][bg], 0, sizeof begin[e][bg]);
+        }
         for (int k = 0; k < 2; k++) {
             static u8 now_[SCREEN_H]; const int c = !sized(D, bg) && !D->round[bg] && L->ok[k] && L->slid ? torn(S, rec, bg, k, L, fresh, n->frame, now_) : -1;
             const int col = (k ? D->at[bg] + SCREEN_W + c : D->at[bg] - 1 - c) & 511, was = (k ? stop[e][bg][k].col - D->at[bg] - SCREEN_W : D->at[bg] - 1 - stop[e][bg][k].col) & 511;

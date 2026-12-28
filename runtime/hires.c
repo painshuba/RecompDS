@@ -53,7 +53,7 @@ typedef struct {
     s64 time;
     u32 geo;            /* the 3D layer's polygon list */
     int has3d;
-    u8 roomy;                   /* Cpu.roomy then */
+    u8 roomy; u32 filled;       /* Cpu.roomy then, and the frame a whole map was last written in */
     u16 disp3d;
     u8 regs[0x100];
     u8 lines[H], screen[H], mbm[H], mbf[H];
@@ -97,6 +97,7 @@ typedef struct {
 typedef struct { pthread_mutex_t mu; pthread_cond_t wake, done; void (*fn)(void *, int); void *arg; int jobs, next, pending, threads; } Pool;
 
 struct Hires {
+    u32 filled;                 /* the frame a level's map was last written in as a whole, as wide as the picture */
     pthread_mutex_t mu;             /* the rings and what follows up to here */
     Shot *shot[NSHOT]; Geo *geo[NGEO];
     u32 frame, seq;                 /* the last published frame and list */
@@ -335,12 +336,13 @@ void hires_frame(Nds *s, int drawn) {
     Shot *n = h->shot[next % NSHOT];
     s->arm9.beside = hires_reach(h) > 128 ? SIDE : 0;       /* sprites the game would leave out are wanted beside the screen */
     if (s->frame < 2) s->arm9.roomy = 1; else if (!s->arm9.beside && s->arm9.rows) s->arm9.roomy = 0; else if (s->arm9.rows > 24 * 40) s->arm9.roomy = 2;         /* 2: a whole map was written, all with the wide rows; 0: some of it with the DS's */
+    if (s->arm9.beside && s->arm9.rows > 24 * 40) h->filled = next;
     s->arm9.rows = 0;
     range_step(s, h);
     h->spare = h->hd_want && atomic_load(&h->hd) > 0 && !hires_whole && !h->all; h->all = 0;
     h->cur = s->skip_next || (h->rd_frame && n->frame == h->rd_frame) ? 0 : n;
     if (h->cur) n->frame = 0;
-    n = h->cur; if (n) n->roomy = (u8)s->arm9.roomy;
+    n = h->cur; if (n) n->roomy = (u8)s->arm9.roomy, n->filled = h->filled;
     if (n) {
         n->geo = drawn && h->seq > h->before ? h->seq : 0; n->loads = h->loads;
         if (n->geo && h->geo[n->geo % NGEO]->seq == n->geo && !h->geo[n->geo % NGEO]->first) h->geo[n->geo % NGEO]->first = next;
@@ -1397,7 +1399,7 @@ static HdSnap snap_of(Hires *h, const Shot *S, const Way *const mid[2], const Ge
     double step = at - h->hd_at;
     h->hd_next = at;
     HdSnap n = {h->rd_frame, h->hg, a ? h->hg_list : 0, step < 0 || step > 4 ? 1 : (float)step, S->regs, S->disp3d, S->tex + 0x40000, S->has3d && a, {S->rec[0], S->rec[1]}, {S->line[0], S->line[1]}, {S->beside[0], S->beside[1]}, &S->hud, S->turns, 0, S->taken};
-    n.roomy = S->roomy;
+    n.roomy = S->roomy; n.filled = S->filled;
     for (int e = 0; e < 2 && mid; e++) if (mid[e]) {
         n.rec[e] = mid[e]->rec; n.line[e] = mid[e]->line; n.beside[e] = mid[e]->beside; n.mid = n.mid * 31 + mid[e]->made;
         if (mid[e]->line[0].screen == hires_hud_screen(h)) n.hud = &mid[e]->hud;
