@@ -22,12 +22,13 @@ u32 arm7_command(u32 id, u32 arg) {
     return REG_IPCFIFORECV;
 }
 
-volatile u32 vblanks, timer_irqs;
+volatile u32 vblanks, timer_irqs, key_irqs;
 
 __attribute__((target("arm"))) void irq_handler(void) {
     u32 f = REG_IF & REG_IE;
     if (f & IRQ_VBLANK) vblanks++;
     if (f & IRQ_TIMER0) timer_irqs++;
+    if (f & IRQ_KEYPAD) key_irqs++;
     REG_IF = f;
     R32(0x027C3FF8) |= f;               /* tell the BIOS IntrWait */
 }
@@ -133,6 +134,43 @@ static void test_card(void) {
     dbg(line); dbg("\n");
 }
 
+/* a command to the card: 0x100 << size bytes, or one word for size 7 */
+static void card_ask(u32 cmd, u32 a, u32 size, u32 *to) {
+    REG_AUXSPICNT = 0x8000;
+    REG_CARDCMD[0] = (u8)cmd; REG_CARDCMD[1] = (u8)(a >> 24); REG_CARDCMD[2] = (u8)(a >> 16);
+    REG_CARDCMD[3] = (u8)(a >> 8); REG_CARDCMD[4] = (u8)a; REG_CARDCMD[5] = REG_CARDCMD[6] = REG_CARDCMD[7] = 0;
+    REG_ROMCTRL = 0xA0586000u | size << 24;
+    while (REG_ROMCTRL & 0x80000000u) if (REG_ROMCTRL & 0x00800000u) *to++ = REG_CARDDATA;
+}
+static int alike(const u32 *a, const u32 *b, int n) { while (n--) if (a[n] != b[n]) return 0; return 1; }
+
+/* what a card answers where there is nothing to read: a bit for each that is right */
+static void test_card_edges(void) {
+    static u32 want[128], got[256];
+    const u32 capacity = 0x20000u << *(volatile u8 *)0x027FFE14; u32 ok = 0, id;
+    card_ask(0xB7, 0x8000, 1, want);
+    card_ask(0xB7, 0x9000, 1, got); ok |= !alike(got, want, 128);               /* (else the rest says nothing) */
+    card_ask(0xB7, 0x1000, 1, got); ok |= alike(got, want, 128) << 1;           /* below 8000h: the block at 8000h */
+    card_ask(0xB7, capacity + 0x8000, 1, got); ok |= alike(got, want, 128) << 2;    /* behind its end the chip begins again */
+    card_ask(0xB7, capacity + 0xA000 - 0x8000, 1, got); ok |= alike(got, want, 128) << 3;   /* both at once */
+    card_ask(0xB7, 0x8E00, 2, got); ok |= alike(got + 128, want, 128) << 4;     /* a read stays in its 4 KB */
+    card_ask(0xB8, 0, 7, &id); ok |= (id == *(volatile u32 *)0x027FFC00 && (id >> 8 & 0xFF) == (capacity >> 20 ? (capacity >> 20) - 1 : 0)) << 5;
+    REG_ROMCTRL = 0x00008000; ok |= ((REG_ROMCTRL & 0x20008000u) == 0x20000000u) << 6;      /* the reset stays released, the seed bit reads 0 */
+    dbg("cardedge "); dbg_hex(ok); dbg("\n");
+}
+
+/* registers that read otherwise than they were written */
+static void test_registers(void) {
+    volatile u16 *exmem = (volatile u16 *)0x04000204, *slot = (volatile u16 *)0x08000000; volatile u8 *wram = (volatile u8 *)0x04000247;
+    const u16 kept = *exmem; const u8 was = *wram; u32 ok = 0;
+    *exmem = kept & ~0x2080; ok |= *slot != 0; ok |= ((*exmem & 0x2000) != 0) << 1;      /* the GBA slot is ours and empty; bit 13 is always set */
+    *exmem = kept | 0x80; ok |= (*slot == 0) << 2;                              /* the ARM7's: zeros here */
+    *exmem = kept;
+    *wram = 1; ok |= (*wram == 1) << 3; *wram = was; ok |= (*wram == was) << 4;
+    *(volatile u16 *)0x04000300 = 0; ok |= (*(volatile u16 *)0x04000300 == 1) << 5;
+    dbg("regs "); dbg_hex(ok); dbg("\n");
+}
+
 /* screens: engine A shows a picture drawn into VRAM bank A, engine B a tiled background
  * and a sprite that the d-pad moves */
 static void draw_top(void) {
@@ -211,10 +249,13 @@ int main(void) {
     test_hw_math();
     test_dma_tcm();
     test_card();
+    test_card_edges();
+    test_registers();
     REG_POWCNT1 = 0x820F;
     draw_top();
     setup_bottom();
-    REG_IE = IRQ_VBLANK | IRQ_TIMER0;
+    REG_IE = IRQ_VBLANK | IRQ_TIMER0 | IRQ_KEYPAD;
+    REG_KEYCNT = 0x4000 | 1 << 4;                /* the right button: held from frame 35 to 55, one interrupt */
     REG_IF = ~0u;
     REG_DISPSTAT = 1 << 3;                      /* VBlank interrupt */
     REG_TM0CNT_L = (u16)(0x10000 - 1000);
@@ -237,7 +278,7 @@ int main(void) {
             dbg("frames "); dbg_hex(vblanks); dbg("\n");
             dbg("timer "); dbg(t > 230 && t < 300 ? "ok" : "FAIL"); dbg(" "); dbg_hex(t); dbg("\n");
         }
-        if (frame == 60) { dbg("sprite "); dbg_hex((u32)x); dbg(" "); dbg_hex((u32)y); dbg("\n"); dbg("DONE\n"); }
+        if (frame == 60) { dbg("sprite "); dbg_hex((u32)x); dbg(" "); dbg_hex((u32)y); dbg("\n"); dbg("keypad "); dbg_hex(key_irqs); dbg("\n"); dbg("DONE\n"); }
         if (frame == 61) {
             if (bench_test9) bench_test9();
             if (rtc_test9) rtc_test9();

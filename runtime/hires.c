@@ -771,6 +771,29 @@ static void thick(RP *p, RV a, RV b, float n) {
     rows_of(p);
 }
 
+/* The DS shows in a pixel what its upper left corner has (gpu3d_render.c's Cross). Drawing goes by the middles of pixels, so in the DS's own size what the
+ * corners hold is moved by half a pixel, but no more than it varies, for a polygon thin as a hair. In a larger picture the middles are right, as they never
+ * leave the polygon; but a picture that runs backwards over an upright rectangle has a texel less to show than it covers, since games go by the DS. That is
+ * made up for, or it would end in a part of the next picture. Last the 256th of a texel for what rounding takes. */
+static void from_corners(RP *p, int n) {
+    enum { N = sizeof(RV) / 4, S = 7 };
+    float *v[10], most = 0; int a = 1, upright = p->n == 4;
+    for (int k = 0; k < p->n; k++) v[k] = (float *)&p->v[k];
+    for (int k = 1; k + 1 < p->n; k++) { const float q = fabsf((v[k][0] - v[0][0]) * (v[k + 1][1] - v[0][1]) - (v[k + 1][0] - v[0][0]) * (v[k][1] - v[0][1])); if (q > most) { most = q; a = k; } }
+    if (most < 1e-3f || (n > 1 && !upright)) return;
+    const float x1 = v[a][0] - v[0][0], y1 = v[a][1] - v[0][1], x2 = v[a + 1][0] - v[0][0], y2 = v[a + 1][1] - v[0][1], d = 1 / (x1 * y2 - x2 * y1);
+    for (int k = 0; k < p->n && upright; k++) { const float *q = v[(k + 1) % p->n]; upright = fabsf(v[k][0] - q[0]) < .01f || fabsf(v[k][1] - q[1]) < .01f; }
+    for (int j = 2; j < N; j++) {
+        const float g1 = v[a][j] - v[0][j], g2 = v[a + 1][j] - v[0][j], gx = (g1 * y2 - g2 * y1) * d, gy = (g2 * x1 - g1 * x2) * d;
+        float lo = v[0][j], hi = lo, by = n == 1 ? (gx + gy) * -.5f : 0;
+        for (int k = 1; k < p->n; k++) { if (v[k][j] < lo) lo = v[k][j]; if (v[k][j] > hi) hi = v[k][j]; }
+        by = by < lo - hi ? lo - hi : by > hi - lo ? hi - lo : by;
+        if (n > 1 && j >= S && upright && !p->persp) by += (fmaxf(0, -gx) + fmaxf(0, -gy)) * (float)n;
+        for (int k = 0; k < p->n; k++) v[k][j] += by;
+    }
+    for (int k = 0; k < p->n; k++) { p->v[k].s += p->v[k].iw / 256; p->v[k].t += p->v[k].iw / 256; }
+}
+
 static int late(u32 attr, u32 tex, u32 disp) {      /* gpu3d_render.c's late_pass */
     u32 a = attr >> 16 & 31, mode = attr >> 4 & 3, fmt = tex >> 26 & 7;
     if (a && a < 31) return 1;
@@ -864,7 +887,7 @@ static void prepare(Hires *h, const Shot *s, const Geo *a, const Geo *b, float t
             RP *o = new_rp(h);
             if (!o) return;
             *o = r;
-            if (fabsf(area) < 0.02f * (len + 0.01f)) thick(o, r.v[fa], r.v[fb], (float)n); else rows_of(o);     /* no area: a line or a dot, drawn all the same */
+            if (fabsf(area) < 0.02f * (len + 0.01f)) thick(o, r.v[fa], r.v[fb], (float)n); else { from_corners(o, n); rows_of(o); }     /* no area: a line or a dot, drawn all the same */
         }
         int l = late(attr, p->tex, s->disp3d);
         s32 top = (s32)floorf(lo), bot = (s32)floorf(hi);

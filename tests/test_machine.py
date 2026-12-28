@@ -19,7 +19,8 @@ res, got = go('screen.png'); print(res.stderr.strip())
 bad = []
 for l in open(os.path.join(R, 'host_ref.txt')).read().splitlines():
     if got.get(l.split()[0]) != l: bad.append(f'suite: expected "{l}", got "{got.get(l.split()[0])}"')
-want = {'dmatcm': 'dmatcm 00000008 00000008', 'hwmath': 'hwmath ok 00000000', 'card': 'card Hello from the cartridge!', 'ipc': 'ipc 00000004 00000007 0000000a 0000000d 00000010', 'sprite': 'sprite 000000a0 0000006c', 'DONE': 'DONE'}
+want = {'dmatcm': 'dmatcm 00000008 00000008', 'hwmath': 'hwmath ok 00000000', 'card': 'card Hello from the cartridge!', 'ipc': 'ipc 00000004 00000007 0000000a 0000000d 00000010', 'sprite': 'sprite 000000a0 0000006c', 'DONE': 'DONE',
+        'cardedge': 'cardedge 0000007f', 'regs': 'regs 0000003f', 'keypad': 'keypad 00000001'}
 want |= {l.split()[0]: l for l in extra}
 for k, v in want.items():
     if got.get(k) != v: bad.append(f'expected "{v}", got "{got.get(k)}"')

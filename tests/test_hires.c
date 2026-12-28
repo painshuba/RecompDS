@@ -62,11 +62,11 @@ static void ppm(const char *dir, const char *name, HiresImage im) {
     fprintf(f, "P6 %d %d 255\n", w, hh); for (int i = 0; i < w * hh; i++) { u8 c[3] = {(u8)(im.px[i] >> 16), (u8)(im.px[i] >> 8), (u8)im.px[i]}; fwrite(c, 1, 3, f); } fclose(f);
 }
 static int far_off(u32 a, u32 b, int tol) { for (int k = 0; k < 24; k += 8) if (abs((int)(a >> k & 255) - (int)(b >> k & 255)) > tol) return 1; return 0; }
-/* share of pixels that are neither the DS's nor one of its neighbours' */
+/* share of pixels that are neither the DS's nor one of its neighbours'; of a larger picture, its upper left pixel in each of the DS's, for that is what the DS shows */
 static double differs(const u32 *ds, HiresImage im, int near) {
     int bad = 0, n = im.scale;
     for (int y = 0; y < 192; y++) for (int x = 0; x < 256; x++) {
-        u32 c = im.px[(y * n + n / 2) * 256 * n + x * n + n / 2]; int ok = 0;
+        u32 c = im.px[y * n * 256 * n + x * n]; int ok = 0;
         for (int dy = -near; dy <= near && !ok; dy++) for (int dx = -near; dx <= near && !ok; dx++) if (y + dy >= 0 && y + dy < 192 && x + dx >= 0 && x + dx < 256) ok = !far_off(c, ds[(y + dy) * 256 + x + dx], 12);
         bad += !ok;
     }
@@ -254,6 +254,22 @@ int main(int argc, char **argv) {
             n++; wrong += fabs(d - apart * .2) > 1; if (gn) walker = fmax(walker, fabs(gx_ / gn / 4 - 128));
         }
         if (wrong || walker > 1) { printf("FAILED: posts that a camera goes by: %d of %d moments off their way; what goes with the camera is off by %.1f\n", wrong, n, walker); bad = 1; } else printf("  ok   a row of equal posts goes the camera's way in %d moments between, and what walks along stays\n", n);
+    }
+    {   /* a picture mirrored in its own size, given as games do: from its last texel down to the one before its first. Nothing of what lies beside it may show */
+        io16(0x60, 1); io16(0x50, 0); io16(0x6C, 0); static const double one[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x += 2) { int in = x >= 8 && x < 24 && y >= 8 && y < 24; vram_texslot[0][(y * 32 + x) / 2] = in ? x < 16 ? 0x11 : 0x22 : 0x44; }
+        for (int f = 0; f < 4; f++) {
+            gx(0x10, 0); mtx(one); gx(0x10, 2); gx(0x15, 0); gx(0x60, 0xBFFF0000); gx(0x2A, texparam(0, 3, 2, 2, 0)); gx(0x2B, 0); gx(0x29, 0x1F0000 | 0xC0 | 1u << 24); gx(0x40, 1); gx(0x20, 0x7FFF);
+            uv(23, 8); vtx(-.125, 16 / 96., 0); uv(23, 24); vtx(-.125, 0, 0); uv(7, 24); vtx(0, 0, 0); uv(7, 8); vtx(0, 16 / 96., 0); gx(0x50, 0); run();
+        }
+        HiresImage im[2]; int wrong = 0, seen = 0; const u32 *ds = s->fb[0], left = ds[90 * 256 + 113], right = ds[90 * 256 + 126];
+        for (int n = 0; n <= 4; n += 1 + (n > 0)) {             /* 0: the DS's own */
+            if (n) { o = (HiresOptions){n, 0, 0}; hires_draw(h, due, &o, im); if (im[0].scale != n) { wrong = -1; break; } }
+            const int m = n ? n : 1; const u32 *px = n ? im[0].px : ds;
+            for (int y = 82 * m; y < 94 * m; y++) for (int x = 112 * m; x < 128 * m; x++) { seen++; wrong += far_off(px[y * 256 * m + x], x < 120 * m ? left : right, 12); }
+        }
+        int ok = !wrong && seen && far_off(left, right, 24); bad |= !ok;
+        printf("%s a mirrored picture ends where it should: %d of %d pixels wrong\n", ok ? "  ok  " : "FAILED", wrong, seen);
     }
     /* softened 2D and odd moments: nothing to compare, but every size must come out whole */
     for (int q = 1; q <= 8; q++) for (int soft = 0; soft < 2; soft++) { o = (HiresOptions){q, 60 * (q & 1), soft}; run(); hires_draw(h, due - 5 * FR * (q % 3), &o, im); if (im[0].scale % q || im[0].scale > 8 || !im[1].px) { printf("FAILED: %dx softened %d gives %dx\n", q, soft, im[0].scale); bad = 1; } }
