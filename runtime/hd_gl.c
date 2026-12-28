@@ -1141,10 +1141,11 @@ void hdgl_textures(HdTex *const *list, u32 n, const HdSettings *S, int pictures)
 }
 
 /* ---- a screen, 2D and 3D together ---- */
-static struct { GLuint t, f; int w, h, there, e; u32 layer, at, mid; float stretch, ex; int soft2, three, copy, had; HdRec beside[192][2 * SIDE]; } pic[2];
+static struct { GLuint t, f; int w, h, there, e; u32 layer, at, mid, made; float stretch, ex; int soft2, three, copy, had; HdRec beside[192][2 * SIDE]; } pic[2];
 float hdgl_across(int i) { return pic[i & 1].ex > 128 ? 1 + (pic[i & 1].ex / 128 - 1) * pic[i & 1].stretch : 1; }
 static int hud_out[2];
 int hdgl_hud_out(int i) { return hud_out[i & 1]; }
+u32 hdgl_made(int i) { return pic[i & 1].made; }
 HdPicture hdgl_picture(int i) { return (HdPicture){pic[i & 1].t, pic[i & 1].w, pic[i & 1].h}; }
 /* The wide picture that the game took a copy of, before the light of the whole screen, which often is all white or black then: where that copy is shown as a bitmap, this is shown instead. */
 static struct { GLuint t, f; int w, h, there; float ex; u32 frame; } kept;
@@ -1194,6 +1195,7 @@ int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) 
     int news = notes(n, e, S, pic[screen].beside, hud_out[screen]);
     /* a screen where nothing has changed keeps its picture */
     if (!news && pic[screen].copy == pic[screen].had && (e || !n->line[0][96].taken) && pic[screen].there && pic[screen].e == e && pic[screen].layer == (t3 ? layers : 0) && pic[screen].ex == ex && pic[screen].soft2 == S->smooth2d && pic[screen].three == (t3 != 0)) { clock_out(); return 1; }
+    static u32 made; pic[screen].made = ++made;
     pic[screen].there = 1; pic[screen].had = pic[screen].copy; pic[screen].e = e; pic[screen].layer = t3 ? layers : 0; pic[screen].ex = ex; pic[screen].soft2 = S->smooth2d; pic[screen].three = t3 != 0;
     fresh(pic[screen].f, pw, ph, p_screen);
     bind(0, t_rec[e]); bind(1, t_line[e]); bind(2, t_i2[e]); bind(3, t3 ? t3 : t_white);

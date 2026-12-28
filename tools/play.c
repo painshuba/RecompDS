@@ -718,7 +718,7 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "chip %d", &x) == 1) {
             void (*say)(int) = (void (*)(int))dlsym(RTLD_DEFAULT, "nullgl_say"); int *each = (int *)dlsym(RTLD_DEFAULT, "nullgl_log"); y = 0; sscanf(l, "chip %*d %d", &y);
             if (!say || !each) printf("chip: only with the stand-in, LD_LIBRARY_PATH=build/nullgl\n");
-            else { say(0); *each = y; for (int i = 0; i < x; i++) { step(); draw(due); paint(0); paint(1); } say(x); *each = 0; }
+            else { say(0); *each = y; for (int i = 0; i < x; i++) { step(); draw(due); for (int k = 0; k < 2; k++) { static u32 was[2]; if (!im[k].made || im[k].made != was[k]) paint(k); was[k] = im[k].made; } } say(x); *each = 0; }
         }
         else if (!strncmp(l, "warm", 4)) { double p = cpu_ms(); hires_warm(h); printf("the chip is ready after %.1f ms\n", cpu_ms() - p); }
         else if (!strncmp(l, "quit", 4)) break;

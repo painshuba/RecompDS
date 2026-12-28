@@ -181,7 +181,7 @@ static s64 now_ns(void);
 static int enlarged(int scale) { int s = scale; while (s < 4) s += scale; return s; }
 static pthread_mutex_t win_mu = PTHREAD_MUTEX_INITIALIZER, frame_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t frame_cv = PTHREAD_COND_INITIALIZER;
-static struct { ANativeWindow *w; Direct *d; int size, hz, rate, dirty, vw, vh; s64 posted; } win[2];      /* vw, vh: its size when it came; size: enlargement its buffers have, -1: they are as large as it; hz: the most its display can show */
+static struct { ANativeWindow *w; Direct *d; int size, hz, rate, dirty, vw, vh; u32 made; s64 posted; } win[2];      /* made: the picture it shows or waits for (HiresImage); vw, vh: its size when it came; size: enlargement its buffers have, -1: they are as large as it; hz: the most its display can show */
 static u32 shown[2][SCREEN_W * SCREEN_H];
 static u32 whole[2][SCREEN_W * SCREEN_H];    /* the last one with the DS's own 3D in it: most frames go without under a remastered picture */
 static int bare;
@@ -561,7 +561,11 @@ static void *present(void *arg) {
             flat[i] = plain && img[i].scale == 1;
             if (again) win[i].dirty = 1;
             if (flat[i] && was_flat) put(i, (HiresImage){mine[i], 1, 0}, 0, now, born);        /* gone already, unless no picture was free */
-            else { if (fresh) win[i].dirty = 1; put(i, img[i], on ? hz : 0, now, born); }
+            else {              /* a screen where nothing has changed is left as it is; only an effect of the player's own may move by itself */
+                if (fresh && (!img[i].made || img[i].made != win[i].made || atomic_load(&opt_effect) == EF_OWN)) win[i].dirty = 1;
+                put(i, img[i], on ? hz : 0, now, born);
+            }
+            win[i].made = img[i].made;
         }
         pthread_mutex_unlock(&win_mu);
         s64 t1 = now_ns();

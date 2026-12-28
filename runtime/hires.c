@@ -1376,7 +1376,7 @@ static int remastered(Hires *h, const Shot *S, const Way *const mid[2], const Ge
     int ok = !n.has3d || hd_layer(h, &n, o, S->side, 0) >= 0;
     for (int i = 0; ok && i < 2; i++) {
         int mine = n.has3d && S->side == i, w = o->view[i][0], hh = o->view[i][1];
-        if (S->turns && !mine && h->hd_there[i]) { out[i] = (HiresImage){0, 4, 2}; continue; }     /* its own turn comes next: until then it keeps its last picture */
+        if (S->turns && !mine && h->hd_there[i]) { out[i] = (HiresImage){0, 4, 2, hdgl_made(i)}; continue; }     /* its own turn comes next: until then it keeps its last picture */
         int more = o->hd.smooth2d || (o->hd.wide && w * 3 > hh * 4 + 12);
         if (more) atomic_fetch_and(&h->plain, ~(1 << i)); else atomic_fetch_or(&h->plain, 1 << i);
         if (!mine) for (int e = 0; e < 2; e++) more &= n.line[e][H / 2].screen != i || !n.line[e][H / 2].unnoted;
@@ -1384,7 +1384,7 @@ static int remastered(Hires *h, const Shot *S, const Way *const mid[2], const Ge
             ok = hdgl_screen(&n, &o->hd, i, w, hh);
             atomic_store(&h->across[i], (int)(hdgl_across(i) * 1000));
             h->hd_there[i] = ok;
-            out[i] = (HiresImage){0, 4, 2};
+            out[i] = (HiresImage){0, 4, 2, hdgl_made(i)};
         } else { const u32 *fb = S->fb[i]; for (int e = 0; e < 2; e++) if (mid[e] && mid[e]->line[H / 2].screen == i && mid[e]->line[H / 2].unnoted) fb = mid[e]->fb; memcpy(h->out[i], fb, sizeof S->fb[i]); out[i] = (HiresImage){h->out[i], 1, 0}; h->hd_there[i] = 0; atomic_store(&h->across[i], 1000); }
     }
     learnt_.drawn = n.frame;

@@ -19,7 +19,7 @@ typedef struct Hires Hires;
 
 #define HIRES_MAX 8
 
-typedef struct { const u32 *px; int scale, gpu; } HiresImage;  /* 0xAARRGGBB, 256 * scale by 192 * scale; gpu: px is NULL and hires_paint finishes it; 2: a remastered one */
+typedef struct { const u32 *px; int scale, gpu; u32 made; } HiresImage;  /* made: another number for each new picture of this screen, 0: not known; 0xAARRGGBB, 256 * scale by 192 * scale; gpu: px is NULL and hires_paint finishes it; 2: a remastered one */
 
 typedef struct {
     int scale;          /* the 3D layer: 1 to HIRES_MAX */
