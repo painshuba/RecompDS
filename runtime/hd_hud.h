@@ -9,6 +9,7 @@ typedef struct {
     s16 x, y, w, h;
     u32 kind;                   /* what it looks like, wherever it is: tile and palette; for an island its place in the map */
     s8 to;                      /* the answer: -1 it goes to the left edge, 1 to the right one, 0 it stays */
+    s16 group;                  /* and the first piece of the group it is in */
 } HudPiece;
 typedef struct {
     u32 frame;

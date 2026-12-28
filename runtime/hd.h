@@ -54,6 +54,7 @@ typedef struct { s16 x, y, w, h; s8 to; } HudGo;        /* one of them as the DS
 typedef struct {
     int goes; HudGo go[HUD_GOES];
     u8 on[192];                 /* 0: none on this line; else 1 + the engine */
+    u8 over[192];               /* bit by background: it lies before them, and covers them where they are shown as well */
     HdRec px[192][2][HUD_WIDE]; /* the outermost columns at the left and at the right, from left to right. pos3d: how many layers of it are there: 0, 1 or 2; fl without HD_SOLID3D */
 } HdHud;
 

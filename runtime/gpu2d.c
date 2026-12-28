@@ -517,8 +517,9 @@ static int hides_2d(const int *id_of, const int *pr_of, int n, const Layer *bgs,
  * Looked for as the first line is drawn, when the frame's sprites and maps are in place. */
 static struct {
     int engine, any, sprites;       /* sprites: some of them go */
-    u32 lines[6], mixed[6], pick[4], rest[4];       /* the lines with something of it, and those with other sprites too; which sprites go, and the others */
-    int n; struct { s16 x0, x1, y0, y1; u8 bg; } land[HUD_PIECES];        /* what goes of the backgrounds */
+    u32 lines[6], mixed[6], pick[4], rest[4], show[4];       /* the lines with something of it, and those with other sprites too; which sprites go, the others, and those that go and are seen */
+    int hides;                      /* what goes is not all seen: something lies before it */
+    int n; struct { s16 x0, x1, y0, y1; u8 bg, hidden; } land[HUD_PIECES];        /* what goes of the backgrounds */
 } hud;
 typedef struct { int en[4], type[4], prio[4]; } Shown;
 
@@ -569,6 +570,31 @@ static int islands(int engine, const u8 *io, u32 dispcnt, int bg, HudPiece *p, u
         p[n++] = (HudPiece){(s16)(c0 * 8 - (int)(h & 7)), (s16)(y0 * 8 - (int)(v & 7)), (s16)((c1 - c0) * 8), (s16)((y1 - y0 + 1) * 8), 1u << 31 | (u32)bg << 24 | ((c0 + (h >> 3)) & 63) << 8 | ((y0 + (v >> 3)) & 63), 0};
     }
     return n;
+}
+/* A box that opens over a piece, and stays where it is, covers it as a whole or not at all: a piece that has gone elsewhere must not be left there as rags. Marks the groups of which it
+ * covers half or more. */
+static void hud_covered(Nds *s, int engine, const u8 *io, u32 dispcnt, const Shown *L, const HudPiece *p, const u8 *of, const u8 *num, int n, u8 *hidden) {
+    static int all[HUD_PIECES], under[HUD_PIECES]; u32 rest[4] = {0}; int any = 0;
+#define PRIO(i) (of[i] < 4 ? L->prio[of[i]] : rd16v(s->oam + engine * 0x400 + num[i] * 8 + 4) >> 10 & 3)
+#define BEFORE(k, i) (of[k] == 4 ? PRIO(k) < PRIO(i) || (PRIO(k) == PRIO(i) && (of[i] < 4 || num[k] < num[i])) : PRIO(k) < PRIO(i) || (of[i] < 4 && PRIO(k) == PRIO(i) && of[k] < of[i]))
+    for (int i = 0; i < n; i++) { all[i] = under[i] = 0; hidden[i] = 0; if (!p[i].to && of[i] == 4) rest[num[i] >> 5] |= 1u << (num[i] & 31); }
+    for (int i = 0; i < n; i++) if (p[i].to) {
+        const int x0 = p[i].x < 0 ? 0 : p[i].x, x1 = p[i].x + p[i].w > SCREEN_W ? SCREEN_W : p[i].x + p[i].w, y0 = p[i].y < 0 ? 0 : p[i].y, y1 = p[i].y + p[i].h > SCREEN_H ? SCREEN_H : p[i].y + p[i].h;
+        u8 by[5] = {0}; int some = 0;
+        if (x1 <= x0 || y1 <= y0) continue;
+        for (int k = 0; k < n; k++) if (!p[k].to && p[k].x < x1 && p[k].x + p[k].w > x0 && p[k].y < y1 && p[k].y + p[k].h > y0 && BEFORE(k, i)) by[of[k]] = 1, some = 1;
+        if (some) for (int y = y0 + 1; y < y1; y += 4) {
+            u8 off[SCREEN_W] = {0};
+            for (int b = 0; b < 4; b++) if (by[b]) { Layer l; bg_line(s, engine, io, dispcnt, b, L->type[b], y, &l, 0, SCREEN_W); for (int x = x0; x < x1; x++) off[x] |= l.px[x] >> 15; }
+            if (by[4]) { ObjLine o; objects(s, engine, io, dispcnt, y, &o, 0, SCREEN_W, rest); for (int x = x0; x < x1; x++) off[x] |= o.col[x] >> 15; }
+            for (int x = x0; x < x1; x++) under[p[i].group] += off[x] * 4;
+        }
+        all[p[i].group] += (x1 - x0) * (y1 - y0);
+        any |= under[p[i].group] != 0;
+    }
+    if (any) for (int i = 0; i < n; i++) hidden[i] = p[i].to && under[p[i].group] * 2 >= all[p[i].group];
+#undef BEFORE
+#undef PRIO
 }
 static struct { u16 h, v; } was[4];
 static void hud_find(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d, const Shown *L) {
@@ -640,12 +666,14 @@ static void hud_find(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d, co
     }
     if (area > SCREEN_W * SCREEN_H * (c.closed == 2 ? 65 : 45) / 100) c.closed = 1;
     hud_decide(p, n, &c);
-    memset(hud.lines, 0, sizeof hud.lines); memset(hud.pick, 0, sizeof hud.pick);
+    static u8 hidden[HUD_PIECES]; hud_covered(s, engine, io, dispcnt, L, p, of, num, n, hidden);
+    memset(hud.lines, 0, sizeof hud.lines); memset(hud.pick, 0, sizeof hud.pick); memset(hud.show, 0, sizeof hud.show); hud.hides = 0;
     for (int i = 0; i < n; i++) if (p[i].to) {
         hud.any = 1;
-        if (U->goes < HUD_GOES) U->go[U->goes++] = (HudGo){p[i].x, p[i].y, p[i].w, p[i].h, p[i].to};
-        if (of[i] == 4) { hud.sprites = 1; hud.pick[num[i] >> 5] |= 1u << (num[i] & 31); }
-        else { hud.land[hud.n].x0 = p[i].x; hud.land[hud.n].x1 = (s16)(p[i].x + p[i].w); hud.land[hud.n].y0 = p[i].y; hud.land[hud.n].y1 = (s16)(p[i].y + p[i].h); hud.land[hud.n++].bg = of[i]; }
+        hud.hides |= hidden[i];
+        if (U->goes < HUD_GOES && !hidden[i]) U->go[U->goes++] = (HudGo){p[i].x, p[i].y, p[i].w, p[i].h, p[i].to};
+        if (of[i] == 4) { hud.sprites = 1; hud.pick[num[i] >> 5] |= 1u << (num[i] & 31); if (!hidden[i]) hud.show[num[i] >> 5] |= 1u << (num[i] & 31); }
+        else { hud.land[hud.n].x0 = p[i].x; hud.land[hud.n].x1 = (s16)(p[i].x + p[i].w); hud.land[hud.n].y0 = p[i].y; hud.land[hud.n].y1 = (s16)(p[i].y + p[i].h); hud.land[hud.n].hidden = hidden[i]; hud.land[hud.n++].bg = of[i]; }
         for (int y = p[i].y < 0 ? 0 : p[i].y; y < p[i].y + p[i].h && y < SCREEN_H; y++) hud.lines[y >> 5] |= 1u << (y & 31);
     }
     for (int i = 0; i < 4; i++) hud.rest[i] = ~hud.pick[i];
@@ -666,7 +694,7 @@ static void hud_line(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, Hd
     for (int i = 0; i < hud.n; i++) if (line >= hud.land[i].y0 && line < hud.land[i].y1) {
         const int b = hud.land[i].bg;
         if (!(cut >> b & 1)) { left[b] = bgs[b]; memset(land[b], 0, SCREEN_W); cut |= 1 << b; }
-        for (int x = hud.land[i].x0 < 0 ? 0 : hud.land[i].x0; x < hud.land[i].x1 && x < SCREEN_W; x++) { left[b].px[x] = 0; land[b][x] = 1; }
+        for (int x = hud.land[i].x0 < 0 ? 0 : hud.land[i].x0; x < hud.land[i].x1 && x < SCREEN_W; x++) { left[b].px[x] = 0; land[b][x] = hud.land[i].hidden ? 2 : 1; }
     }
     if (cut) for (int b = 0; b < 4; b++) if (!(cut >> b & 1)) left[b] = bgs[b];
     /* a window in the shape of sprites goes with them: a box that hides the 3D behind it */
@@ -678,7 +706,10 @@ static void hud_line(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, Hd
         holes &= is3d && (out & 1) && !(in & 1);
     }
     notes(rec, id_of, pr_of, n, cut ? left : bgs, objon && hud.sprites ? &rest : obj, objon && hud.sprites && (dispcnt & 0x8000) && in != out ? open : wmask, backdrop, is3d, blind, any_semi);
-    U->on[line] = (u8)(1 + engine);
+    U->on[line] = (u8)(1 + engine); U->over[line] = 0;
+    if (hud.hides && objon && hud.sprites) { objects(s, engine, io, dispcnt, line, &own, 0, SCREEN_W, hud.show); if (holes) for (int x = 0; x < SCREEN_W; x++) shut[x] &= own.win[x]; }
+    int seen = 0;               /* a background before the first of its pieces that has something here covers them, where they are and where they go */
+    for (int j = 0; j < n && !seen; j++) { const int id = id_of[j]; if (id == 4) seen = objon && hud.sprites; else if (cut >> id & 1 || (id == 0 && is3d)) seen = 1; else U->over[line] |= (u8)(1 << id); }
     memset(U->px[line], 0, sizeof U->px[line]);
     for (int k = 0; k < 2; k++) for (int i = 0; i < HUD_WIDE; i++) {
         const int x = k ? SCREEN_W - HUD_WIDE + i : i;
@@ -691,11 +722,11 @@ static void hud_line(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, Hd
             u16 v;
             if (id == 4) {
                 if (obj->prio[x] != pr_of[j] || !((v = obj->col[x]) & 0x8000)) continue;
-                if (!hud.sprites || own.prio[x] != obj->prio[x] || own.col[x] != v) break;
+                if (!hud.sprites || own.prio[x] != obj->prio[x] || own.col[x] != v) { if (hud.hides) continue; break; }
                 if (!o->pos3d && obj->semi[x]) o->fl |= (u8)(obj->semi[x] == 2 ? HD_OBJALPHA | (obj->eva[x] - 1) << 4 : HD_SEMI);
             } else {
                 if (!((v = bgs[id].px[x]) & 0x8000)) continue;
-                if (!(cut >> id & 1) || !land[id][x]) break;
+                if (!(cut >> id & 1) || land[id][x] != 1) { if (hud.hides || U->over[line] >> id & 1) continue; break; }
             }
             if (!o->pos3d) { o->c1 = v & 0x7FFF; o->id1 = (u8)id; o->fl |= wmask[x] >> 5 & 1; } else { o->c2 = v & 0x7FFF; o->id2 = (u8)id; }
             o->pos3d++;

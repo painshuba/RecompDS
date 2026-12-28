@@ -920,6 +920,7 @@ static void hud_row(const HdHud *U, int y, int out, HdRec rec[256], HdRec beside
         const int x = k ? 256 - HUD_WIDE + i + out : i - out;
         if (!p->pos3d || x < -SIDE || x >= 256 + SIDE) continue;
         HdRec *t = x < 0 ? &beside[SIDE + x] : x > 255 ? &beside[SIDE + x - 256] : &rec[x];
+        if (t->pos3d && t->id1 < 4 && U->over[y] >> t->id1 & 1) continue;         /* a box that has opened over it */
         const u8 solid = t->fl & HD_SOLID3D;
         if (p->pos3d > 1) *t = *p, t->pos3d = 3;
         else *t = (HdRec){p->c1, t->c1, p->id1, t->id1, (u8)(t->pos3d ? 3 : 1), p->fl};

@@ -377,7 +377,7 @@ void hires_part_same(Hires *h, int e, int y, const u32 *px) {
     w->line[y] = c->line[e][y];
     if (c->line[e][y].unnoted) memcpy(w->fb + y * W, px, W * sizeof *px); else memcpy(w->rec[y], c->rec[e][y], sizeof w->rec[y]);
     if (hires_side(h, e, y)) w->beside[y] = c->beside[e][y];
-    if (c->hud.on[y] == e + 1) { w->hud.on[y] = c->hud.on[y]; memcpy(w->hud.px[y], c->hud.px[y], sizeof w->hud.px[y]); }
+    if (c->hud.on[y] == e + 1) { w->hud.on[y] = c->hud.on[y]; w->hud.over[y] = c->hud.over[y]; memcpy(w->hud.px[y], c->hud.px[y], sizeof w->hud.px[y]); }
     hires_parted(h);
 }
 void hires_parted(Hires *h) { h->mid_line->lines++; h->mid_line = 0; }
@@ -1442,7 +1442,7 @@ static HdSnap wipe_screen(const Shot *S, const HdSnap *n, const Wipe *w, int scr
             P->line[to][y] = (HdLine){.screen = (u8)screen}; P->beside[to][y].on = 2;
         } else memcpy(P->rec[to][y], own ? n->rec[q][z] : S->rec[q][z], sizeof P->rec[to][y]);
         const HdHud *u = own ? n->hud : &S->hud;
-        if (u && u->on[z] == q + 1) { P->hud.on[y] = (u8)(to + 1); memcpy(P->hud.px[y], u->px[z], sizeof P->hud.px[y]); }
+        if (u && u->on[z] == q + 1) { P->hud.on[y] = (u8)(to + 1); P->hud.over[y] = u->over[z]; memcpy(P->hud.px[y], u->px[z], sizeof P->hud.px[y]); }
     }
     for (int k = 0; k < 2; k++) { o.rec[k] = P->rec[k]; o.line[k] = P->line[k]; o.beside[k] = P->beside[k]; }
     o.hud = &P->hud; o.split = 1; o.mid = n->mid * 31 + 2 + (u32)(w->cut + 1);
