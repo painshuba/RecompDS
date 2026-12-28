@@ -3,7 +3,7 @@
  *   run N | keys abxylrseUDWE or - | press KEYS [frames] | touch X Y | finger X Y (as the app does it: X may lie beside the DS's screen, and pieces of the HUD are hit where they are seen) | up | tap X Y | mash N | store FILE | load FILE
  *   ds FILE            both screens as the DS has them, PNG; under a remastered picture only with `set whole 1` before the last frame
  *   hd FILE [screen]   the remastered one of the screen with the 3D
- *   set NAME VALUE     w h scale tex shading shadows round wide hud soft smooth remaster size phase (microseconds from a frame to its picture)
+ *   set NAME VALUE     w h scale percent tex shading shadows round wide hud soft smooth remaster size phase (microseconds from a frame to its picture)
  *   clock TIME         the machine's clock: YYYY-MM-DDTHH:MM:SS
  *   moves N, regs N E  N frames: how the 2D layers, windows and sprites are placed in each, of both engines or in full of engine E
  *   seq N PREFIX K [screen]  N frames, every K-th picture kept as PREFIX000.png...; K 0: none

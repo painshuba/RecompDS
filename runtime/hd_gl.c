@@ -541,7 +541,7 @@ static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L
                     const float *p = m->v[at].p, *f = m->f ? m->f[at] : p;
                     o[0] = p[0] * P[0] + p[1] * P[4] + p[2] * P[8] + P[12]; o[1] = p[0] * P[1] + p[1] * P[5] + p[2] * P[9] + P[13]; o[2] = p[0] * P[3] + p[1] * P[7] + p[2] * P[11] + P[15];
                     o[3] = f[0] * r[0] + f[1] * r[1] + f[2] * r[2]; o[4] = f[0] * u[0] + f[1] * u[1] + f[2] * u[2]; o[5] = f[0] * s[0] + f[1] * s[1] + f[2] * s[2];
-                    for (int x = 0; x < 2; x++) { if (o[3 + x] < run[x]) run[x] = o[3 + x]; if (o[3 + x] > run[2 + x]) run[2 + x] = o[3 + x]; }
+                    if (!only) for (int x = 0; x < 2; x++) { if (o[3 + x] < run[x]) run[x] = o[3 + x]; if (o[3 + x] > run[2 + x]) run[2 + x] = o[3 + x]; }
                     if (!only && o[5] < lo[2]) lo[2] = o[5];
                     if (!only && o[5] > hi[2]) hi[2] = o[5];
                 }
@@ -551,6 +551,8 @@ static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L
             if ((V[0][0] > V[0][2] * wide && V[1][0] > V[1][2] * wide && V[2][0] > V[2][2] * wide) || (-V[0][0] > V[0][2] * wide && -V[1][0] > V[1][2] * wide && -V[2][0] > V[2][2] * wide) ||
                 (V[0][1] > V[0][2] * high && V[1][1] > V[1][2] * high && V[2][1] > V[2][2] * high) || (-V[0][1] > V[0][2] * high && -V[1][1] > V[1][2] * high && -V[2][1] > V[2][2] * high)) continue;
             if (q->hidden) continue;
+            if (only && V[0][3] >= look[0] && V[1][3] >= look[0] && V[2][3] >= look[0] && V[0][3] <= look[2] && V[1][3] <= look[2] && V[2][3] <= look[2] &&
+                V[0][4] >= look[1] && V[1][4] >= look[1] && V[2][4] >= look[1] && V[0][4] <= look[3] && V[1][4] <= look[3] && V[2][4] <= look[3]) continue;        /* no more than is known already */
             for (int plane = 0; plane < 5 && c >= 3; plane++) {
                 float d[10]; int in = 0, k2 = 0;
                 for (int e = 0; e < c; e++) { const float *o = v[now][e]; d[e] = plane == 0 ? o[2] - 1e-3f : plane == 1 ? o[2] * wide - o[0] : plane == 2 ? o[2] * wide + o[0] : plane == 3 ? o[2] * high - o[1] : o[2] * high + o[1]; in += d[e] >= 0; }
