@@ -505,7 +505,9 @@ static float five(u32 v) { return (float)(v & 31) / 31.0f; }
 /* The sun's view of what the camera sees: a matrix from view space to its map. 0 when there is nothing to cast. */
 static float ten(const float *P) { return P[11] != 0 ? -P[10] / P[11] : P[10]; }       /* depth is P[14] / w less this, whatever the scale of w */
 static int which_view;                  /* as scene_view has it */
-static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L, float *texel) {
+static u8 outside[GEO_POLYS + 1];        /* by run: all of its shadow falls where nobody looks */
+/* used: the part of the map that is looked at, as places on it (from left, bottom, to right, top) */
+static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L, float *texel, int *used) {
     float s[3], r[3], u[3], l = sqrtf(sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]);
     for (int i = 0; i < 3; i++) s[i] = sun[i] / (l > 0 ? l : 1);
     const float *up = m->up;
@@ -520,12 +522,14 @@ static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L
     float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f}, far = 0, all = 0, bin[256] = {0};
     const float wide = ext3 / 128 * 1.08f, high = 1.08f;
     static float place[200000][6]; static u32 place_of[200000], seen_run;
+    static float reach[GEO_POLYS + 1][4]; float look[4] = {1e30f, 1e30f, -1e30f, -1e30f};            /* across and along: of each run, and of all that a shadow can be seen on */
     u32 n = 0;
     for (u32 k = 0; k < m->nrun; k++) {
         const MeshRun *q = &m->run[k];
-        if (q->late || q->flat || q->seam == 1 || q->floor == 3) continue;
-        const float *P = m->proj[q->proj];
-        seen_run++;
+        if (q->flat || q->floor == 3 || (m->fade > .98f && (q->attr >> 4 & 3) == 3 && q->dark)) continue;
+        const int only = q->late || q->seam == 1;               /* it casts none, but one may fall on it */
+        const float *P = m->proj[q->proj]; float *run = reach[k];
+        seen_run++; run[0] = run[1] = 1e30f; run[2] = run[3] = -1e30f;
         for (u32 i = q->first; i + 2 < q->first + q->count; i += 3) {
             float v[2][10][6];          /* x, y, w on the picture; place across, along and towards the sun's view */
             int c = 3, now = 0;
@@ -537,15 +541,16 @@ static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L
                     const float *p = m->v[at].p, *f = m->f ? m->f[at] : p;
                     o[0] = p[0] * P[0] + p[1] * P[4] + p[2] * P[8] + P[12]; o[1] = p[0] * P[1] + p[1] * P[5] + p[2] * P[9] + P[13]; o[2] = p[0] * P[3] + p[1] * P[7] + p[2] * P[11] + P[15];
                     o[3] = f[0] * r[0] + f[1] * r[1] + f[2] * r[2]; o[4] = f[0] * u[0] + f[1] * u[1] + f[2] * u[2]; o[5] = f[0] * s[0] + f[1] * s[1] + f[2] * s[2];
-                    if (o[5] < lo[2]) lo[2] = o[5];
-                    if (o[5] > hi[2]) hi[2] = o[5];
+                    for (int x = 0; x < 2; x++) { if (o[3 + x] < run[x]) run[x] = o[3 + x]; if (o[3 + x] > run[2 + x]) run[2 + x] = o[3 + x]; }
+                    if (!only && o[5] < lo[2]) lo[2] = o[5];
+                    if (!only && o[5] > hi[2]) hi[2] = o[5];
                 }
                 memcpy(v[0][e], o, sizeof v[0][e]);
             }
             const float (*V)[6] = (const float (*)[6])v[0];             /* all to one side of the picture */
             if ((V[0][0] > V[0][2] * wide && V[1][0] > V[1][2] * wide && V[2][0] > V[2][2] * wide) || (-V[0][0] > V[0][2] * wide && -V[1][0] > V[1][2] * wide && -V[2][0] > V[2][2] * wide) ||
                 (V[0][1] > V[0][2] * high && V[1][1] > V[1][2] * high && V[2][1] > V[2][2] * high) || (-V[0][1] > V[0][2] * high && -V[1][1] > V[1][2] * high && -V[2][1] > V[2][2] * high)) continue;
-            if (q->hidden || n == 65536) continue;
+            if (q->hidden) continue;
             for (int plane = 0; plane < 5 && c >= 3; plane++) {
                 float d[10]; int in = 0, k2 = 0;
                 for (int e = 0; e < c; e++) { const float *o = v[now][e]; d[e] = plane == 0 ? o[2] - 1e-3f : plane == 1 ? o[2] * wide - o[0] : plane == 2 ? o[2] * wide + o[0] : plane == 3 ? o[2] * high - o[1] : o[2] * high + o[1]; in += d[e] >= 0; }
@@ -558,14 +563,16 @@ static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L
                 now = !now; c = k2;
             }
             if (c < 3) continue;
-            float area = 0, w = 0;
-            seen[n].lo[0] = seen[n].lo[1] = 1e30f; seen[n].hi[0] = seen[n].hi[1] = -1e30f;
+            float area = 0, w = 0, l[2] = {1e30f, 1e30f}, g[2] = {-1e30f, -1e30f};
             for (int e = 0; e < c; e++) {
                 const float *a = v[now][e], *b = v[now][(e + 1) % c];
                 area += a[0] / a[2] * b[1] / b[2] - b[0] / b[2] * a[1] / a[2];
                 if (a[2] > w) w = a[2];
-                for (int x = 0; x < 2; x++) { if (a[3 + x] < seen[n].lo[x]) seen[n].lo[x] = a[3 + x]; if (a[3 + x] > seen[n].hi[x]) seen[n].hi[x] = a[3 + x]; }
+                for (int x = 0; x < 2; x++) { if (a[3 + x] < l[x]) l[x] = a[3 + x]; if (a[3 + x] > g[x]) g[x] = a[3 + x]; }
             }
+            for (int x = 0; x < 2; x++) { if (l[x] < look[x]) look[x] = l[x]; if (g[x] > look[2 + x]) look[2 + x] = g[x]; }
+            if (only || n == 65536) continue;
+            memcpy(seen[n].lo, l, sizeof l); memcpy(seen[n].hi, g, sizeof g);
             seen[n].w = w; seen[n].area = fabsf(area); all += seen[n].area;
             if (w > far) far = w;
             n++;
@@ -599,6 +606,14 @@ static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L
         lo[i] = c - step / 2; hi[i] = c + step / 2;
     }
     *texel = (sx > sy ? sx : sy) / SUN;
+    /* With some room, as a shadow is soft and the ground's is looked up a little beside it. Beyond that the map stays empty. */
+    for (int i = 0; i < 2; i++) {
+        const float size = i ? sy : sx, more = size * .02f + .5f;
+        look[i] -= more; look[2 + i] += more;
+        const float a = (look[i] - lo[i]) / size * SUN, b = (look[2 + i] - lo[i]) / size * SUN;
+        used[i] = a < 0 ? 0 : a > SUN ? SUN : (int)a; used[2 + i] = b < 0 ? 0 : b > SUN ? SUN : (int)b;
+    }
+    for (u32 k = 0; k < m->nrun; k++) { const float *run = reach[k]; outside[k] = run[0] > look[2] || run[2] < look[0] || run[1] > look[3] || run[3] < look[1]; }
     const float kx = 2 / sx, ky = 2 / sy, kz = -2 / sz;
     const float M[16] = {r[0] * kx, u[0] * ky, s[0] * kz, 0, r[1] * kx, u[1] * ky, s[1] * kz, 0, r[2] * kx, u[2] * ky, s[2] * kz, 0, -(hi[0] + lo[0]) / sx, -(hi[1] + lo[1]) / sy, (hi[2] + lo[2]) / sz, 1};
     memcpy(L, M, sizeof M);
@@ -648,26 +663,29 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
         float c = -S->roll[0] / S->roll[2], s = sqrtf(c < 1 ? 1 - c * c : 0), y = sun[1];
         sun[1] = y * c + sun[2] * s; sun[2] = sun[2] * c - y * s;
     } else if (m.fade > 0) memcpy(sun, m.sun, sizeof sun);
-    int cast = S->shadows && m.fade > 0 && sun_view(&m, sun, S->tile, L, &texel);
+    int used[4], cast = S->shadows && m.fade > 0 && sun_view(&m, sun, S->tile, L, &texel, used);
     glDisable(GL_BLEND); glDisable(GL_STENCIL_TEST); glDisable(GL_SCISSOR_TEST); glEnable(GL_DEPTH_TEST); glDepthMask(1); glDepthFunc(GL_LESS);
     if (cast) {
         glBindFramebuffer(GL_FRAMEBUFFER, f_sun); glViewport(0, 0, SUN, SUN); glClearDepthf(1); glClear(GL_DEPTH_BUFFER_BIT);
         glUseProgram(p_solid); glUniformMatrix4fv(u_solid, 1, 0, L); glUseProgram(sunp.p); glUniformMatrix4fv(sunp.u[U_L], 1, 0, L);
-        u32 first = 0, len = 0;
-#define SOLID_ONES() do { if (len) { glUseProgram(p_solid); glDrawElements(GL_TRIANGLES, (GLsizei)len, GL_UNSIGNED_INT, (const void *)(size_t)(first * 4)); } len = 0; } while (0)
+        u32 first = 0, len = 0, gap = 0;            /* gap: after them, others that cast nothing to be seen: taken along if more follow */
+        glEnable(GL_SCISSOR_TEST); glScissor(used[0], used[1], used[2] - used[0], used[3] - used[1]);
+#define SOLID_ONES() do { if (len) { glUseProgram(p_solid); glDrawElements(GL_TRIANGLES, (GLsizei)len, GL_UNSIGNED_INT, (const void *)(size_t)(first * 4)); } len = gap = 0; } while (0)
         glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(2, 4);
         for (u32 i = 0; i < m.nrun; i++) {
             const MeshRun *q = &m.run[i];
             if (q->late || q->flat || (q->attr >> 4 & 3) == 3) continue;
             if (q->seam == 1 || q->floor == 1 || q->floor == 3) continue;      /* the ground's rows do not quite meet: each would draw a line on the next */
             const int holes = q->tex && q->tex->cutout && (q->tex->holes || q->tex->lv[0]);
+            if (outside[i]) { if (!holes && !q->young && len && first + len + gap == q->first) gap += q->count; continue; }
             if (q->young) {
                 glUseProgram(p_come); glUniformMatrix4fv(uni(p_come, "L"), 1, 0, L); glUniform1f(uni(p_come, "much"), (float)q->young / 25); use_texture(holes ? q->tex : 0, q->wrap);
                 glDrawElements(GL_TRIANGLES, (GLsizei)q->count, GL_UNSIGNED_INT, (const void *)(size_t)(q->first * 4));
                 continue;
             }
             if (!holes) {               /* what has none needs no texture: neighbours go in one draw */
-                if (len && first + len != q->first) { SOLID_ONES(); }
+                if (len && first + len + gap != q->first) { SOLID_ONES(); }
+                len += gap; gap = 0;
                 if (!len) first = q->first;
                 len += q->count;
                 continue;
@@ -681,13 +699,16 @@ static GLuint draw3d(const HdSnap *n, const HdSettings *set, int w, int h) {    
             for (u32 i = 0; i < m.nkr; i++) {
                 const KeepRun *q = &m.kr[i];
                 if (q->tex && !q->tex->gl) continue;
+                float run[4] = {2, 2, -2, -2};
+                for (u32 k = q->first; k < q->first + q->count; k++) for (int x = 0; x < 2; x++) { const float *v = m.kv[k].p, a = v[0] * L[x] + v[1] * L[4 + x] + v[2] * L[8 + x] + L[12 + x]; if (a < run[x]) run[x] = a; if (a > run[2 + x]) run[2 + x] = a; }
+                if ((run[0] + 1) * (SUN / 2) > (float)used[2] || (run[2] + 1) * (SUN / 2) < (float)used[0] || (run[1] + 1) * (SUN / 2) > (float)used[3] || (run[3] + 1) * (SUN / 2) < (float)used[1]) continue;
                 glUseProgram(q->tex ? sunp.p : p_solid);
                 if (q->tex) use_texture(q->tex, (int)q->wrap);
                 glDrawArrays(GL_TRIANGLES, (GLint)q->first, (GLsizei)q->count);
             }
             glBindVertexArray(vao);
         }
-        glDisable(GL_POLYGON_OFFSET_FILL);
+        glDisable(GL_POLYGON_OFFSET_FILL); glDisable(GL_SCISSOR_TEST);
     }
 
     /* behind everything */
