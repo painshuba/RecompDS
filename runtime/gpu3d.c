@@ -383,7 +383,7 @@ static void normal(Gpu3d *g, u32 p) {
 /* BOX_TEST: does any face of the box reach into the view volume? Games ask to leave out what is not seen; in widescreen more is, so the volume is as wide as
  * the picture and a quarter more, so that things are there before they come into it. reach: half of that in DS pixels, 128 for the DS's own. */
 static int box_test(Gpu3d *g, const u32 *p, int reach, int range) {
-    const int more = range > 0 ? range : 0, high = 4 + more; reach = reach > 128 || more ? reach * (5 + 2 * more) / 4 : 128;        /* what stands below or above it has a shadow or a height */
+    const int more = range > 0 ? range : 0, high = 4 + 2 * more; reach = reach > 128 || more ? reach * (5 + 2 * more) / 4 : 128;        /* what stands below or above it has a shadow or a height */
     s32 x = (s16)p[0], y = (s16)(p[0] >> 16), z = (s16)p[1];
     s32 w = (s16)(p[1] >> 16), h = (s16)p[2], d = (s16)(p[2] >> 16);
     G3dClipVtx c[8];
