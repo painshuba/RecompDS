@@ -768,7 +768,7 @@ static int arm_insn(T *t, u32 pc, const Ins *in) {
         return 0;
     }
     int leaves = in->flow != FLOW_SEQ;
-    if (cc == 14 && in->flow == FLOW_CALL) corner(t);
+    if (cc == 14 && in->flow == FLOW_CALL) { t->now = pc; corner(t); }
     if (cc == 14) {
         if (k == K_B) {
             if (in->flow == FLOW_CALL) { konst(t, def(t, 14), pc + 4); call_to(t, in->target, 0); }

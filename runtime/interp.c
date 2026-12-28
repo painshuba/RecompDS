@@ -406,7 +406,7 @@ static void arm_step(Cpu *c, u32 pc, u32 w, Step *st) {
                        (int)((w >> 21) & 1), (int)((w >> 20) & 1), pc + 12, 1);
         break;
     case A_B:
-        if (w & (1u << 24)) { corner(c, pc, w); R[14] = pc + 4; st->call = 1; }
+        if (w & (1u << 24)) { if (cc == 14) corner(c, pc, w); R[14] = pc + 4; st->call = 1; }
         st->next = pc + 8 + (u32)(sx(w & 0xFFFFFF, 24) * 4);
         break;
     case A_SWI: {

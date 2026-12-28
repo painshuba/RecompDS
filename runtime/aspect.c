@@ -22,13 +22,9 @@
 #define HIGH 0x1560u
 #define WIDE 0xF70u             /* added to it: 2.3, which is 16:9 and a quarter more: things are to be there before they come into the picture */
 #define WIDER 0x170Bu           /* 2.77: 2.22 and a quarter more */
-/* and with Load range Far and Farthest: for the DS's own width, for 16:9 and for wider ones, how much is added */
-static const u32 further[3][3] = {{0, WIDE, WIDER}, {0x5F9, 0x182E, 0x2378}, {0xCC6, 0x2378, 0x31C3}};
-static int far_known(u32 v);
 static u32 narrow(u32 v) {                      /* what it is without that; 0: no such number. A state may be from a version that added something else */
     const u32 was[] = {0, WIDE, WIDER, 0x830, 0xE40};
     for (int i = 0; i < 5; i++) if (v - was[i] >= LOW && v - was[i] <= HIGH) return v - was[i];
-    for (int i = 0; i < 6; i++) { const u32 w = further[1 + i / 3][i % 3]; if (v - w >= LOW && v - w <= HIGH && far_known(v)) return v - w; }
     return 0;
 }
 
@@ -68,9 +64,7 @@ static int site(Nds *s, u32 ret, Site *o) {
 
 int aspect_log;
 #define NCAM 4
-static struct { u32 at, planes, want; } cams[NCAM]; static int ncam; static u32 looked, maker, last_call, no_maker; static int narrow_again;          /* where the number was found, and the first of the planes that go with it */
-/* one of the far ones is taken for such only where a camera was given it, or where none is known yet, as in a state: a game divides by many numbers */
-static int far_known(u32 v) { for (int i = 0; i < ncam; i++) if (cams[i].want == v) return 1; return !ncam; }
+static struct { u32 at, planes; } cams[NCAM]; static int ncam; static u32 looked, maker, last_call, no_maker; static int narrow_again;          /* where the number was found, and the first of the planes that go with it */
 static double steep(s32 across, s32 z) { return (double)-z / (across < 0 ? -across : across); }
 /* two of them at a, `far` bytes from one to the other: k: 0 the upright ones, 1 the others. How steep they are, or 0 */
 static double pair(Nds *s, u32 a, int k, u32 far) {
@@ -86,7 +80,7 @@ static int open_planes(Nds *s, u32 a, u32 want) {        /* a: the upright ones.
     side = pair(s, a - 2 * far, 1, far); if (side <= 0) side = pair(s, a + 2 * far, 1, far);
     if (side <= 0) return 0;
     const double is = up / side * 4096, to = want; int ok = 0;
-    for (int i = 0; i < 9; i++) { const double g = 0x1555 + further[i / 3][i % 3]; ok |= is > g * .97 && is < g * 1.03; }
+    for (int i = 0; i < 3; i++) { const double g = 0x1555 + (i ? i == 1 ? WIDE : WIDER : 0); ok |= is > g * .97 && is < g * 1.03; }
     if (!ok) return 0;
     if (is > to * .97 && is < to * 1.03) return 1;
     const double t = side * to / 4096, x = 1 / __builtin_sqrt(1 + t * t); const s32 nx = (s32)(x * 4096 + .5), nz = -(s32)(x * t * 4096 + .5);
@@ -106,9 +100,10 @@ static void view_sides(Nds *s, u32 want) {
         for (u32 d = 0; d < 0x200 && !cams[i].planes; d += 4) for (u32 k = 0; k < 2; k++) if (A + d + 48 < 0x02400000u && open_planes(s, (A + d) | k, want)) { cams[i].planes = (A + d) | k; break; }
     }
 }
-/* the divider got v to divide by; reach: half of how wide the picture is, in DS pixels. What it is to divide by */
+/* the divider got v to divide by; reach: half of how wide the picture is, in DS pixels. What it is to divide by.
+ * range: Load range. Only with -1 does it matter: what a camera sees decides in some games who moves, too (Zelda's villagers), so it is asked for no more than the picture needs */
 u32 aspect_seen(Nds *s, u32 v, int reach, int range) {
-    const u32 own = narrow(v), want = own + (range < 0 ? 0 : further[range > 2 ? 2 : range][reach <= 130 ? 0 : reach <= 177 ? 1 : 2]);
+    const u32 own = narrow(v), want = own + (reach <= 130 || range < 0 ? 0 : reach <= 177 ? WIDE : WIDER);
     if (!own) return v;
     /* who divides: the call that led here and the one before it */
     u32 call = s->arm9.r[14];
@@ -123,7 +118,7 @@ u32 aspect_seen(Nds *s, u32 v, int reach, int range) {
     if (aspect_log > 1) fprintf(stderr, "aspect: @%u %x by %08x, maker %08x not %08x, planes %x %s\n", s->frame, v, call, maker, no_maker, cams[0].planes, narrow_again ? "narrow again" : "");
     last_call = call;
     if (maker && call == maker && want != own) {
-        for (int i = 0; i < ncam; i++) if (any32(s, cams[i].at) == v && !cams[i].planes) { memcpy(at(s, cams[i].at), &want, 4); cams[i].want = want; }
+        for (int i = 0; i < ncam; i++) if (any32(s, cams[i].at) == v && !cams[i].planes) memcpy(at(s, cams[i].at), &want, 4);
         return want;
     }
     int back = 0;
@@ -151,8 +146,7 @@ u32 aspect_seen(Nds *s, u32 v, int reach, int range) {
         int j = 0; while (j < ncam && cams[j].at != a) j++;
         if (!(a & 3) && a >> 24 == 2 && any32(s, a) == v && !(j < ncam && cams[j].planes)) {
             memcpy(at(s, a), &want, 4); hits++;
-            if (j == ncam && ncam < NCAM) cams[ncam++] = (typeof(cams[0])){a, 0, 0};
-            if (j < NCAM) cams[j].want = want;
+            if (j == ncam && ncam < NCAM) cams[ncam++] = (typeof(cams[0])){a, 0};
             if (aspect_log) fprintf(stderr, "aspect: %08x (%08x+%x) %x to %x\n", a, from[i], t.off[k], v, want); }
     }
     if (aspect_log) { static int told; if (told++ < 200) fprintf(stderr, "aspect: %x seen, %d calls, %d offsets, %d addresses, %d changed; pc %08x lr %08x sp %08x\n", v, calls, t.noff, n, hits, c->r[15], c->r[14], c->r[13]); }
