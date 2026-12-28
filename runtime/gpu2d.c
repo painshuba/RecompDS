@@ -685,7 +685,7 @@ static void hud_find(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d, co
         if (y < SCREEN_H || y + h > 256) for (int k = 0; k < h; k++) { const int l = (y + k) & 255; if (l < SCREEN_H) hud.mixed[l >> 5] |= 1u << (l & 31); }
     }
 }
-/* The notes of a line without what goes, and that by itself, as far as it can be seen where the DS has it. */
+/* The notes of a line without what goes, and that by itself, whole: what lies before it there is not before it where it is shown, but for a layer (HdHud.over). */
 static void hud_line(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, HdHud *U, HdRec *rec, const int *id_of, const int *pr_of, int n, const Layer *bgs, const ObjLine *obj, int objon, const u8 *wmask, u16 backdrop, int is3d, int blind, int any_semi) {
     ObjLine rest, own; Layer left[4]; u8 land[4][SCREEN_W];
     int cut = 0;
@@ -722,11 +722,11 @@ static void hud_line(Nds *s, int engine, const u8 *io, u32 dispcnt, int line, Hd
             u16 v;
             if (id == 4) {
                 if (obj->prio[x] != pr_of[j] || !((v = obj->col[x]) & 0x8000)) continue;
-                if (!hud.sprites || own.prio[x] != obj->prio[x] || own.col[x] != v) { if (hud.hides) continue; break; }
+                if (!hud.sprites || own.prio[x] != obj->prio[x] || own.col[x] != v) continue;
                 if (!o->pos3d && obj->semi[x]) o->fl |= (u8)(obj->semi[x] == 2 ? HD_OBJALPHA | (obj->eva[x] - 1) << 4 : HD_SEMI);
             } else {
                 if (!((v = bgs[id].px[x]) & 0x8000)) continue;
-                if (!(cut >> id & 1) || land[id][x] != 1) { if (hud.hides || U->over[line] >> id & 1) continue; break; }
+                if (!(cut >> id & 1) || land[id][x] != 1) continue;
             }
             if (!o->pos3d) { o->c1 = v & 0x7FFF; o->id1 = (u8)id; o->fl |= wmask[x] >> 5 & 1; } else { o->c2 = v & 0x7FFF; o->id2 = (u8)id; }
             o->pos3d++;

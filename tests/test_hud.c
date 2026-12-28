@@ -64,6 +64,10 @@ static void moving(void) {
     CHECK(a->c1 == 0x1234 && a->c2 == 0x03E0 && a->id2 == 3 && a->pos3d == 3 && a->fl == HD_FX, "a piece beside the screen: %x %x %d %x", a->c1, a->c2, a->pos3d, a->fl);
     CHECK(b->c1 == 0x1111 && b->c2 == 0x2222 && b->pos3d == 3 && b->fl == (HD_FX | HD_SOLID3D), "a piece of two layers: %x %x %d %x", b->c1, b->c2, b->pos3d, b->fl);
     CHECK(d->c1 == 0x4321, "a piece at the right"); CHECK(rec[10][20].c1 == 0x7C00, "nothing stays where it was");
+    /* a box in layer 2, before the piece, covers it where it is shown; the 3D and layer 1 do not */
+    u.over[10] = 1 << 2; for (int x = 0; x < 256; x++) rec[10][x] = (HdRec){0x7C00, 0x001F, x & 1 ? 1 : 2, 5, 1, 0};
+    u.px[10][0][61] = u.px[10][0][60]; hdgl_hud(&u, 0, 42, rec, wing);
+    CHECK(rec[10][18].c1 == 0x7C00 && rec[10][19].c1 == 0x1111, "what a box covers: %x %x", rec[10][18].c1, rec[10][19].c1);
 }
 
 /* a machine with a map that scrolls behind a panel in a layer of its own, and a sprite on the panel */
@@ -72,10 +76,13 @@ static void io16(u32 a, u16 v) { memcpy(&s->io[0][a], &v, 2); }
 static void half(u8 *to, u32 at, u16 v) { memcpy(to + at, &v, 2); }
 static u32 px[1366 * 768];
 static HiresOptions o = {.scale = 1, .gpu = 1, .remaster = 1, .view = {{1366, 768}, {0, 0}}};
+static int cover;               /* a box of two large sprites before the panel: 1 over all of it, 2 over its lower rim */
 static int picture(int scroll, int shown) {
     HiresImage im[2];
     io16(0x18, (u16)scroll); io16(2, 0); { u32 d = 0x11010 | 0x400 | (shown ? 0x200 : 0); memcpy(&s->io[0][0], &d, 4); }
     half(s->oam, 0, shown ? 12 : 0x200); half(s->oam, 2, 16); half(s->oam, 4, 1);
+    for (u32 k = 0; k < 2; k++) { half(s->oam, 8 * (100 + k), cover ? cover == 1 ? 0 : 22 : 0x200); half(s->oam, 8 * (100 + k) + 2, (u16)(4 + 64 * k) | 0xC000); half(s->oam, 8 * (100 + k) + 4, 64); }
+    { static u8 was[16]; if (cover) { memcpy(was, s->oam, 8); half(s->oam, 0, 0x200); memcpy(s->oam + 8 * 110, was, 8); } else half(s->oam, 8 * 110, 0x200); }      /* the box is before the panel's own sprite too */
     due += 16715114; hires_time(h, due); hires_remaster(s, 1); hires_all(h); nds_run_frame(s);
     hires_draw(h, due, &o, im);
     if (im[0].gpu != 2) return 0;
@@ -110,10 +117,37 @@ static void machine(void) {
     for (int i = 0; i < 5; i++) CHECK(picture(120, 1), "no picture");
     CHECK(at(10 - 42, 10) == 1 && at(18 - 42, 14) == 2, "the panel and its sprite do not go to the edge: %d %d", at(10 - 42, 10), at(18 - 42, 14));
     CHECK(at(10, 10) == behind && at(18, 14) == beside, "something of it stays: %d %d, not %d %d", at(10, 10), at(18, 14), behind, beside);
+    memset(obj + 64 * 32, 0x22, 0x2000); half(s->pal, 0x204, 31 << 5 | 31);
+    cover = 1; for (int i = 0; i < 5; i++) picture(120, 1);
+    CHECK(at(10, 10) == 3 && at(18, 14) == 3 && at(10 - 42, 10) != 1 && at(18 - 42, 14) != 2, "a box over it: %d %d, and at the edge %d %d", at(10, 10), at(18, 14), at(10 - 42, 10), at(18 - 42, 14));
+    cover = 2; for (int i = 0; i < 5; i++) picture(120, 1);
+    CHECK(at(10 - 42, 10) == 1 && at(18 - 42, 14) == 2 && at(10 - 42, 23) == 1, "a box over its rim: %d %d %d", at(10 - 42, 10), at(18 - 42, 14), at(10 - 42, 23));
+    cover = 0; for (int i = 0; i < 5; i++) picture(120, 1);
+    CHECK(at(10 - 42, 10) == 1 && at(18 - 42, 14) == 2 && at(10, 10) == behind, "the box has gone");
     CHECK((s->fb[0][10 * 256 + 10] & 0xFFFFFF) == 0xFF0000, "the DS's own picture changed: %x", s->fb[0][10 * 256 + 10]);
     o.hd.hud = 0; for (int i = 0; i < 5; i++) picture(120, 1);
     CHECK(at(10, 10) == 1 && at(18, 14) == 2 && at(10 - 42, 10) != 1, "off: it is not where the DS has it");
     printf("a panel in a layer with a sprite on it: at the edge, and where it was the map behind it\n");
+}
+/* The engines change their screens in the middle of the picture: a page slides from one to the other. */
+static void two_screens(void) {
+    static u8 rom[0x200] = "WIPETEST"; HiresImage im[2]; u32 got[2][2];
+    s = nds_create(rom, sizeof rom); s->arm9.stop = s->arm7.stop = 1; hud_forget();
+    hires_attach(s, h);             /* one draws in a process */
+    HiresOptions v = {.scale = 1, .gpu = 1, .remaster = 1, .view = {{512, 384}, {512, 384}}, .hd = {.scale = 2, .smooth2d = 1}};
+    const u32 on = 0x10000; memcpy(&s->io[0][0], &on, 4); memcpy(&s->io[0][0x1000], &on, 4); half(s->pal, 0, 31); half(s->pal, 0x400, 31 << 10);
+    for (int i = 0; i < 6; i++) {
+        due += 16715114; hires_time(h, due); hires_remaster(s, 1);
+        s->powcnt1 = 0x820F; nds_run_to(s, 60); s->powcnt1 = 0x020F; nds_run_to(s, 0);
+        hires_draw(h, due, &v, im);
+    }
+    if (hires_remastered(h) < 0) return;
+    for (int k = 0; k < 2; k++) {
+        HiresPaint q = {.screen = k, .remastered = im[k].gpu == 2, .px = im[k].px, .scale = im[k].scale, .size = im[k].scale, .fit = 1, .strength = 1, .w = 512, .h = 384, .out = px, .stride = 512};
+        CHECK(hires_paint(h, &q), "no picture"); got[k][0] = px[40 * 512 + 256] & 0xFFFFFF; got[k][1] = px[300 * 512 + 256] & 0xFFFFFF;
+    }
+    CHECK(got[0][0] == 0x0000FF && got[0][1] == 0xFF0000 && got[1][0] == 0xFF0000 && got[1][1] == 0x0000FF, "screens that change in the middle: %06x %06x, %06x %06x", got[0][0], got[0][1], got[1][0], got[1][1]);
+    printf("engines that change their screens in the middle of a picture\n");
 }
 /* a tab at the lower left corner and a counter at the upper right, shown 42 columns further out */
 static void fingers(void) {
@@ -137,6 +171,7 @@ int main(void) {
     fingers();
     moving();
     machine();
+    two_screens();
     printf(bad ? "FAILED\n" : "all right\n");
     return bad;
 }
