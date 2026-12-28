@@ -115,10 +115,21 @@ static u32 limit(const Cpu *c, u32 key, u32 w, u32 b) {
     return b;
 }
 
-/* a corner of the screen that is handed over at a call to be taken back into the world */
+/* a corner of an opening that is looked through: one beside the screen is to have two columns on it, or it would be left out, and with it the room behind that the wide picture shows */
+static u32 opening(Cpu *c, u32 key, u32 w, u32 a) {
+    if (c->out_x && marked(c, key)) for (u32 i = 0; i < c->nsites; i++) if ((c->sites[i].side == 9 || c->sites[i].side == 10) && c->sites[i].key == key && c->sites[i].w == w) {
+        const s32 x = (s32)a, last = 254 << 12;
+        return c->r[c->sites[i].shift] = (u32)(c->sites[i].side == 9 ? x > last ? last : x : x < 2 << 12 ? 2 << 12 : x >= last ? x + (2 << 12) : x);
+    }
+    return a;
+}
+
+/* a corner of the screen that is handed over at a call to be taken back into the world, or how much wider than high the view is */
 static void corner(Cpu *c, u32 key, u32 w) {
-    if (c->out_x && marked(c, key)) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side == 7 && c->sites[i].key == key && c->sites[i].w == w) {
-        const int is = c->sites[i].shift; u32 *r = &c->r[is >> 2];
+    if (c->out_x && marked(c, key)) for (u32 i = 0; i < c->nsites; i++) if ((c->sites[i].side == 7 || c->sites[i].side == 8) && c->sites[i].key == key && c->sites[i].w == w) {
+        const int is = c->sites[i].shift;
+        if (c->sites[i].side == 8) { c->r[is] += (u32)((s64)(s32)c->r[is] * (s32)c->out_x >> 7); return; }
+        u32 *r = &c->r[is >> 2];
         r[0] += is & 1 ? c->out_x : 0u - c->out_x; r[1] += is & 2 ? c->out_y : 0u - c->out_y;
         return;
     }
@@ -161,7 +172,7 @@ static void arm_dataproc(Cpu *c, u32 pc, u32 w, Step *st) {
     case 5: res = flags ? ADCS(c, a, op2) : a + op2 + c->fc; break;
     case 6: res = flags ? SBCS(c, a, op2) : a - op2 - !c->fc; break;
     case 7: res = flags ? SBCS(c, op2, a) : op2 - a - !c->fc; break;
-    case 10: if (flags) { a = beside(c, pc, w, a, &op2, 0); SUBS(c, a, op2); } break;
+    case 10: if (flags) { a = opening(c, pc, w, a); a = beside(c, pc, w, a, &op2, 0); SUBS(c, a, op2); } break;
     case 11: if (flags) { a = beside(c, pc, w, a, &op2, 0); ADDS(c, a, op2); } break;
     }
     if (!((op >= 2 && op <= 7) || op == 10 || op == 11) && flags) {      /* the logical operations */

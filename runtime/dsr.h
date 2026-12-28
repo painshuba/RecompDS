@@ -32,7 +32,10 @@ typedef struct Cpu Cpu;
  * more, -1: less, 2: more, and what it is compared with twice that: the width of the view; 3: it is a distance to the
  * left or right of the middle, and gets smaller by itself * Cpu.reach >> shift. 4: no compare, but a number put in a register, or a sum: it is `shift` * Cpu.steps more;
  * 5: a compare whose place is as much more; 6: no compare either: what is taken away or added gets larger by itself * Cpu.reach >> shift; 7: a call that is handed a corner of
- * the screen: 1 the right one, 2 the lower one, and 4 times the register its x is in; it is moved out by Cpu.out_x and out_y */
+ * the screen: 1 the right one, 2 the lower one, and 4 times the register its x is in; it is moved out by Cpu.out_x and out_y;
+ * 8: a call that is handed 4/3, how much wider than high a view is, in the register `shift`: it gets as much larger as the corners lie further out;
+ * 9, 10: the register `shift` is the place, with 12 bits behind the point, of a corner of an opening that is looked through, about to be asked whether it is the leftmost (9) or the
+ * rightmost (10) yet: an opening beside the screen gets the last two columns that are on it */
 typedef struct WideSite { u32 key, w; s32 side, shift; } WideSite;
 typedef u32 (*GuestFn)(Cpu *c, u32 pc);
 
