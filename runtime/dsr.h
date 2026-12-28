@@ -35,7 +35,8 @@ typedef struct Cpu Cpu;
  * the screen: 1 the right one, 2 the lower one, and 4 times the register its x is in; it is moved out by Cpu.out_x and out_y;
  * 8: a call that is handed 4/3, how much wider than high a view is, in the register `shift`: it gets as much larger as the corners lie further out;
  * 9, 10: the register `shift` is the place, with 12 bits behind the point, of a corner of an opening that is looked through, about to be asked whether it is the leftmost (9) or the
- * rightmost (10) yet: an opening beside the screen gets the last two columns that are on it */
+ * rightmost (10) yet: an opening beside the screen gets the last two columns that are on it;
+ * 11: no code: at `key` lie the four planes of a view, as the camera has them (aspect_planes) */
 typedef struct WideSite { u32 key, w; s32 side, shift; } WideSite;
 typedef u32 (*GuestFn)(Cpu *c, u32 pc);
 

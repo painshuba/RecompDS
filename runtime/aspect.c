@@ -65,11 +65,11 @@ static int site(Nds *s, u32 ret, Site *o) {
 int aspect_log;
 #define NCAM 4
 static struct { u32 at, planes; } cams[NCAM]; static int ncam; static u32 looked, maker, last_call, no_maker; static int narrow_again;          /* where the number was found, and the first of the planes that go with it */
-static double steep(s32 across, s32 z) { return (double)-z / (across < 0 ? -across : across); }
+static double steep(s32 across, s32 z) { return (double)(z < 0 ? -z : z) / (across < 0 ? -across : across); }
 /* two of them at a, `far` bytes from one to the other: k: 0 the upright ones, 1 the others. How steep they are, or 0 */
 static double pair(Nds *s, u32 a, int k, u32 far) {
     const s32 p = (s32)any32(s, a + 4 * (u32)k), o = (s32)any32(s, a + 4 * (u32)!k), z = (s32)any32(s, a + 8);
-    if (!p || o || z >= 0 || p > 0x1002 || p < -0x1002 || z < -0x1000 || p != -(s32)any32(s, a + far + 4 * (u32)k) || any32(s, a + far + 4 * (u32)!k) || z != (s32)any32(s, a + far + 8)) return 0;
+    if (!p || o || !z || p > 0x1002 || p < -0x1002 || z < -0x1000 || z > 0x1000 || p != -(s32)any32(s, a + far + 4 * (u32)k) || any32(s, a + far + 4 * (u32)!k) || z != (s32)any32(s, a + far + 8)) return 0;
     const double l = (double)p * p + (double)z * z;
     return l > 0xFF0 * 0xFF0 && l < 0x1010 * 0x1010 ? steep(p, z) : 0;
 }
@@ -83,11 +83,16 @@ static int open_planes(Nds *s, u32 a, u32 want) {        /* a: the upright ones.
     for (int i = 0; i < 3; i++) { const double g = 0x1555 + (i ? i == 1 ? WIDE : WIDER : 0); ok |= is > g * .97 && is < g * 1.03; }
     if (!ok) return 0;
     if (is > to * .97 && is < to * 1.03) return 1;
-    const double t = side * to / 4096, x = 1 / __builtin_sqrt(1 + t * t); const s32 nx = (s32)(x * 4096 + .5), nz = -(s32)(x * t * 4096 + .5);
+    const double t = side * to / 4096, x = 1 / __builtin_sqrt(1 + t * t); const s32 nx = (s32)(x * 4096 + .5), nz = (s32)any32(s, a + 8) < 0 ? -(s32)(x * t * 4096 + .5) : (s32)(x * t * 4096 + .5);        /* they look outwards, or inwards */
     for (u32 k = 0; k < 2; k++) { const u32 b = a + k * far; const s32 v = (s32)any32(s, b) < 0 ? -nx : nx; memcpy(at(s, b), &v, 4); memcpy(at(s, b + 8), &nz, 4); }
     narrow_again |= to > 5800 && is < 5800;
     if (aspect_log) fprintf(stderr, "aspect: planes at %08x, %.3f to %.3f\n", a, is / 4096, to / 4096);
     return 1;
+}
+/* Planes that lie at a place of their own, made once for a whole race or level, and are only turned with the camera for each picture: where, the game's code tells (aot/widen.c). Once a frame */
+void aspect_planes(Nds *s, int reach, int range) {
+    const u32 want = 0x1555 + (reach <= 130 || range < 0 ? 0 : reach <= 177 ? WIDE : WIDER);
+    for (u32 i = 0; i < s->arm9.nsites; i++) if (s->arm9.sites[i].side == 11) { narrow_again = 0; open_planes(s, s->arm9.sites[i].key | 1, want); }
 }
 /* the cameras known, as the number is read by one of them */
 static void view_sides(Nds *s, u32 want) {

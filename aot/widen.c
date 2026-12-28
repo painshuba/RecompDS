@@ -467,6 +467,23 @@ static void openings(const I *q, int m, WideSite **o, int *n, int *cap) {
     }
 }
 
+/* The four planes through the eye that hold a view in are made once by some engines, as the camera has them, and turned with it for each picture, one after the other:
+ *
+ *     turn(planes, matrix, turned);  turn(planes + 12, matrix, turned + 12);  turn(planes + 24, ...);  turn(planes + 36, ...)
+ *
+ * Where they lie is noted. Whether it is a view, and how wide, their numbers tell: see aspect.c. */
+static void turned(const Seg *s, const I *q, int m, WideSite **o, int *n, int *cap) {
+    u32 fn = 0; s32 a = 0, b = 0, v, u; int had = 0, last = 0;
+    for (int i = 0; i < m; i++) {
+        if (q[i].w >> 24 != 0xEB) continue;
+        const u32 to = q[i].a + 8 + (u32)((s32)(q[i].w << 8) >> 6);
+        if (!constant(s, q, i, 0, 0, &v) || !constant(s, q, i, 0, 2, &u) || (u32)v >> 24 != 2 || (u32)u >> 24 != 2) { had = 0; continue; }
+        if (had && to == fn && i - last < 10 && v == a + had * 12 && u == b + had * 12) had++; else had = 1, fn = to, a = v, b = u;
+        last = i;
+        if (had == 4) { put(o, n, cap, (WideSite){(u32)a, 0, 11, 12}); had = 0; }
+    }
+}
+
 void widen(Rom *r, int cpu) {
     int n = 0, cap = 0;
     WideSite *o = 0;
@@ -502,7 +519,7 @@ void widen(Rom *r, int cpu) {
                 }
                 given(s, q, m, t, &o, &n, &cap);
                 corners(q, m, t, s, &o, &n, &cap);
-                if (!t) { sides(s, q, m, &o, &n, &cap); openings(q, m, &o, &n, &cap); }
+                if (!t) { sides(s, q, m, &o, &n, &cap); turned(s, q, m, &o, &n, &cap); openings(q, m, &o, &n, &cap); }
                 for (int a = 0; a < m; a++) {
                     Cmp x, y, z; u32 go, go2;
                     const int sum = t ? -1 : apart(s, q, a, m, 256);
