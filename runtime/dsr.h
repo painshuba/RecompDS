@@ -32,7 +32,8 @@ typedef struct Cpu Cpu;
  * more, -1: less, 2: more, and what it is compared with twice that: the width of the view; 3: it is a distance to the
  * left or right of the middle, and gets smaller by itself * Cpu.reach >> shift. 4: no compare, but a number put in a register, or a sum: it is `shift` * Cpu.steps more;
  * 5: a compare whose place is as much more; 6: no compare either: what is taken away or added gets larger by itself * Cpu.reach >> shift; 7: a call that is handed a corner of
- * the screen: 1 the right one, 2 the lower one, and 4 times the register its x is in; it is moved out by Cpu.out_x and out_y */
+ * the screen: 1 the right one, 2 the lower one, and 4 times the register its x is in; it is moved out by Cpu.out_x and out_y; 8: a number that is
+ * added, taken away, compared with or cut down to a multiple of something is `shift` more for as long as the picture is wide; 9: the same, where a row of a level's map ends: Cpu.rows counts them; 10: the same, but only with Cpu.roomy */
 typedef struct WideSite { u32 key, w; s32 side, shift; } WideSite;
 typedef u32 (*GuestFn)(Cpu *c, u32 pc);
 
@@ -47,9 +48,11 @@ struct Cpu {
     s32 budget;                 /* cycles left in this slice */
     u32 halted;                 /* waiting for an interrupt */
     u32 arch;                   /* 5: ARM946E-S (ARMv5TE), 4: ARM7TDMI (ARMv4T) */
+    u32 roomy;                  /* the level's map in video memory was filled as wide as a wide picture shows it (WideSite 9), and may be written further out as the view goes on; in a state from before it is 0 */
     const void *const *aot;     /* helper table the ahead-of-time code calls through (aot/helpers.c) */
     u32 beside;                 /* widescreen: how many columns the picture has on each side of the DS's; the compares in `sites` count them in (aot/widen.c) */
     u32 reach, steps, out_x, out_y;     /* how much of the world is asked for beyond that, by the setting Load range (cpu_range): a part of a limit, in 128ths; how many times the squares; and how far out the screen's corners are */
+    u32 rows;                   /* how often a place of kind 9 or 10 came by in this frame */
     u32 idle, given;            /* cycles it waited for an interrupt, of those it had: for Load range, which is not to slow a game down */
     u32 nsites;
     const struct WideSite *sites;

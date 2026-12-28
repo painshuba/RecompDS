@@ -69,6 +69,13 @@ static void find_all(Seen_ *a, const Seen_ *b, float move) {
             const float size = p->r + p->u, near_ = q->d > 0 && p->d > 0 ? fmaxf(q->d / p->d, p->d / q->d) : 9;
             p->ok = near_ < 1.3f && dx < 5 + size / 12 && dy < 5 + size / 12 && fabsf(q->r - p->r) < 3 + size / 12 && fabsf(q->u - p->u) < 3 + size / 12;
         }
+        /* a flat figure that shows another picture of itself: it stands on the same line at the same place, about as large, and the one it was is not there any more */
+        for (u32 k = 0; k < b->n && !p->ok; k++) {
+            const Shape_ *q = &b->s[k]; int still = 0;
+            if (q->r <= 0 || p->r > 60 || fabsf(q->y + q->u - p->y - p->u) > 5 || fabsf(q->x - p->x) > (p->r + q->r) / 2 + 3 || fmaxf(q->u / p->u, p->u / q->u) > 1.4f) continue;
+            for (u32 j = 0; j < a->n && !still; j++) still = a->s[j].tex == q->tex && fabsf(a->s[j].x - q->x) < move && fabsf(a->s[j].y - q->y) < move;
+            p->ok = !still;
+        }
     }
 }
 typedef struct { int px, x0, y0, x1, y1; float d; u32 shapes; } Pop_;       /* where, in pixels of the display 640 wide, and how far away: per cent of the farthest */
@@ -141,7 +148,7 @@ enum { P_LEFT, P_RIGHT, P_UP, P_LOW, P_TOP, P_IN, P_N };
 static int place(int x, int y) { return x < EW / 8 || x >= EW - EW / 8 ? y < EH / 4 ? P_UP : y >= EH - EH / 4 ? P_LOW : x < EW / 2 ? P_LEFT : P_RIGHT : y < EH / 8 ? P_TOP : P_IN; }
 static void by_place(const Seen_ *a, int to[P_N]) { memset(to, 0, P_N * sizeof *to); for (int i = 0; i < EW * EH; i++) if (a->top[i] != 0xFFFF && !a->s[a->top[i]].ok) to[place(i % EW, i / EW)] += 4; }
 /* sprites beside the DS's screen or over its left or right edge that come or go though none was near there before (or is after): how many pixels, on the left and on the right */
-typedef struct { int n; struct { s16 x, y, w, h; } s[128]; } Row_;
+typedef struct { int n; struct { s16 x, y, w, h; u16 tile; } s[128]; } Row_;
 static void row_read(Row_ *r, int e, float ext) {
     static const u8 ow[3][4] = {{8, 16, 32, 64}, {16, 32, 32, 64}, {8, 8, 16, 32}}, oh[3][4] = {{8, 16, 32, 64}, {8, 8, 16, 32}, {16, 32, 32, 64}};
     r->n = 0; if (!(s->io[0][e * 0x1000 + 1] >> 4 & 1)) return;
@@ -149,15 +156,16 @@ static void row_read(Row_ *r, int e, float ext) {
         u16 q[3]; memcpy(q, s->oam + e * 0x400 + i * 8, 6); if ((q[0] & 0x300) == 0x200 || q[0] >> 14 == 3) continue;
         const int big = (q[0] & 0x300) == 0x300, w = ow[q[0] >> 14][q[1] >> 14] << big, hh = oh[q[0] >> 14][q[1] >> 14] << big; int x = q[1] & 511, y = q[0] & 255; if (x >= 304) x -= 512; if (y >= 192) y -= 256;
         if (y + hh <= 0 || (float)(x + w) <= 128 - ext || (float)x >= 128 + ext) continue;
-        r->s[r->n].x = (s16)x; r->s[r->n].y = (s16)y; r->s[r->n].w = (s16)w; r->s[r->n++].h = (s16)hh;
+        r->s[r->n].x = (s16)x; r->s[r->n].y = (s16)y; r->s[r->n].w = (s16)w; r->s[r->n].tile = q[2] & 1023; r->s[r->n++].h = (s16)hh;
     }
 }
-static void row_new(const Row_ *a, const Row_ *b, int to[2], float ext) {
+static void row_new(const Row_ *a, const Row_ *b, int to[2], float ext, const char *what) {
     for (int i = 0; i < a->n; i++) {
         const int x = a->s[i].x, y = a->s[i].y, w = a->s[i].w, hh = a->s[i].h; int ok = x >= 0 && x + w <= 256;
         for (int k = 0; k < b->n && !ok; k++) ok = abs(b->s[k].x + b->s[k].w / 2 - x - w / 2) <= 20 && abs(b->s[k].y + b->s[k].h / 2 - y - hh / 2) <= 20;
         const float l = fmaxf((float)x, 128 - ext), r = fminf((float)(x + w), 128 + ext);
-        if (!ok && r - l > 3) to[x > 128] += (int)(r - l) * hh;               /* one that shows a few columns has only just come in, as it should */
+        if (ok || r - l <= 3) continue;                                    /* one that shows a few columns has only just come in, as it should */
+        to[x > 128] += (int)(r - l) * hh; printf("  @%u sprite %s at %d,%d, %d x %d, tile %x\n", s->frame, what, x, y, w, hh, a->s[i].tile);
     }
 }
 static int sum_place[E_N][P_N], sum_row[2][2], sum_pics;
@@ -170,8 +178,9 @@ static void edges(int frames, const char *prefix, int least) {
     for (int f = 0; f < frames; f++) {
         step(); const u32 now = hires_last_list(h);
         static Row_ rows_[2][2]; static int turn, last; turn = !turn;
-        for (int k = 0; k < 2; k++) if (o.view[k][0] * 3 > o.view[k][1] * 4 && hd_side_to[k] == 0) { const int e = (s->powcnt1 >> 15 & 1) == (unsigned)k; const float x = 96.f * o.view[k][0] / o.view[k][1]; row_read(&rows_[turn][k], e, x); if (last && f) { row_new(&rows_[turn][k], &rows_[!turn][k], sum_row[0], x); row_new(&rows_[!turn][k], &rows_[turn][k], sum_row[1], x); } } else rows_[turn][k].n = 0;
+        for (int k = 0; k < 2; k++) if (o.view[k][0] * 3 > o.view[k][1] * 4 && hd_side_to[k] == 0) { const int e = (s->powcnt1 >> 15 & 1) == (unsigned)k; const float x = 96.f * o.view[k][0] / o.view[k][1]; row_read(&rows_[turn][k], e, x); if (last && f) { row_new(&rows_[turn][k], &rows_[!turn][k], sum_row[0], x, "comes"); row_new(&rows_[!turn][k], &rows_[turn][k], sum_row[1], x, "goes"); } } else rows_[turn][k].n = 0;
         last = 1;
+        if (!now) { draw(due); sum_pics++; pics++; }          /* a game in 2D: the sprites alone */
         if (!now || now == list) continue;
         list = now; draw(due); const int k = side(); if (k != k0) continue;
         paint(k); pics++;

@@ -62,6 +62,7 @@ typedef struct {
     u32 mid;                    /* 0, or which 2D between two steps of the game this is, for the same frame */
     const u16 (*taken)[SCREEN_W];               /* the DS's picture as the game took a copy of it, on lines with HdLine.taken */
     int split;                  /* a page slides from one screen to the other, and 3D the other way: this screen has a part of each */
+    int roomy; u32 filled;      /* 2: the game fills its levels' maps for as wide a picture as this (aot/widen.c); and the frame it last did so with a whole one */
 } HdSnap;
 
 /* hd_tex.c */

@@ -59,6 +59,12 @@ int main(void) {
     r = look(seen_, 14); int all = r.nsite == 4; for (int k = 0; k < r.nsite; k++) all &= r.site[k].side == 7 && r.site[k].shift == k && r.site[k].key == 0x0200000Cu + 12 * (u32)k;
     CHECK(all, "the screen's corners: %d places", r.nsite);
     seen_[12] = 0xEB000038; r = look(seen_, 14); CHECK(!r.nsite, "corners handed to different routines were moved");
+    /* a level written into its map as the camera goes: column(view + 288), column(view - 32), row(view - 32), and in row a loop of (256 + 64) / 8 tiles */
+    u32 fill[] = {0xE92D4010, 0xE1D407F6, 0xE2800E12, 0xEB00000A, 0xE1D407F6, 0xE2400020, 0xEB000007, 0xE1D407F6, 0xE2400020, 0xEB000009, 0xE8BD8010, 0, 0, 0, 0,
+        0xE92D4010, 0xE2800406, 0xE1C010B0, 0xE8BD8010, 0, 0xE92D4010, 0xE2800406, 0xE1C010B0, 0xE3530028, 0xBAFFFFFC, 0xE8BD8010};
+    r = look(fill, 26); int kinds = 0; for (int k = 0; k < r.nsite; k++) { const u32 i = (r.site[k].key - 0x02000000u) / 4; kinds += (i == 2 && r.site[k].side == 10 && r.site[k].shift == 24) || (i == 5 && r.site[k].side == 10) || (i == 8 && r.site[k].side == 8) || (i == 23 && r.site[k].side == 9 && r.site[k].shift == 6); }
+    CHECK(r.nsite == 4 && kinds == 4, "a level written into its map: %d places, %d right", r.nsite, kinds);
+    fill[16] = 0xE1A00000; r = look(fill, 26); CHECK(!r.nsite, "a routine that knows no map in video memory was changed");
     if (!bad) printf("ok: sprites that a game leaves out beside the screen are found\n");
     return bad;
 }
