@@ -53,6 +53,7 @@ typedef struct {
     s64 time;
     u32 geo;            /* the 3D layer's polygon list */
     int has3d;
+    u8 roomy;                   /* Cpu.roomy then */
     u16 disp3d;
     u8 regs[0x100];
     u8 lines[H], screen[H], mbm[H], mbf[H];
@@ -214,7 +215,7 @@ Hires *hires_create(int threads) {
 void hires_attach(Nds *s, Hires *h) {
     if (s->hi && s->hi != h) { s->hi->cur = 0; s->hi->building = 0; }
     s->hi = h;
-    if (!h) s->arm9.beside = 0;
+    if (!h) s->arm9.beside = s->arm9.roomy = 0;
 }
 void hires_time(Hires *h, s64 t) { h->due = t; }
 void hires_remaster(Nds *s, int on) { if (s->hi) s->hi->hd_want = on && atomic_load(&s->hi->hd) >= 0; }
@@ -333,11 +334,13 @@ void hires_frame(Nds *s, int drawn) {
     u32 next = ++h->cur_frame;
     Shot *n = h->shot[next % NSHOT];
     s->arm9.beside = hires_reach(h) > 128 ? SIDE : 0;       /* sprites the game would leave out are wanted beside the screen */
+    if (!s->arm9.beside) s->arm9.roomy = 0; else if (s->arm9.rows > 24 * 40) s->arm9.roomy = 2; else if (s->frame < 2) s->arm9.roomy = 1;       /* 2: a whole map was written, all with the wide rows */
+    s->arm9.rows = 0;
     range_step(s, h);
     h->spare = h->hd_want && atomic_load(&h->hd) > 0 && !hires_whole && !h->all; h->all = 0;
     h->cur = s->skip_next || (h->rd_frame && n->frame == h->rd_frame) ? 0 : n;
     if (h->cur) n->frame = 0;
-    n = h->cur;
+    n = h->cur; if (n) n->roomy = (u8)s->arm9.roomy;
     if (n) {
         n->geo = drawn && h->seq > h->before ? h->seq : 0; n->loads = h->loads;
         if (n->geo && h->geo[n->geo % NGEO]->seq == n->geo && !h->geo[n->geo % NGEO]->first) h->geo[n->geo % NGEO]->first = next;
@@ -1394,6 +1397,7 @@ static HdSnap snap_of(Hires *h, const Shot *S, const Way *const mid[2], const Ge
     double step = at - h->hd_at;
     h->hd_next = at;
     HdSnap n = {h->rd_frame, h->hg, a ? h->hg_list : 0, step < 0 || step > 4 ? 1 : (float)step, S->regs, S->disp3d, S->tex + 0x40000, S->has3d && a, {S->rec[0], S->rec[1]}, {S->line[0], S->line[1]}, {S->beside[0], S->beside[1]}, &S->hud, S->turns, 0, S->taken};
+    n.roomy = S->roomy;
     for (int e = 0; e < 2 && mid; e++) if (mid[e]) {
         n.rec[e] = mid[e]->rec; n.line[e] = mid[e]->line; n.beside[e] = mid[e]->beside; n.mid = n.mid * 31 + mid[e]->made;
         if (mid[e]->line[0].screen == hires_hud_screen(h)) n.hud = &mid[e]->hud;

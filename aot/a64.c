@@ -345,6 +345,23 @@ static void logic_flags(T *t, int r, int sc, int x64) {
     }
 }
 
+/* the second number of an add, a subtraction or a compare here is so much more while the picture is wide, and is in w12 then. No flag of the host's is touched */
+static void roomier(T *t, Op2 *o) {
+    for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].side >= 8 && !(t->now & 1)) {
+        u32 w = 0; if (t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + (t->now - t->s->addr), 4);
+        if (w != t->r->site[i].w) continue;
+        const int b = op2_reg(t, *o, 12);
+        if (t->r->site[i].side == 9) { ldrw(t, 16, 19, OFF(rows)); e(t, 0x11000400u | 16u << 5 | 16u); strw(t, 16, 19, OFF(rows)); }           /* add w16, w16, #1 */
+        ldrw(t, 16, 19, t->r->site[i].side == 10 ? OFF(roomy) : OFF(beside));
+        e(t, 0x1100FC00u | 16u << 5 | 16u);                             /* add w16, w16, #63 */
+        e(t, 0x53067C00u | 16u << 5 | 16u);                             /* lsr w16, w16, #6: 1 for 1 to 64 columns */
+        konst(t, 17, (u32)t->r->site[i].shift);
+        rrr(t, 0x1B007C00u, 16, 16, 17);                                /* mul */
+        rrr(t, 0x0B000000u, 12, b, 16);
+        *o = (Op2){0, 0, 12, 0, 0};
+        return;
+    }
+}
 /* w16: so many squares more, or their size, as often as Cpu.steps says. No flag of the host's is touched */
 static void steps(T *t, u32 v) {
     ldrw(t, 16, 19, OFF(steps));
@@ -382,6 +399,7 @@ static void alu(T *t, u32 op, int rd, int a, Op2 o, int s, int sc) {
         alu(t, 4, rd, a, o, 0, sc);
         return;
     }
+    if (op == 2 || op == 4 || op == 10) roomier(t, &o);
     if (op == 2 || op == 4) for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].side == 6) {        /* one side of a box about the camera, taken from it or added to it: a longer one */
         u32 w = 0; if (t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + ((t->now & ~1u) - t->s->addr), t->now & 1 ? 2 : 4);
         if (w != t->r->site[i].w || ((t->now & 1) && w >> 11 != 3)) continue;
@@ -398,7 +416,7 @@ static void alu(T *t, u32 op, int rd, int a, Op2 o, int s, int sc) {
         if (t->r->nsite && t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + ((t->now & ~1u) - t->s->addr), t->now & 1 ? 2 : 4);
         for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].w == w) {
             if (t->r->site[i].side == 4 || t->r->site[i].side == 6) continue;
-            if (t->r->site[i].side == 7) continue;
+            if (t->r->site[i].side >= 7) continue;
             ldrw(t, 16, 19, t->r->site[i].side == 3 ? OFF(reach) : OFF(beside));
             if (t->r->site[i].side == 5) {
                 steps(t, (u32)t->r->site[i].shift);

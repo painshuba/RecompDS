@@ -397,8 +397,93 @@ static void corners(const I *q, int m, int t, const Seg *s, WideSite **o, int *n
     }
 }
 
+/* A level larger than its map is written into it as the camera goes, a little before it comes into sight: a column of tiles so far to the right of the screen or as far to the left
+ * of it, and rows that reach from the one to the other. In code, with M for that room (32, say):
+ *
+ *     column(view.x + 256 + M, ..);  column(view.x - M, ..);  row(view.x - M, ..);        row: ... n < (256 + 2 * M) / 8
+ *
+ * The room is made as large as the sides of a wide picture, for all callers of `row`: then its map holds what is seen there. A game reads the level itself for more columns, and writes them to the
+ * map alone. The columns go with Cpu.roomy: in a map that was filled for the screen, one that is written further out leaves some before it that never are. Both routines are to know the address of a map in video memory, or it is about something else, as where enemies wake up. */
+#define ROOM 55                                 /* a side (48 columns), and what a column may be late while the view goes back over the last one */
+typedef struct { u32 to; int seg, run, reg, over, room, off; u32 at, w; } Told;       /* a place told to a routine: over: 256 + room beyond the view; off: where the view was read from, or -1 */
+typedef struct { Told *v; int n, cap; } Tolds;
+static void tells(const I *q, int m, int seg, int run, Tolds *T) {
+    struct { int by, off; } r[16]; Told of[16];                                   /* by: r holds such a place; off: r holds what was read from there */
+    for (int k = 0; k < 16; k++) r[k].by = 0, r[k].off = -1;
+    for (int i = 0; i < m; i++) {
+        const u32 w = q[i].w; const int rd = (int)(w >> 12 & 15), rn = (int)(w >> 16 & 15);
+        if ((w & 0x0FFF4000) == 0x092D4000) { for (int k = 0; k < 16; k++) r[k].by = 0, r[k].off = -1; continue; }
+        if ((w & 0x0F000000) == 0x0B000000) {
+            for (int k = 0; k < 4; k++) { if (r[k].by) {
+                if (T->n == T->cap) { T->cap = T->cap ? T->cap * 2 : 64; T->v = realloc(T->v, (size_t)T->cap * sizeof *T->v); if (!T->v) abort(); }
+                Told *t = &T->v[T->n++]; *t = of[k]; t->to = q[i].a + 8 + (u32)((s32)(w << 8) >> 6); t->reg = k; t->seg = seg; t->run = run; }
+                r[k].by = 0; r[k].off = -1; }
+            continue;
+        }
+        if ((w >> 25 & 7) == 4) { if (w >> 20 & 1) for (int k = 0; k < 16; k++) if (w >> k & 1) r[k].by = 0, r[k].off = -1; continue; }
+        if ((w >> 25 & 7) == 5 || (w >> 25 & 7) > 5 || ((w >> 26 & 3) == 1 && !(w >> 20 & 1))) continue;
+        if ((w >> 26 & 3) == 0 && !(w >> 25 & 1) && (w & 0x90) == 0x90) {              /* the halfword loads and stores, and MUL */
+            if (!(w & 0x60)) { r[rn].by = 0; r[rn].off = -1; continue; }
+            if (!(w >> 20 & 1)) continue;
+            r[rd].by = 0; r[rd].off = (w & 0x01400000) == 0x01400000 && rn != 13 ? (int)((w >> 4 & 0xF0) | (w & 15)) : -1; continue;
+        }
+        if ((w >> 26 & 3) == 0 && (w >> 23 & 3) == 2) continue;                    /* compares */
+        if ((w & 0x0FF00000) == 0x05900000 && rn != 13 && rn != 15) { r[rd].by = 0; r[rd].off = (int)(w & 0xFFF); continue; }
+        if ((w & 0xFFF0F000) == (0xE2400000u | (u32)rd << 12) || (w & 0xFFF0F000) == (0xE2800000u | (u32)rd << 12)) {
+            const s32 v = (s32)ror32(w & 255, (w >> 8 & 15) * 2) - (w >> 23 & 1 ? 256 : 0), off = r[rn].off;
+            r[rd].by = v >= 8 && v <= 40 && !(v & 7); r[rd].off = -1;
+            if (r[rd].by) of[rd] = (Told){.over = (int)(w >> 23 & 1), .room = v, .off = off, .at = q[i].a, .w = w};
+            continue;
+        }
+        if ((w & 0xFFFF0070) == 0xE1A00000 || (w & 0xFFFF0070) == 0xE1A00040) {     /* moved, or cut to a halfword on the way */
+            const int a = (int)(w & 15), by = (int)(w >> 7 & 31);
+            if (a != 15 && (by == 0 || by == 16)) { const int is = r[a].by; of[rd] = of[a]; r[rd] = r[a]; if (is == 1 && by == 16 && !(w & 0x40)) r[rd].by = 2; else if (by == 16) r[rd].by = is == 2 && (w & 0x40) ? 1 : 0; continue; }
+        }
+        r[rd].by = 0; r[rd].off = -1;
+    }
+}
+/* does the routine at `to` know a map in video memory? The compares with `n` in it, as sites when o is given */
+static int mapped(const Rom *r, int cpu, int seg, u32 to, u32 n, int *loops, int more, WideSite **o, int *no, int *cap) {
+    const Seg *s = &r->seg[seg]; int video = 0;
+    for (int i = 0; (to < s->addr || to >= s->addr + s->len) && i < r->nseg; i++) if (r->seg[i].cpu == cpu && r->seg[i].mark && to >= r->seg[i].addr && to < r->seg[i].addr + r->seg[i].len) s = &r->seg[i];
+    if (to < s->addr || to >= s->addr + s->len || (to & 3) || (g32(s->data + (to - s->addr)) & 0xFFFF4000) != 0xE92D4000) return 0;
+    *loops = 0;
+    for (u32 at = to - s->addr, k = 0; at + 8 <= s->len && k < 400; at += 4, k++) {
+        const u32 w = g32(s->data + at), next = g32(s->data + at + 4);
+        if (k && (w & 0xFFFF4000) == 0xE92D4000) break;                            /* another one */
+        if (!(s->mark[at / 2] & M_VISIT_A)) continue;
+        if ((w & 0x0E000FFF) == 0x02000406) video = 1;                           /* #0x6000000 */
+        if ((w & 0x0F7F0000) == 0x051F0000) { const u32 l = at + 8 + (w >> 23 & 1 ? w & 0xFFF : 0u - (w & 0xFFF)); if (l + 4 <= s->len && g32(s->data + l) >> 22 == 0x06000000u >> 22) video = 1; }
+        if ((w & 0xFFF0FFFF) == (0xE3500000u | n) && next >> 24 == 0xBA) { ++*loops; if (o) put(o, no, cap, (WideSite){s->addr + at, w, 9, more}); }
+    }
+    return video;
+}
+static void rooms(const Rom *r, int cpu, const Tolds *T, WideSite **o, int *n, int *cap) {
+    u32 done[16]; int nd = 0, loops;
+    for (int i = 0; i < T->n; i++) {
+        const Told *right = &T->v[i]; int left = 0;
+        if (!right->over || right->off < 0) continue;
+        #define TWIN(b) (!(b)->over && (b)->room == right->room && (b)->seg == right->seg && (b)->run == right->run && (b)->off == right->off)
+        for (int k = 0; k < T->n && !left; k++) left = TWIN(&T->v[k]) && T->v[k].to == right->to && T->v[k].reg == right->reg;
+        if (!left || !mapped(r, cpu, right->seg, right->to, 0xFFFF, &loops, 0, 0, 0, 0)) continue;
+        const int more = (ROOM - right->room + 7) & ~7; int rows = 0;
+        for (int k = 0; k < T->n; k++) if (TWIN(&T->v[k]) && T->v[k].to != right->to) {             /* the rows that go with it */
+            const u32 to = T->v[k].to; int had = 0;
+            if (!mapped(r, cpu, right->seg, to, (u32)(256 + 2 * right->room) / 8, &loops, 0, 0, 0, 0) || !loops) continue;
+            rows = 1; for (int j = 0; j < nd; j++) had |= done[j] == to;
+            if (had || nd == 16) continue;
+            done[nd++] = to; mapped(r, cpu, right->seg, to, (u32)(256 + 2 * right->room) / 8, &loops, more / 4, o, n, cap);
+            for (int j = 0; j < T->n; j++) if (T->v[j].to == to && T->v[j].reg == T->v[k].reg && !T->v[j].over && T->v[j].room == right->room) put(o, n, cap, (WideSite){T->v[j].at, T->v[j].w, 8, more});
+        }
+        if (!rows) continue;
+        for (int k = 0; k < T->n; k++) if (&T->v[k] == right || (TWIN(&T->v[k]) && T->v[k].to == right->to && T->v[k].reg == right->reg)) put(o, n, cap, (WideSite){T->v[k].at, T->v[k].w, 10, more});
+        #undef TWIN
+    }
+    for (int i = 0; i < *n; i++) for (int k = i + 1; k < *n && (*o)[i].side >= 8; k++) if ((*o)[k].key == (*o)[i].key) (*o)[k--] = (*o)[--*n];          /* one place may be told to several */
+}
+
 void widen(Rom *r, int cpu) {
-    int n = 0, cap = 0;
+    int n = 0, cap = 0, runs = 0; Tolds told = {0, 0, 0};
     WideSite *o = 0;
     static I q[1 << 16];
     for (int i = 0; i < r->nseg; i++) {
@@ -432,6 +517,7 @@ void widen(Rom *r, int cpu) {
                 }
                 given(s, q, m, t, &o, &n, &cap);
                 corners(q, m, t, s, &o, &n, &cap);
+                if (!t) tells(q, m, i, runs++, &told);
                 for (int a = 0; a < m; a++) {
                     Cmp x, y, z; u32 go, go2;
                     const int sum = t ? -1 : apart(s, q, a, m, 256);
@@ -469,6 +555,7 @@ void widen(Rom *r, int cpu) {
             }
         }
     }
+    rooms(r, cpu, &told, &o, &n, &cap); free(told.v);
     if (getenv("WIDEN")) for (int i = 0; i < n; i++) fprintf(stderr, "site %08x %08x side %d shift %d\n", o[i].key, o[i].w, o[i].side, o[i].shift);
     free(r->site);
     r->site = o; r->nsite = n;

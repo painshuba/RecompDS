@@ -223,6 +223,8 @@ static int stripes(const HdSide *S, int bg, int k) {
  * all nearer ones are as before, was written there. Twice, at two places, and the layer does not go on. */
 static struct { u16 v[64][64]; u32 at[64]; } tiles[2][4];
 static u32 fills[16]; static int nfills;        /* layers that did: like drifts */
+static struct { s32 to[2]; int cols; } reach_[2][4];     /* how far to the left and to the right a level has been seen in this scene, and how many columns came into sight beyond that and were there already: a map may be filled wider than it was, or
+                                                 * another level's is (widen.c makes the game write further out, where it can) */
 static int written(const HdSide *S, int e, int bg, u32 frame) {        /* the column of the map, or -1 */
     int col = -1;
     for (int k = 0; k < 2; k++) {
@@ -482,6 +484,7 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
     if (cut_) mem[screen].deep = 0;
     if (fresh) mem[screen].young = 20;          /* a new scene comes together over some pictures */
     else if (mem[screen].young) { mem[screen].young--; fresh = 1; }
+    { static int roomy; if (n->roomy > 1 && roomy < 2) { memset(fills, 0, sizeof fills); for (int i = 0; i < 8; i++) lays[i >> 2][i & 3].fills = 0; } roomy = n->roomy; }          /* what was seen of its maps before holds no more */
     memset(flat, 0, sizeof flat);
     static u8 strip[4][SCREEN_H]; memset(strip, 0, sizeof strip);
     /* begin: by engine: lines of a level's ground at its beginning; they stay when a gap comes into sight at the other side */
@@ -499,10 +502,12 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         if (D->on != 1 || !D->kind[bg]) { L->seen = 0; continue; }
         const u32 name = 1u << 31 | (u32)e << 20 | (u32)bg << 16 | D->cnt[bg];
         if (L->cnt != D->cnt[bg]) { *L = (Lay){.cnt = D->cnt[bg], .at = D->at[bg], .down = D->down[bg]}; for (int i = 0; i < 16; i++) if ((drifts[i] & ~GOES) == name) { if (drifts[i] == name) L->moved = 99; else L->goes = 1; } }
+        int wrote = 0;
         if (!D->round[bg] && D->kind[bg] == 1) {
             if (L->fills < 2) for (int i = 0; i < 16; i++) if (fills[i] == name) L->fills = 2;
             const int c = written(S, e, bg, n->frame);
             if (c >= 0 && L->fills < 2 && c != L->last && L->slid) { L->last = (u8)c; if (++L->fills == 2) fills[nfills++ & 15] = name; }
+            wrote = c >= 0;
         }
         const int box = D->round[bg] && boxed(S, rec, bg);
         if (box) { L->moved = L->goes = 0; boxes = 1; for (int i = 0; i < 16; i++) if ((drifts[i] & ~GOES) == name) drifts[i] = 0; }
@@ -530,6 +535,11 @@ float side_read(const HdSnap *n, int e, int screen, int three, HdRec out[SCREEN_
         /* A level begins some way inside its map, and what lies before that no one was to see: often its ground does not reach there */
         if (!L->seen || fresh) L->pos = L->start = D->at[bg]; else L->pos += ax;
         if (L->pos < L->start) L->start = L->pos;           /* the furthest left it has been: the view may come from the right, and come back later */
+        s32 *seen = reach_[e][bg].to;
+        if (!L->seen || fresh) seen[0] = seen[1] = L->pos, reach_[e][bg].cols = 0;
+        if (wrote) reach_[e][bg].cols = 0;
+        for (int k = 0; k < 2; k++) if (k ? L->pos > seen[1] : L->pos < seen[0]) { reach_[e][bg].cols += wrote ? 0 : abs((L->pos >> 3) - (seen[k] >> 3)); seen[k] = L->pos; }
+        if (reach_[e][bg].cols > 7 && L->fills) { L->fills = 0; for (int i = 0; i < 16; i++) if (fills[i] == name) fills[i] = 0; }
         L->begins = !D->round[bg] && L->start > 0 && L->start <= 64 && L->pos < L->start + SIDE;
         int moved = L->moved > 2, slid = L->slid, lines = 0, again[5] = {0}, pattern = 0, clear = 0;
         for (int y = 0; y < SCREEN_H; y++) if (S[y].on == 1 && S[y].kind[bg] && !(S[y].again[bg] >> 7)) { lines++; for (int k = 0; k < 5; k++) again[k] += S[y].again[bg] >> k & 1; }
