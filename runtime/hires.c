@@ -1408,15 +1408,16 @@ static int wipe_at(Hires *h, const Shot *S, double v, int period, int smooth, Wi
     else if (!a || N->line[0][0].screen != w->above) return a != 0;
     if (abs(b - a) >= 4 * MOVE_FAR) return S->cut != 0;
     while (first < (period > 1 ? period : 1) - 1) { const Shot *s = h->shot[(S->frame - (u32)first - 1) % NSHOT]; if (s->frame != S->frame - (u32)first - 1 || !s->hd || s->cut != S->cut || s->line[0][0].screen != S->line[0][0].screen) break; first++; }
-    const double from = (double)S->frame - first, span = (double)N->frame - from, t = (v - from) / (span > period && period ? period : span);
-    if (span > period && period) return S->cut != 0;            /* it rests before it goes on */
+    double from = (double)S->frame - first;
+    if (period && (double)N->frame - from > period) from = (double)N->frame - period;            /* it rested before */
+    const double t = (v - from) / ((double)N->frame - from);
     by = (int)lrint((t < 0 ? 0 : t > 1 ? 1 : t) * (b - a));
     if (!by) return S->cut != 0;
     int goes[2];
     for (int e = 0; e < 2; e++) {
         const int stays = e ? 0 : S->line[0][H / 2].is3d;
         goes[e] = !stays && wipe_like(S, N, e, b - a) >= 24;
-        if (!goes[e] && !stays && wipe_like(S, N, e, 0) < 24) return S->cut != 0;       /* it does something else */
+        if (!goes[e] && !stays && wipe_like(S, N, e, 0) < 24) { if (S->cut && N->cut) return 1; goes[e] = 1; }       /* it does something else; or the page was changed a little as it set out or came to rest */
     }
     if (!goes[0] && !goes[1]) return S->cut != 0;
     w->cut = a + by;
@@ -1472,7 +1473,7 @@ static int remastered(Hires *h, const Shot *S, const Way *const mid[2], const Wi
     HdSnap n = snap_of(h, S, mid, a, b, t);
     pthread_mutex_lock(&learnt_.mu);
     if (learnt_.fresh && S->loads == learnt_.loads) learnt_take(n.frame);
-    int ok = !n.has3d || hd_layer(h, &n, o, S->side, 0) >= 0;
+    int ok = !n.has3d || hd_layer(h, &n, o, wipe ? wider == 2 : S->side, 0) >= 0;
     for (int i = 0; ok && i < 2; i++) {
         int mine = (n.has3d && S->side == i) || wipe, w = o->view[i][0], hh = o->view[i][1];
         if (S->turns && !mine && h->hd_there[i]) { out[i] = (HiresImage){0, 4, 2, hdgl_made(i)}; continue; }     /* its own turn comes next: until then it keeps its last picture */
