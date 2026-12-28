@@ -9,7 +9,7 @@
 #define KEEP 8192
 #define FULL 24.f               /* pictures of the DS until a new shadow is all there */
 typedef struct { float p[4][3], uv[4][2], c[3], r, size, age; HdTex *tex; u64 want; u32 seen, used, id; u8 n, good, gone, wrap; } Kept;        /* want: from a state, and what its texture looks like, which the scene has not shown yet: until then it casts nothing */
-static struct Store { Kept k[KEEP]; u32 n, head[4096]; float cell; } store[2];
+static struct Store { Kept k[KEEP]; u32 n, head[8192]; float cell; } store[2];
 static struct { float x, y, r; u32 next; } near_[KEEP];         /* of the store at hand: what a search looks at first, close together in memory */
 static u8 young_[GEO_POLYS];
 static KeepVtx kv[KEEP * 6];
@@ -45,10 +45,12 @@ void keep_learnt(Learnt *L, int which) {
     if (back && !(S->cell > 1e-6f && S->cell < 1e7f)) S->cell = 0, S->n = 0;
 }
 
-static u32 bucket(int x, int y, int z) { u32 h = (u32)x * 73856093u ^ (u32)y * 19349663u ^ (u32)z * 83492791u; return (h ^ h >> 15) & 4095; }
+static u32 bucket(int x, int y, int z) { u32 h = (u32)x * 73856093u ^ (u32)y * 19349663u ^ (u32)z * 83492791u; return (h ^ h >> 15) & 8191; }
+#define FINE (16 / S->cell)      /* faces are found by cubes far smaller than a body: with whole ones hundreds were in one, in a level full of small things */
+#define CUBE(v) ((int)floorf((v) * FINE))
 static void chain(struct Store *S) {
     memset(S->head, 0xFF, sizeof S->head);
-    for (u32 i = 0; i < S->n; i++) { Kept *k = &S->k[i]; u32 b = bucket((int)floorf(k->c[0] / S->cell), (int)floorf(k->c[1] / S->cell), (int)floorf(k->c[2] / S->cell)); near_[i].x = k->c[0]; near_[i].y = k->c[1]; near_[i].r = k->r; near_[i].next = S->head[b]; S->head[b] = i; }
+    for (u32 i = 0; i < S->n; i++) { Kept *k = &S->k[i]; u32 b = bucket(CUBE(k->c[0]), CUBE(k->c[1]), CUBE(k->c[2])); near_[i].x = k->c[0]; near_[i].y = k->c[1]; near_[i].r = k->r; near_[i].next = S->head[b]; S->head[b] = i; }
 }
 static void put(const float *m, const float *p, float *o) { for (int i = 0; i < 3; i++) o[i] = p[0] * m[i] + p[1] * m[3 + i] + p[2] * m[6 + i] + m[9 + i]; }
 
@@ -69,6 +71,7 @@ const u8 *keep_read(const Geo *g, const float (*at)[3], const u8 *how, const u32
         break;
     }
     chain(S);
+    u32 next[2] = {0, 0};               /* a game sends its faces in the order it did before: which one this may be, and where that order was left for a new one */
     for (u32 i = 0; i < g->npoly; i++) {
         if (how[i] == 1 && !fresh && age[i] < FULL) young_[i] = (u8)(1 + age[i]);
         if (how[i] < 2) continue;
@@ -81,7 +84,12 @@ const u8 *keep_read(const Geo *g, const float (*at)[3], const u8 *how, const u32
         const float tol = sqrtf(far) * .004f + r * .01f + 1e-4f;
         /* the same face, wherever noise has put its middle */
         int lo[3], hi[3]; u32 best = ~0u; float least = tol * tol;
-        for (int a = 0; a < 3; a++) { lo[a] = (int)floorf((c[a] - tol) / S->cell); hi[a] = (int)floorf((c[a] + tol) / S->cell); if (hi[a] > lo[a] + 1) { lo[a] = (int)floorf(c[a] / S->cell); hi[a] = lo[a] + 1; } }
+        for (int k = 0; k < 2; k++) if (next[k] < S->n) {       /* only what is nearer than that one need be looked for */
+            const Kept *q = &S->k[next[k]]; float d = 0; for (int a = 0; a < 3; a++) d += (q->c[a] - c[a]) * (q->c[a] - c[a]);
+            if (d < least && q->used != t && q->n == p->n && fabsf(q->r - r) <= tol * 2) least = d * 1.001f + 1e-12f;
+        }
+        const float room = least < tol * tol ? sqrtf(least) * 1.001f : tol;
+        for (int a = 0; a < 3; a++) { lo[a] = CUBE(c[a] - room); hi[a] = CUBE(c[a] + room); if (hi[a] > lo[a] + 7) { lo[a] = CUBE(c[a]) - 2; hi[a] = lo[a] + 5; } }
         for (int x = lo[0]; x <= hi[0]; x++) for (int y = lo[1]; y <= hi[1]; y++) for (int z = lo[2]; z <= hi[2]; z++)
             for (u32 k = S->head[bucket(x, y, z)]; k != ~0u; k = near_[k].next) {
                 const float dx = near_[k].x - c[0], dy = near_[k].y - c[1];
@@ -103,13 +111,14 @@ const u8 *keep_read(const Geo *g, const float (*at)[3], const u8 *how, const u32
             q = &S->k[S->n];
             q->good = came[which & 1] ? 12 : 0; q->want = 0; q->age = fresh || came[which & 1] ? FULL : how[i] == 3 ? 0 : age[i]; q->r = r; q->n = p->n;
             memcpy(q->c, c, sizeof c);
-            u32 b = bucket((int)floorf(c[0] / S->cell), (int)floorf(c[1] / S->cell), (int)floorf(c[2] / S->cell));
+            u32 b = bucket(CUBE(c[0]), CUBE(c[1]), CUBE(c[2]));
             near_[S->n].x = c[0]; near_[S->n].y = c[1]; near_[S->n].r = r; near_[S->n].next = S->head[b]; S->head[b] = S->n++;
         }
         if (best == ~0u || tex != q->tex || q->gone) {
             memcpy(q->p, w, sizeof w); q->tex = tex; q->want = 0; q->wrap = (u8)(p->tex >> 16 & 15);
             if (tex) for (u32 v = 0; v < p->n; v++) { const GeoVtx *x = &g->vtx[p->first + v]; q->uv[v][0] = (float)x->s / 16 / (float)tex->w; q->uv[v][1] = (float)x->t / 16 / (float)tex->h; }
         }
+        const u32 here_ = (u32)(q - S->k); if (here_ != next[0] && here_ != next[1]) next[1] = next[0]; else if (here_ == next[1]) next[1] = S->n; next[0] = here_ + 1;
         q->size = size[i]; q->id = id ? id[i] : 0; q->seen = q->used = t; q->gone = 0;
         if (q->age < FULL) young_[i] = (u8)(1 + q->age);
     }

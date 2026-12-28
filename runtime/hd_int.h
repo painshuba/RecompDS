@@ -128,7 +128,7 @@ int hdgl_layer(HdSnap *n, const HdSettings *set, int screen, int w, int h, int a
 typedef struct { u32 tex; int w, h; } HdPicture;                    /* its first row is the top one */
 int hdgl_screen(const HdSnap *n, const HdSettings *set, int screen, int w, int h);      /* 0 when it failed */
 void hdgl_textures(HdTex *const *list, u32 n, const HdSettings *set, int pictures);      /* makes those of a scene that is shown in so many pictures: a share of them now */
-HdPicture hdgl_picture(int screen);
+HdPicture hdgl_picture(int screen); u32 hdgl_made(int screen);
 int hdgl_hud_out(int screen);                           /* how many DS pixels further out its HUD is shown */
 float hdgl_across(int screen);                           /* how much wider than high a DS pixel is in it: 1, or more where it is stretched over the display */
 double hdgl_spent(void);                                /* the chip's time since the last call, in ms */

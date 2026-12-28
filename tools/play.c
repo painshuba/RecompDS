@@ -3,7 +3,7 @@
  *   run N | keys abxylrseUDWE or - | press KEYS [frames] | touch X Y | finger X Y (as the app does it: X may lie beside the DS's screen, and pieces of the HUD are hit where they are seen) | up | tap X Y | mash N | store FILE | load FILE
  *   ds FILE            both screens as the DS has them, PNG; under a remastered picture only with `set whole 1` before the last frame
  *   hd FILE [screen]   the remastered one of the screen with the 3D
- *   set NAME VALUE     w h scale tex shading shadows round wide hud soft smooth remaster size phase (microseconds from a frame to its picture)
+ *   set NAME VALUE     w h scale percent tex shading shadows round wide hud soft smooth remaster size phase (microseconds from a frame to its picture)
  *   clock TIME         the machine's clock: YYYY-MM-DDTHH:MM:SS
  *   moves N, regs N E  N frames: how the 2D layers, windows and sprites are placed in each, of both engines or in full of engine E
  *   seq N PREFIX K [screen]  N frames, every K-th picture kept as PREFIX000.png...; K 0: none
@@ -565,7 +565,7 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "hd %499s", a) == 1) { x = -1; sscanf(l, "hd %*s %d", &x); for (y = 0; y < 3; y++) { step(); draw(due); } hd(a, x); }
         else if (sscanf(l, "set %499s %d", a, &x) == 2) {
 #define S(name, where) if (!strcmp(a, name)) where = x;
-            S("w", o.view[0][0]) S("h", o.view[0][1]) S("w1", o.view[1][0]) S("h1", o.view[1][1]) S("scale", o.hd.scale) S("tex", o.hd.textures) S("shading", o.hd.shading) S("shadows", o.hd.shadows) S("round", o.hd.round) S("wide", o.hd.wide) S("hud", o.hd.hud) S("soft", o.hd.smooth2d) S("smooth", o.smooth) S("remaster", o.remaster) S("size", o.scale) S("phase", phase) S("whole", hires_whole) S("alog", aspect_log)
+            S("w", o.view[0][0]) S("h", o.view[0][1]) S("w1", o.view[1][0]) S("h1", o.view[1][1]) S("scale", o.hd.scale) S("percent", o.hd.percent) S("tex", o.hd.textures) S("shading", o.hd.shading) S("shadows", o.hd.shadows) S("round", o.hd.round) S("wide", o.hd.wide) S("hud", o.hd.hud) S("soft", o.hd.smooth2d) S("smooth", o.smooth) S("remaster", o.remaster) S("size", o.scale) S("phase", phase) S("whole", hires_whole) S("alog", aspect_log)
             { extern float gl_noise; if (!strcmp(a, "noise")) gl_noise = (float)x / 1000; }
         }
         else if (sscanf(l, "seq %d %499s %d", &x, b, &y) == 3) { int k = -1; sscanf(l, "seq %*d %*s %*d %d", &k); for (int i = 0; i < x; i++) { step(); draw(due); if (y && i % y == 0) { snprintf(a, sizeof a, "%s%03d.png", b, i); hd(a, k); } } }
@@ -718,7 +718,7 @@ int main(int argc, char **argv) {
         else if (sscanf(l, "chip %d", &x) == 1) {
             void (*say)(int) = (void (*)(int))dlsym(RTLD_DEFAULT, "nullgl_say"); int *each = (int *)dlsym(RTLD_DEFAULT, "nullgl_log"); y = 0; sscanf(l, "chip %*d %d", &y);
             if (!say || !each) printf("chip: only with the stand-in, LD_LIBRARY_PATH=build/nullgl\n");
-            else { say(0); *each = y; for (int i = 0; i < x; i++) { step(); draw(due); paint(0); paint(1); } say(x); *each = 0; }
+            else { say(0); *each = y; for (int i = 0; i < x; i++) { step(); draw(due); for (int k = 0; k < 2; k++) { static u32 was[2]; if (!im[k].made || im[k].made != was[k]) paint(k); was[k] = im[k].made; } } say(x); *each = 0; }
         }
         else if (!strncmp(l, "warm", 4)) { double p = cpu_ms(); hires_warm(h); printf("the chip is ready after %.1f ms\n", cpu_ms() - p); }
         else if (!strncmp(l, "quit", 4)) break;
