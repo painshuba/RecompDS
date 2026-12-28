@@ -39,8 +39,13 @@ static const char fs_scene[] = PREC
  * four of its places is right on any plane. con: one over the picture's size, and whether it is so. The outlines (fs_edge) as well, where px is not nothing: g0 */
 "uniform sampler2D ao,d0,g0;uniform vec4 un;uniform vec3 rim,con;uniform vec2 px;uniform vec3 ecol[8];uniform vec3 pull;\n"
 "float near(float z){return z>=un.y?1./6e4:un.x==0.?1./max(z*4096.*un.w,1e-6):(z*2.-1.+un.z)/(un.x*un.w);}\n"
+"\n#if __VERSION__>=310\n"             /* four at once: 3 reads for each pixel and not 12 */
+"vec4 near(vec4 z){return un.x==0.?mix(1./max(z*4096.*un.w,1e-6),vec4(1./6e4),greaterThanEqual(z,vec4(un.y))):mix((z*2.-1.+un.z)/(un.x*un.w),vec4(1./6e4),greaterThanEqual(z,vec4(un.y)));}\n"
+"float near(vec2 u){vec2 f=u*vec2(textureSize(d0,0))-.5;f-=floor(f);vec4 z=near(textureGather(d0,u));vec2 x=mix(z.wx,z.zy,f.x);return mix(x.x,x.y,f.y);}\n"
+"#else\n"
 "float near(vec2 u){ivec2 m=textureSize(d0,0)-1;vec2 g=u*vec2(m+1)-.5,b=floor(g),f=g-b;ivec2 a=clamp(ivec2(b),ivec2(0),m),c=min(a+1,m);\n"
 " return mix(mix(near(texelFetch(d0,a,0).r),near(texelFetch(d0,ivec2(c.x,a.y),0).r),f.x),mix(near(texelFetch(d0,ivec2(a.x,c.y),0).r),near(texelFetch(d0,c,0).r),f.x),f.y);}\n"
+"#endif\n"
 /* nine reads that weigh 5 x 5 places of the map like a tent: no steps, wherever its grid lies */
 "float soft(vec3 p){vec2 u=p.xy/smap,b=floor(u+.5),f=u+.5-b;vec2 a0=4.-3.*f,a1=vec2(7.),a2=1.+3.*f;b-=.5;\n"
 " vec3 ux=vec3((3.-2.*f.x)/a0.x-2.,(3.+f.x)/7.,f.x/a2.x+2.),uy=vec3((3.-2.*f.y)/a0.y-2.,(3.+f.y)/7.,f.y/a2.y+2.),wx=vec3(a0.x,a1.x,a2.x),wy=vec3(a0.y,a1.y,a2.y);float s=0.;\n"
