@@ -334,7 +334,7 @@ void hires_frame(Nds *s, int drawn) {
     u32 next = ++h->cur_frame;
     Shot *n = h->shot[next % NSHOT];
     s->arm9.beside = hires_reach(h) > 128 ? SIDE : 0;       /* sprites the game would leave out are wanted beside the screen */
-    if (!s->arm9.beside) s->arm9.roomy = 0; else if (s->arm9.rows > 24 * 40) s->arm9.roomy = 2; else if (s->frame < 2) s->arm9.roomy = 1;       /* 2: a whole map was written, all with the wide rows */
+    if (s->frame < 2) s->arm9.roomy = 1; else if (!s->arm9.beside && s->arm9.rows) s->arm9.roomy = 0; else if (s->arm9.rows > 24 * 40) s->arm9.roomy = 2;         /* 2: a whole map was written, all with the wide rows; 0: some of it with the DS's */
     s->arm9.rows = 0;
     range_step(s, h);
     h->spare = h->hd_want && atomic_load(&h->hd) > 0 && !hires_whole && !h->all; h->all = 0;

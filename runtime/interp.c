@@ -94,7 +94,7 @@ static u32 beside(Cpu *c, u32 key, u32 w, u32 a, u32 *b, int sum) {
     if (marked(c, key)) for (u32 i = 0; i < c->nsites; i++) {
         const WideSite *s = &c->sites[i];
         if (s->key != key || s->w != w || s->side == 4 || (s->side >= 6 && s->side < 8) || (sum && s->side > 1)) continue;
-        if (s->side >= 8) { if (c->beside && s->side == 9) *b += (u32)s->shift, c->rows++; return a; }
+        if (s->side >= 8) { if (s->side == 9) *b += c->beside ? (u32)s->shift : 0, c->rows++; return a; }
         if (s->side == 5) return a + (u32)s->shift * c->steps;
         if (s->side == 3) return a - (u32)((s64)(s32)a * (s32)c->reach >> s->shift);
         u32 by = c->beside << s->shift;
@@ -111,8 +111,8 @@ static u32 further(const Cpu *c, u32 key, u32 w) {
 }
 
 /* one side of a box about the camera, taken from its place or added to it: longer in a wide picture */
-static u32 limit(const Cpu *c, u32 key, u32 w, u32 b) {
-    if (c->beside && marked(c, key)) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side >= 8 && c->sites[i].key == key && c->sites[i].w == w) return c->sites[i].side == 10 && !c->roomy ? b : b + (u32)c->sites[i].shift;
+static u32 limit(Cpu *c, u32 key, u32 w, u32 b) {
+    if (marked(c, key)) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side >= 8 && c->sites[i].key == key && c->sites[i].w == w) { c->rows += c->sites[i].side == 10; return (c->sites[i].side == 10 ? c->roomy : c->beside) ? b + (u32)c->sites[i].shift : b; }
     if (c->reach && marked(c, key)) for (u32 i = 0; i < c->nsites; i++) if (c->sites[i].side == 6 && c->sites[i].key == key && c->sites[i].w == w) return b + (u32)((s64)(s32)b * (s32)c->reach >> c->sites[i].shift);
     return b;
 }

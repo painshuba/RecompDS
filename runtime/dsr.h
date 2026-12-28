@@ -52,7 +52,7 @@ struct Cpu {
     const void *const *aot;     /* helper table the ahead-of-time code calls through (aot/helpers.c) */
     u32 beside;                 /* widescreen: how many columns the picture has on each side of the DS's; the compares in `sites` count them in (aot/widen.c) */
     u32 reach, steps, out_x, out_y;     /* how much of the world is asked for beyond that, by the setting Load range (cpu_range): a part of a limit, in 128ths; how many times the squares; and how far out the screen's corners are */
-    u32 rows;                   /* how often a place of kind 9 came by in this frame */
+    u32 rows;                   /* how often a place of kind 9 or 10 came by in this frame */
     u32 idle, given;            /* cycles it waited for an interrupt, of those it had: for Load range, which is not to slow a game down */
     u32 nsites;
     const struct WideSite *sites;

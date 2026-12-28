@@ -351,7 +351,7 @@ static void roomier(T *t, Op2 *o) {
         u32 w = 0; if (t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + (t->now - t->s->addr), 4);
         if (w != t->r->site[i].w) continue;
         const int b = op2_reg(t, *o, 12);
-        if (t->r->site[i].side == 9) { ldrw(t, 16, 19, OFF(rows)); e(t, 0x11000400u | 16u << 5 | 16u); strw(t, 16, 19, OFF(rows)); }           /* add w16, w16, #1 */
+        if (t->r->site[i].side > 8) { ldrw(t, 16, 19, OFF(rows)); e(t, 0x11000400u | 16u << 5 | 16u); strw(t, 16, 19, OFF(rows)); }           /* add w16, w16, #1 */
         ldrw(t, 16, 19, t->r->site[i].side == 10 ? OFF(roomy) : OFF(beside));
         e(t, 0x1100FC00u | 16u << 5 | 16u);                             /* add w16, w16, #63 */
         e(t, 0x53067C00u | 16u << 5 | 16u);                             /* lsr w16, w16, #6: 1 for 1 to 64 columns */
