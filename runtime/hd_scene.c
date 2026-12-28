@@ -568,19 +568,20 @@ static float hit(const float *p, const float *d, float least, int any, u32 *whic
     }
     return best < 1e29f ? best : -1;
 }
+static float bare_;             /* the share of the picture that nothing was seen in, by the last call */
 /* adds up in sum[0] what is covered, of sum[1] rays; wide, high: the picture's edges at distance 1 */
 static void covered(const float *sun, const float *up, float wide, float high, u32 many, float *sum) {
     static u32 turn_;
     float side[3], back[3];
     cross(up, sun, side); if (len(side) < 1e-3f) return;
-    unit(side); cross(side, up, back);
+    unit(side); cross(side, up, back); bare_ = 0;
     for (u32 n = 0; n < many; n++) {
         turn_++;
         float x = (float)(turn_ * 40503u & 65535) / 32768 - 1, y = (float)(turn_ * 25717u & 65535) / 32768 - 1;       /* evenly spread, however many there are */
         const float o[3] = {0, 0, 0}, d[3] = {x * wide * .95f, y * high * .95f, -1};
         u32 w = 0;
         float l = hit(o, d, 1e-4f, 0, &w);
-        if (l <= 0) continue;                           /* only the sky is there */
+        if (l <= 0) { bare_ += 1.f / (float)many; continue; }           /* only the sky is there */
         float p[3], nrm[3], eps = l * .004f;
         { const float e[3] = {tri3[3][w], tri3[4][w], tri3[5][w]}, f[3] = {tri3[6][w], tri3[7][w], tri3[8][w]}; cross(e, f, nrm); unit(nrm); }
         if (dot(nrm, d) > 0) for (int i = 0; i < 3; i++) nrm[i] = -nrm[i];
@@ -813,8 +814,9 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
         m->closed = C->dark; m->walls = C->walls;
         /* A new place is a room or is not. Within it that hardly changes, though what the camera sees of it does: the sun is not to go out behind
          * a hill or a row of trees. Under a sky it takes a real roof; without one, walls all round are enough. A black
-         * one is no sky: it is what a cave, or a room without a ceiling, has round it. */
-        const int sky = m->sky > 0 && !black, roof = C->dark > (fresh ? .75f : .9f), room = !sky && (black || C->walls + C->dark > (fresh ? .65f : .85f)), out = C->dark < .5f && !black && (sky || C->walls + C->dark < .4f);
+         * one is no sky: it is what a cave, or a room without a ceiling, has round it.
+         * And where the ground fills the picture to all its edges, buildings must look much like walls: a town square is no room. */
+        const int sky = m->sky > 0 && !black, roof = C->dark > (fresh ? .75f : .9f), room = !sky && (black || C->walls + C->dark > (!fresh ? .85f : bare_ < .05f ? .8f : .65f)), out = C->dark < .5f && !black && (sky || C->walls + C->dark < .4f);
         /* A roof that comes or goes is a doorway. Walls are less sure, as a painted backdrop can pass for some, or for a sky, as the camera swings: they
          * decide at the start, and later only after a long while, and then the light changes slowly. */
         if (fresh) { C->closed = roof ? 1 : room ? 2 : 0; C->turn_age = 0; C->slow = 0; }
