@@ -62,7 +62,7 @@ static int compare(const Seg *s, const I *q, int n, int t, Cmp *c) {
 /* the branch that goes by it: its condition, where it leads; -1: none. Others that do not touch the flags may lie between. Going back to the caller is one
  * too: it leads to 1, wherever in the routine it stands. */
 static int branch(const I *q, int n, int m, int t, u32 *to, u32 *next) {
-    for (int i = n + 1; i < m && i <= n + 3; i++) {
+    for (int i = n + 1; i < m && i <= n + (t ? 3 : 7); i++) {
         u32 w = q[i].w;
         if (t) {
             if ((w >> 12) == 13 && (w >> 8 & 15) < 14) { *to = q[i].a + 4 + (u32)((s32)(s8)(w & 255) * 2); *next = q[i].a + 2; return (int)(w >> 8 & 15); }
