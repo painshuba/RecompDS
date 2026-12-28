@@ -52,7 +52,7 @@ static int direct_there(void) {
 
 #define DIRECT_BUFS 6
 typedef struct Direct Direct;
-typedef struct { Direct *d; int prev; s64 born, sent; } DirectSent;     /* sent: 0 when its time has nothing to do with the machine's */
+typedef struct { Direct *d; int prev; s64 born, sent, turn; } DirectSent;     /* sent: 0 when its time has nothing to do with the machine's; turn: the refresh it was begun with, 0 when it follows none */
 struct Direct {
     pthread_mutex_t mu;
     ASurfaceControl *c;
@@ -62,6 +62,7 @@ struct Direct {
     int last, refs;                         /* the buffer sent last; the owner and every picture on its way */
     u32 seq;
     float rate;
+    s64 turn, was_turn, was_at;             /* the turn of what is sent now; of the last picture the display took, and when */
     atomic_int delay10;                     /* from the buttons being read to the display taking the picture, in 0.1 ms */
 };
 
@@ -74,6 +75,9 @@ static void direct_unref(Direct *d) {       /* mu held; gives it up */
     pthread_mutex_destroy(&d->mu);
     free(d);
 }
+/* Whether pictures come as evenly as they were begun, for their size (host.c): those the display took more than half a refresh longer after the one before than
+ * they were begun after it; and how many were looked at. */
+static atomic_uint turns_late, turns_seen; static atomic_int turn_ns = 16666667;
 /* any thread: the display took this picture, or a later one; the one before it is free once its fence says so */
 static void direct_done(void *p, ASurfaceTransactionStats *st) {
     DirectSent *s = p;
@@ -89,6 +93,12 @@ static void direct_done(void *p, ASurfaceTransactionStats *st) {
         int was = atomic_load(&d->delay10), now = (int)((at - s->born) / 100000);
         atomic_store(&d->delay10, was ? was + (now - was) / 8 : now);
     }
+    if (at > 0 && s->turn) {
+        const int64_t apart = s->turn - d->was_turn;
+        if (d->was_turn && apart > 0 && apart < 100000000) { atomic_fetch_add(&turns_seen, 1); if (at - d->was_at - apart > (s64)atomic_load(&turn_ns) * 3 / 5) atomic_fetch_add(&turns_late, 1); }
+        d->was_at = at;
+    }
+    d->was_turn = at > 0 ? s->turn : 0;
     if (at > 0 && s->sent && s->born) {
         s64 done = sc.acquired ? sc.acquired(st, d->c) : 0, t = done > s->sent && done < at ? done : s->sent;
         if (at > t && at - t < 100000000) {
@@ -168,7 +178,7 @@ static void direct_end(Direct *d, int k, ARect to, float rate, s64 born, int fen
     sc.opaque(t, d->c, 2);
     if (rate != d->rate) { sc.rate(t, d->c, rate, 0); d->rate = rate; }
     pthread_mutex_lock(&d->mu);
-    *s = (DirectSent){d, d->last, born, d->prompt ? now_ns() : 0};
+    *s = (DirectSent){d, d->last, born, d->prompt ? now_ns() : 0, d->turn};
     d->last = k; d->buf[k].used = ++d->seq; d->refs++;
     pthread_mutex_unlock(&d->mu);
     sc.on_complete(t, s, direct_done);
