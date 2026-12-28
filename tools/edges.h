@@ -69,6 +69,13 @@ static void find_all(Seen_ *a, const Seen_ *b, float move) {
             const float size = p->r + p->u, near_ = q->d > 0 && p->d > 0 ? fmaxf(q->d / p->d, p->d / q->d) : 9;
             p->ok = near_ < 1.3f && dx < 5 + size / 12 && dy < 5 + size / 12 && fabsf(q->r - p->r) < 3 + size / 12 && fabsf(q->u - p->u) < 3 + size / 12;
         }
+        /* a flat figure that shows another picture of itself: it stands on the same line at the same place, about as large, and the one it was is not there any more */
+        for (u32 k = 0; k < b->n && !p->ok; k++) {
+            const Shape_ *q = &b->s[k]; int still = 0;
+            if (q->r <= 0 || p->r > 60 || fabsf(q->y + q->u - p->y - p->u) > 5 || fabsf(q->x - p->x) > (p->r + q->r) / 2 + 3 || fmaxf(q->u / p->u, p->u / q->u) > 1.4f) continue;
+            for (u32 j = 0; j < a->n && !still; j++) still = a->s[j].tex == q->tex && fabsf(a->s[j].x - q->x) < move && fabsf(a->s[j].y - q->y) < move;
+            p->ok = !still;
+        }
     }
 }
 typedef struct { int px, x0, y0, x1, y1; float d; u32 shapes; } Pop_;       /* where, in pixels of the display 640 wide, and how far away: per cent of the farthest */
