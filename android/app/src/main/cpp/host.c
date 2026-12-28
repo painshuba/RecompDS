@@ -74,6 +74,7 @@ static long clock_shift;                    /* seconds the game's clock is ahead
 static u8 *boot; static u32 boot_len;       /* the machine as the game first starts: for a reset */
 static Cheats cheats;                       /* changed while the machine stands still */
 static atomic_int pace_ppm;                 /* how much slower than a DS the machine runs, in millionths, to go with the display */
+static atomic_llong turn_at, turn_len, made_at;      /* for smooth motion: the last refresh a picture was begun with, and how far apart they are; when the machine's last picture was there */
 static atomic_int fps10, load10, interp_ps;            /* frames per second and share of the frame time used, times 10 */
 
 /* ---- sound: a ring from the machine to AAudio, 32768 Hz to 48000 Hz ---- */
@@ -580,12 +581,13 @@ static void *present(void *arg) {
             if (now - drawn < 1000000000LL / hz - 3000000) continue;        /* the display is faster than asked for */
             since = drawn ? (double)(now - drawn) : 0;
             drawn = now;
+            atomic_store(&turn_len, (s64)(tick * (tick < 12e6 && hz < 75 ? 2 : 1))); atomic_store(&turn_at, now);       /* 60 on a display of 120: every other one */
             if (remaster) chip_read();
             go_now();
             evenly = remaster;
         } else {
             go_now();
-            evenly = 0;
+            evenly = 0; atomic_store(&turn_at, 0);
             struct timespec until;
             clock_gettime(CLOCK_REALTIME, &until);
             until.tv_nsec += 100000000; if (until.tv_nsec >= 1000000000) { until.tv_nsec -= 1000000000; until.tv_sec++; }
@@ -771,7 +773,7 @@ static void show(void) {
     bare = atomic_load(&hires_on) && hires_bare(atomic_load(&hires));
     if (!bare) memcpy(whole, shown, sizeof whole);
     frame_born = read_at;
-    frame_no++;
+    frame_no++; atomic_store(&made_at, now_ns());
     pthread_cond_signal(&frame_cv);
     pthread_mutex_unlock(&frame_mu);
     uint64_t one = 1;
@@ -801,15 +803,19 @@ static s64 pace(void) {
     lock.missing = came[1] ? 0 : lock.missing + 1;
     int i = came[1] ? 1 : came[0] && lock.missing > 30 ? 0 : -1;        /* the touch screen counts, if there is one */
     if (lock.off) { lock.off--; return 0; }
-    double add = lock.sum;
+    double add = lock.sum, slack = 0, every = REFRESH;
+    /* With smooth motion pictures are begun at the refresh and take what the machine has by then, so that is what it goes with. The touch screen's
+     * say nothing: one that stands still sends none, and the machine would run free. */
+    const s64 turn = atomic_load(&turn_at), len = atomic_load(&turn_len), made = atomic_load(&made_at);
+    if (turn && made - turn < 100000000 && ((len > 16500000 && len < 16834000) || (len > 8250000 && len < 8417000))) { i = 2; every = (double)len * 1e-3; slack = (double)(len - ((made - turn) % len + len) % len) * 1e-3; }
     if (i >= 0) {
         /* the other screen's takes longer: if it is little, wait for it, so that it makes the same refresh */
-        double more = i && came[0] ? atomic_load(&ready[0].age) - atomic_load(&ready[1].age) : 0;
+        double more = i == 1 && came[0] ? atomic_load(&ready[0].age) - atomic_load(&ready[1].age) : 0;
         lock.extra += ((more > 0 && more < 5000 ? more : 0) - lock.extra) * 0.05;
         double want = 1500 + 2 * lock.dev;
-        want = (want > 4000 ? 4000 : want) + lock.extra;
-        double e = fmod(atomic_load(&ready[i].slack) - want, REFRESH);
-        if (e > REFRESH / 2) e -= REFRESH; else if (e < -REFRESH / 2) e += REFRESH;
+        want = (want > 4000 ? 4000 : want) + (i == 2 ? 1500 : lock.extra);      /* a picture that takes a little longer still makes its refresh */
+        double e = fmod((i == 2 ? slack : atomic_load(&ready[i].slack)) - want, every);
+        if (e > every / 2) e -= every; else if (e < -every / 2) e += every;
         lock.dev += (fabs(e) - lock.dev) * 0.03;
         add = lock.sum + e * 0.04;
         if (fabs(add) < 118) lock.sum += e * 0.0005;
