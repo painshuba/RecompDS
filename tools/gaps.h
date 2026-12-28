@@ -35,7 +35,6 @@ static int camera_went(const Eye_ *a, u32 na, const Eye_ *b, u32 nb, float m[3][
     static u8 twice_[EP]; memset(twice_, 0, sizeof twice_);
     static s16 ha[4096], xa[EP]; memset(ha, -1, sizeof ha); for (u32 i = 0; i < na; i++) if (a[i].usable) { const u32 k = a[i].key * 2654435761u >> 20; for (int j = ha[k]; j >= 0; j = xa[j]) if (alike(&a[j], &a[i])) twice_[i] = twice_[j] = 1; xa[i] = ha[k]; ha[k] = (s16)i; }
     for (u32 i = 0; i < na; i++) if (a[i].usable && !twice_[i] && a[i].size > 4) { int f = -1, many = 0; for (int j = head[a[i].key * 2654435761u >> 20]; j >= 0; j = next[j]) if (alike(&b[j], &a[i])) { f = j; many++; } if (many == 1) { s_[n].ma = ga->poly[i].mtx; s_[n].mb = gb->poly[f].mtx; s_[n].a = &a[i]; s_[n++].b = &b[f]; } }
-    if (getenv("GAPS")) fprintf(stderr, "pairs %d of %u %u", n, na, nb);
     if (n < 6) return 0;
     /* the way of each matrix from one picture to the next: the one most agree with is the camera's */
     static struct { int a, b; } done[256]; int nd = 0; double top = -1;
@@ -56,7 +55,6 @@ static int camera_went(const Eye_ *a, u32 na, const Eye_ *b, u32 nb, float m[3][
     }
     if (top < 0) return 0;
     double good = 0, all = 0; for (int i = 0; i < n; i++) { float to[3], d = 0; to_there(m, s_[i].a->mid, to); for (int j = 0; j < 3; j++) d += fabsf(to[j] - s_[i].b->mid[j]); const float far = fabsf(s_[i].b->mid[2]) + 512, is = s_[i].a->size / far; all += is; good += d < .02f * far ? is : 0; }
-    if (getenv("GAPS")) fprintf(stderr, " good %.2f move %.0f %.0f %.0f turn %.3f\n", good / all, m[0][3], m[1][3], m[2][3], m[0][2]);
     return good * 4 > all;
 }
 /* the pixels that what only `a` has would show in b's picture. to: by place; mark: which pixels, for the report */
