@@ -94,7 +94,8 @@ game's menu (or on a button of your choice), where it changes over at once for t
 
 - **Remaster**: on or off.
 - **Detail**: normal (the display's own resolution), high or highest. With "Lower it when needed" on, the resolution eases off in small steps while the graphics chip can't
-  keep up, and "Show speed: Everything" says so.
+  keep up. A larger one is tried again and again, and kept if the pictures still come in time; what held is remembered for the game. "Show speed: Everything" says which size it is
+  and why it isn't larger ("170% failed: 6 late", for instance).
 - **Textures**: original, smooth or painted. They are enlarged by the graphics chip in the frame that first shows them, and kept as PNG.
 - **Round off text and sprites.**
 - **Sun shadows**, **contact shading**, **rounder models**, and **widescreen**, a switch each. For wide screen on the large display in a game with its 3D on the

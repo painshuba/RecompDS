@@ -74,7 +74,7 @@ static long clock_shift;                    /* seconds the game's clock is ahead
 static u8 *boot; static u32 boot_len;       /* the machine as the game first starts: for a reset */
 static Cheats cheats;                       /* changed while the machine stands still */
 static atomic_int pace_ppm;                 /* how much slower than a DS the machine runs, in millionths, to go with the display */
-static atomic_int fps10, load10;            /* frames per second and share of the frame time used, times 10 */
+static atomic_int fps10, load10, interp_ps;            /* frames per second and share of the frame time used, times 10 */
 
 /* ---- sound: a ring from the machine to AAudio, 32768 Hz to 48000 Hz ---- */
 #define RING 8192u
@@ -922,6 +922,7 @@ static void *machine(void *arg) {
         if (t1 - mark > 500000000LL) {
             atomic_store(&fps10, (int)(frames * 10000000000LL / (t1 - mark)));
             atomic_store(&load10, (int)(busy * 1000 / (frames * FRAME_NS)));
+            { static u64 was, half; const u64 all = g->arm9.interp_insns + g->arm7.interp_insns, now = all > was ? all - was : 0; atomic_store(&interp_ps, (int)(now + half > 1000000000 ? 1000000000 : now + half)); half = now; was = all; }
             place(ff ? 100 : atomic_load(&load10) / 10);
             if (t1 - logged > 10000000000LL) {      /* what a slow game's log needs */
                 if (hi) {
@@ -1214,14 +1215,13 @@ static void sides_told(char *out, size_t size) {
     }
     if (!n && w[0] * 3 <= h[0] * 4 + 12 && w[1] * 3 <= h[1] * 4 + 12) snprintf(out, size, "\nsides: none, the screens' spaces are %dx%d and %dx%d", w[0], h[0], w[1], h[1]);
 }
-/* frames per second, percent of the frame time used, instructions interpreted so far; or "!" when the game crashed */
+/* frames per second, percent of the frame time used, instructions interpreted in the last second; or "!" when the game crashed */
 FN(jstring, stats)(JNIEnv *e, jclass k) {
     char m[1000];
     if (!g) return 0;
     if (g->arm9.stop || g->arm7.stop) snprintf(m, sizeof m, "!the game stopped at %08x (ARM%d)", g->arm9.stop ? g->arm9.r[15] : g->arm7.r[15], g->arm9.stop ? 9 : 7);
     else {
-        int n = snprintf(m, sizeof m, "%.1f fps, %.0f%% of a frame, %llu interpreted", atomic_load(&fps10) / 10.0, atomic_load(&load10) / 10.0,
-                         (unsigned long long)(g->arm9.interp_insns + g->arm7.interp_insns));
+        int n = snprintf(m, sizeof m, "%.1f fps, %.0f%% of a frame, %d a second interpreted", atomic_load(&fps10) / 10.0, atomic_load(&load10) / 10.0, atomic_load(&interp_ps));
         if (atomic_load(&hires_on)) {
             int f3, pct;
             hires_info(atomic_load(&hires), &f3, &pct);
