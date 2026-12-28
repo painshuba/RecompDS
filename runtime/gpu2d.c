@@ -610,7 +610,7 @@ static void hud_find(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d, co
         if (!L->en[i] || (is3d && i == 0)) continue;
         if (is3d ? L->prio[i] >= front : L->prio[i] != best) continue;
         /* a layer that is as it was needs no second look, but for one now and then: its tiles may be others */
-        static struct { u64 key; int in, left, right, n; HudPiece p[32]; } had[4];
+        static struct { u64 key; int in, left, right, n, lit; HudPiece p[32]; } had[4];
         const u16 cnt = rd16v(io + 8 + 2 * i); u64 key = 1469598103934665603ull ^ (s->frame >> 4) ^ (u64)engine << 40 ^ (u64)is3d << 41 ^ (u64)L->type[i] << 42 ^ (u64)cnt << 44;
 #define MIX(v) key = (key ^ (v)) * 0x9E3779B97F4A7C15ull, key ^= key >> 29
         MIX(dispcnt); MIX(rd32v(io + 0x10 + 4 * i));
@@ -623,8 +623,8 @@ static void hud_find(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d, co
 #undef MIX
         int in = had[i].in, left = had[i].left, right = had[i].right; const int stale = had[i].key != key;
         if (stale) {
-        Layer l; in = left = right = 0;
-        for (int y = 12; y < SCREEN_H; y += 24) { bg_line(s, engine, io, dispcnt, i, L->type[i], y, &l, 0, SCREEN_W); for (int x = 0; x < SCREEN_W; x += 4) in += l.px[x] >> 15; left += l.px[2] >> 15; right += l.px[SCREEN_W - 3] >> 15; }
+        Layer l; in = left = right = 0; had[i].lit = 0;
+        for (int y = 12; y < SCREEN_H; y += 24) { bg_line(s, engine, io, dispcnt, i, L->type[i], y, &l, 0, SCREEN_W); for (int x = 0; x < SCREEN_W; x += 4) in += l.px[x] >> 15, had[i].lit |= l.px[x] >> 15 && l.px[x] & 0x7FFF; left += l.px[2] >> 15; right += l.px[SCREEN_W - 3] >> 15; }
         had[i].in = in; had[i].left = left; had[i].right = right; had[i].n = 0;
         if (!L->type[i] && in * 5 < 512 * 2) {
             const int k = islands(engine, io, dispcnt, i, p, of, n);
@@ -632,8 +632,9 @@ static void hud_find(Nds *s, int engine, const u8 *io, u32 dispcnt, int is3d, co
         }
         had[i].key = key;
         }
-        if (is3d && ((left > 2 && right > 2) || in * 5 > 512 * 2)) c.closed = 1;                /* a frame, a helmet, a page */
-        area += in * 96;
+        const int blind = !had[i].lit && in * 5 > 512;          /* nothing but black: a wipe that opens or shuts, no page. What lies under it is there when it is gone */
+        if (is3d && !blind && ((left > 2 && right > 2) || in * 5 > 512 * 2)) c.closed = 1;                /* a frame, a helmet, a page */
+        if (!blind) area += in * 96;
         for (int k = 0; k < had[i].n && n < HUD_PIECES; k++) { of[n] = (u8)i; p[n++] = had[i].p[k]; if (is3d && !c.closed && had[i].p[k].w > 230) c.closed = 2; }     /* a bar from edge to edge, or the upper rim of a helmet */
         if (!is3d) break;
     }
