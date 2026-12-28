@@ -255,7 +255,7 @@ static void fill(int i, HiresImage img, u32 *px, int stride, int size, int fx, i
 static int evenly;
 /* How long the graphics chip really takes for a remastered picture. Its own timer leaves much out on a chip that works in tiles: at the highest
  * detail it said 7 ms while pictures piled up. So the fence of each picture tells when it was done. The drawing thread only. */
-static struct { struct { int fd; s64 began; } wait[8]; int n, fd; s64 last; double ns, behind; } chip = {.fd = -1};     /* fd: this round's; ns: on average; behind: how often one wasn't done when the next was begun, 0 to 1 */
+static struct { struct { int fd; s64 began, turn; } wait[8]; int n, fd, late; s64 last; double ns; } chip = {.fd = -1};     /* fd: this round's; turn: the refresh it was begun with; ns: on average; late: how many were done too late for the display */
 static s64 fence_done(int fd) {             /* 0: not yet */
     struct pollfd p = {fd, POLLIN, 0};
     if (poll(&p, 1, 0) == 0) return 0;
@@ -266,7 +266,7 @@ static s64 fence_done(int fd) {             /* 0: not yet */
     return t ? t : now_ns();
 }
 static void chip_drop(void) { close(chip.wait[0].fd); chip.n--; memmove(chip.wait, chip.wait + 1, (size_t)chip.n * sizeof *chip.wait); }
-static void chip_read(int next) {           /* next: another picture is begun now */
+static void chip_read(void) {
     while (chip.n) {
         s64 t = fence_done(chip.wait[0].fd), from = chip.wait[0].began > chip.last ? chip.wait[0].began : chip.last;
         if (!t) break;
@@ -275,16 +275,26 @@ static void chip_read(int next) {           /* next: another picture is begun no
             if (chip.ns && v > chip.ns * 2) v = chip.ns * 2;       /* one that made a place's textures is not what the others take; if they all do, it is soon there */
             chip.ns = chip.ns ? chip.ns + (v - chip.ns) * 0.12 : v;
         }
+        /* it goes out with the next refresh and is on the display with the one after, which looks a little earlier */
+        if (chip.wait[0].turn && t - chip.wait[0].turn > 2 * (s64)atomic_load(&turn_ns) - 3000000) chip.late++;
         chip.last = t;
         chip_drop();
     }
-    if (next) chip.behind += ((chip.n > 0) - chip.behind) * 0.05;
 }
-static void chip_watch(s64 began) {         /* this round's picture is on its way */
+static void chip_watch(s64 began, s64 turn) {         /* this round's picture is on its way */
     if (chip.fd < 0) return;
     if (!began) { close(chip.fd); chip.fd = -1; return; }
     if (chip.n == 8) chip_drop();
-    chip.wait[chip.n].fd = chip.fd; chip.wait[chip.n++].began = began; chip.fd = -1;
+    chip.wait[chip.n].fd = chip.fd; chip.wait[chip.n].turn = turn; chip.wait[chip.n++].began = began; chip.fd = -1;
+}
+/* how many pictures came late since the last call: the display's own word, or the chip's where the display says nothing */
+static int came_late(void) {
+    static u32 late, seen; static int silent;
+    const u32 l = atomic_load(&turns_late), s = atomic_load(&turns_seen); const int by_chip = chip.late; int n = (int)(l - late);
+    silent = s == seen ? silent + 1 : 0;
+    if (silent > 30) n = by_chip;
+    late = l; seen = s; chip.late = 0;
+    return n;
 }
 /* How many a second are really drawn. Those that can't be made in time in most cases are worse than fewer that can: 92 a second on a display of 120
  * stutter, 60 don't. After a while the higher number is tried again. */
@@ -382,6 +392,7 @@ static void put(int i, HiresImage img, int smooth_hz, s64 now, s64 born) {
     if (win[i].rate != rate) { if (win[i].rate) win[i].size = 0; win[i].rate = rate; }
     /* the lower screen refreshes less often than the upper one: more than it shows would only wait in line */
     if (!win[i].dirty || (smooth_hz && now - win[i].posted < 1000000000LL / win[i].hz - 3000000)) return;
+    if (win[i].d) win[i].d->turn = smooth_hz && evenly ? now : 0;
     if (!blit(i, img, rate == 60 ? 59.8261f : (float)rate, born, !smooth_hz)) return;
     win[i].dirty = 0; win[i].posted = now;
 }
@@ -434,6 +445,52 @@ static const double *areas(int remaster) {         /* how much there is to draw 
     static double a[9]; for (int i = 1; i < 9; i++) { const double k = remaster ? percent(i) / 100.0 : i; a[i] = k * k; }
     return a;
 }
+/* The size that held in this game, for each detail, in percent of the display's resolution: the next start begins with it, and not with one too large. */
+static atomic_int held[5]; static char held_path[540];
+static void held_read(void) {
+    snprintf(held_path, sizeof held_path, "%s", learned_path);
+    char *dir = strrchr(held_path, '/'); snprintf(dir ? dir + 1 : held_path, 16, "size.txt");
+    FILE *f = fopen(held_path, "r"); if (!f) return;
+    int v[4]; if (fscanf(f, "%d %d %d %d", v, v + 1, v + 2, v + 3) == 4) for (int i = 0; i < 4; i++) atomic_store(&held[i + 1], v[i]);
+    fclose(f);
+}
+static void held_write(void) {              /* the machine's thread, when it stands still */
+    static int was[5]; int now[5] = {0}; for (int i = 1; i < 5; i++) now[i] = atomic_load(&held[i]);
+    if (!memcmp(was, now, sizeof was)) return;
+    FILE *f = fopen(held_path, "w"); if (!f) return;
+    fprintf(f, "%d %d %d %d\n", now[1], now[2], now[3], now[4]); fclose(f); memcpy(was, now, sizeof was);
+}
+static int first_size(int remaster, int want) {     /* where nothing is known: the display's own resolution */
+    if (!remaster || !atomic_load(&opt_adapt)) return want;
+    const int pct = atomic_load(&held[detail()]); int k = 1;
+    while (k < want && percent(k + 1) <= (pct ? pct : 100)) k++;
+    return k;
+}
+static atomic_int too_hot;                  /* the system slows the device down already: nothing larger is tried (AThermalStatus, from "severe" on) */
+static void heat(void *data, int status) { atomic_store(&too_hot, status >= 3); }
+static void heat_watch(void) {              /* since Android 11 */
+    void *h = dlopen("libandroid.so", RTLD_NOW); if (!h) return;
+    void *(*get)(void) = (void *(*)(void))dlsym(h, "AThermal_acquireManager");
+    int (*tell)(void *, void (*)(void *, int), void *) = (int (*)(void *, void (*)(void *, int), void *))dlsym(h, "AThermal_registerThermalStatusListener");
+    void *m = get && tell ? get() : 0; if (m) tell(m, heat, 0);
+}
+static Fit fit_seen; static int late_seen;  /* frame_mu: for the numbers over the picture; late pictures in the last second */
+/* the size and why it isn't larger, in one line */
+static long sys_number(const char *path) { long v = 0; FILE *f = fopen(path, "r"); if (f) { if (fscanf(f, "%ld", &v) != 1) v = 0; fclose(f); } return v; }
+static void size_told(char *out, size_t n) {
+    pthread_mutex_lock(&frame_mu); const Fit f = fit_seen; const int late = late_seen; pthread_mutex_unlock(&frame_mu);
+    if (!f.size) return;
+    char tried[60] = "", why[110] = "", clock[50] = "";
+    if (f.said) snprintf(tried, sizeof tried, "; %d%% failed: %d late, %.1f ms", percent(f.said), f.said_late, f.said_cost * 1e-6);
+    if (!atomic_load(&opt_adapt)) snprintf(why, sizeof why, ", fixed");
+    else if (f.why == FIT_BUSY) snprintf(why, sizeof why, ", no time left%s", tried);
+    else if (f.why == FIT_RESTS) snprintf(why, sizeof why, "%s, again in %.0f s", tried, f.rest[f.size + 1] * f.due * 1e-9);
+    else if (f.why == FIT_WARM) snprintf(why, sizeof why, ", too hot for more%s", tried);
+    else if (f.why == FIT_SOONER) snprintf(why, sizeof why, ", %d%% soon%s", percent(f.size + 1), tried);
+    const long now = sys_number("/sys/class/kgsl/kgsl-3d0/gpuclk") / 1000000, top = sys_number("/sys/class/kgsl/kgsl-3d0/max_gpuclk") / 1000000;     /* many devices don't let an app read it */
+    if (now > 0) snprintf(clock, sizeof clock, "; GPU at %ld of %ld MHz", now, top);
+    snprintf(out, n, "\nsize %d%% of %d%s; %d late%s", percent(f.size), percent(wanted(1)), why, late, clock);
+}
 /* the screens that are the DS's own picture, ahead of everything that takes longer */
 static void flats(u32 mine[2][SCREEN_W * SCREEN_H], const int *flat, s64 now, s64 born) {
     if (!flat[0] && !flat[1]) return;
@@ -444,9 +501,10 @@ static void flats(u32 mine[2][SCREEN_W * SCREEN_H], const int *flat, s64 now, s6
 
 /* Android 13's performance hints: the system raises the clocks as soon as frames take too long, not when it
  * notices by itself. Looked up at run time, as the app also runs on Android 11 and 12. One for each thread that has a time to keep. */
-typedef struct { void *session; int tried; s64 due; int (*target)(void *, int64_t); int (*report)(void *, int64_t); } Hint;
+typedef struct { void *session; int tried; s64 due; int (*target)(void *, int64_t); int (*report)(void *, int64_t);
+    int (*report2)(void *, void *); void *work; void (*begin)(void *, int64_t), (*total)(void *, int64_t), (*cpu)(void *, int64_t), (*gpu)(void *, int64_t); } Hint;     /* since Android 15: with the graphics chip's part, so that its clock is kept up too */
 static Hint machine_hint, draw_hint;
-static void hint_work(Hint *t, s64 due, s64 took) {        /* on the thread itself: what a piece of work may take, and took */
+static void hint_work(Hint *t, s64 due, s64 took, s64 chip_took) {     /* on the thread itself: what a piece of work may take, and took; the graphics chip's part of it, or 0 */
     if (!t->tried) {
         t->tried = 1;
         void *h = dlopen("libandroid.so", RTLD_NOW);
@@ -459,11 +517,19 @@ static void hint_work(Hint *t, s64 due, s64 took) {        /* on the thread itse
         int32_t tid = (int32_t)gettid();
         t->session = m ? create(m, &tid, 1, due) : 0;
         t->due = due;
-        fprintf(stderr, "performance hints for the %s: %s\n", t == &draw_hint ? "picture" : "machine", t->session ? "on" : "not on this device");
+        void *(*work)(void) = (void *(*)(void))dlsym(h, "AWorkDuration_create");
+        t->report2 = (int (*)(void *, void *))dlsym(h, "APerformanceHint_reportActualWorkDuration2");
+        t->begin = (void (*)(void *, int64_t))dlsym(h, "AWorkDuration_setWorkPeriodStartTimestampNanos"); t->total = (void (*)(void *, int64_t))dlsym(h, "AWorkDuration_setActualTotalDurationNanos");
+        t->cpu = (void (*)(void *, int64_t))dlsym(h, "AWorkDuration_setActualCpuDurationNanos"); t->gpu = (void (*)(void *, int64_t))dlsym(h, "AWorkDuration_setActualGpuDurationNanos");
+        if (t->session && work && t->report2 && t->begin && t->total && t->cpu && t->gpu) t->work = work();
+        fprintf(stderr, "performance hints for the %s: %s%s\n", t == &draw_hint ? "picture" : "machine", t->session ? "on" : "not on this device", t->work ? ", with the graphics chip's time" : "");
     }
     if (!t->session || took <= 0) return;
     if (t->due != due) { t->target(t->session, due); t->due = due; }
-    t->report(t->session, took);
+    if (chip_took > 0 && t->work) {         /* the two work side by side */
+        t->begin(t->work, now_ns() - took); t->total(t->work, took > chip_took ? took : chip_took); t->cpu(t->work, took); t->gpu(t->work, chip_took);
+        t->report2(t->session, t->work);
+    } else t->report(t->session, took);
 }
 
 /* the pictures held back until now */
@@ -479,7 +545,8 @@ static void *present(void *arg) {
     static HiresImage img[2];
     u32 seen = 0, seen_ahead = 0; s64 born = 0, early = 0; int told = 0;       /* early: the processor's time for a layer drawn ahead */
     int flat[2] = {0, 0};                   /* no 3D on this screen in the last picture: it needs nothing drawn anew and need not wait */
-    Fit now_fit = {.wait = FIT_WAIT};
+    Fit now_fit = {0};
+    int late_now = 0, late_half = 0;        /* late pictures in this half second, and in the one before */
     double tick = 1e9 / 60; s64 last_tick = 0;      /* what the upper display really refreshes at, whatever was asked of it */
     int unused = 0;                         /* rounds without a picture from the graphics chip */
     int was = 0, pics = 0; s64 drawn = 0, mark = now_ns(), busy = 0;
@@ -513,7 +580,7 @@ static void *present(void *arg) {
             if (now - drawn < 1000000000LL / hz - 3000000) continue;        /* the display is faster than asked for */
             since = drawn ? (double)(now - drawn) : 0;
             drawn = now;
-            if (remaster) chip_read(1);
+            if (remaster) chip_read();
             go_now();
             evenly = remaster;
         } else {
@@ -547,7 +614,7 @@ static void *present(void *arg) {
         if (plain && came) flats(mine, flat, now, born);
         if (on) {
             int want = wanted(remaster), key = remaster ? 100 + detail() : want;
-            if (key != now_fit.asked || !atomic_load(&opt_adapt)) now_fit = (Fit){.size = want, .asked = key, .wait = FIT_WAIT};
+            if (key != now_fit.asked || !atomic_load(&opt_adapt)) now_fit = fit_new(first_size(remaster, want), key);
             atomic_store(&now_scale, remaster ? percent(now_fit.size) : now_fit.size);
             HiresOptions o = options(remaster, now_fit.size, hz);
             fresh = hires_draw(atomic_load(&hires), now, &o, img) || !was;
@@ -575,23 +642,31 @@ static void *present(void *arg) {
         int has = on ? hires_gpu(atomic_load(&hires), &chip_ms, &chip_name) : 0, by_chip = on && (img[0].gpu || img[1].gpu);
         if (chip_painted) unused = chip_painted = 0; else if (atomic_load(&hires) && ++unused == 20) hires_rest(atomic_load(&hires));
         if (remaster) {
-            chip_watch(hires_began(atomic_load(&hires))); chip_read(0);
+            chip_watch(hires_began(atomic_load(&hires)), hz ? drawn : 0); chip_read();
             if (chip.ns > chip_ms * 1e6) chip_ms = chip.ns * 1e-6;
         }
         atomic_store(&gpu_on, has < 0 ? -1 : by_chip); atomic_store(&gpu_us, (int)(chip_ms * 1000));
         if ((by_chip ? fresh && chip_ms > 0 : drew) && on && img[0].scale + img[1].scale > 2 && now_fit.asked > 1) {
             double due = 1e9 / (hz ? hz : 60), t = by_chip ? chip_ms * 1e6 : (double)(t1 - t0 + early);
             if (hz && tick > due) due = tick;
-            int before = now_fit.size;
-            fit_step(&now_fit, remaster, wanted(remaster), by_chip ? 45 : 15, t, due, remaster ? chip.behind : 0, areas(remaster));
-            if (now_fit.size != before) chip.behind = chip.ns = 0;         /* what the other size left waiting says nothing about this one */
+            atomic_store(&turn_ns, (int)due);
+            const int before = now_fit.size, late = remaster ? came_late() : t > due;
+            if (remaster) late_now += late;
+            fit_step(&now_fit, remaster ? 1 : 2, wanted(remaster), t, due, late > 0, atomic_load(&too_hot), areas(remaster));
+            if (now_fit.size != before) {
+                chip.ns = 0;                /* what the other size took says nothing about this one */
+                if (now_fit.size > before) fprintf(stderr, "picture: size %d%%, from %d%%\n", percent(now_fit.size), percent(before));
+                else fprintf(stderr, "picture: size %d%%: at %d%% %d were late, %.1f of %.1f ms each\n", percent(now_fit.size), percent(before), now_fit.said_late, now_fit.said_cost * 1e-6, due * 1e-6);
+            } else if (remaster && now_fit.count == FIT_HELD) atomic_store(&held[now_fit.asked - 100], percent(now_fit.size));
         }
         if (since > 0 && remaster) { int top = win[0].w ? win[0].hz : 60; rate_seen(since, 1e9 / (hz < top ? hz : top), chip_ms * 1e6); }
-        if (hz) hint_work(&draw_hint, 1000000000LL / hz, t1 - t0);
+        if (hz) hint_work(&draw_hint, 1000000000LL / hz, t1 - t0, by_chip ? (s64)(chip_ms * 1e6) : 0);
         early = 0;
         if (t1 - mark > 500000000LL) {
             atomic_store(&pic_fps10, (int)(pics * 10000000000LL / (t1 - mark)));
             atomic_store(&pic_ms10, pics ? (int)(busy / pics / 100000) : 0);
+            pthread_mutex_lock(&frame_mu); fit_seen = remaster ? now_fit : (Fit){0}; late_seen = late_now + late_half; pthread_mutex_unlock(&frame_mu);
+            late_half = late_now; late_now = 0;
             mark = t1; pics = 0; busy = 0;
         }
     }
@@ -781,7 +856,7 @@ static void *machine(void *arg) {
         else if (bare && !asked && atomic_load(&hires)) { hires_all(atomic_load(&hires)); asked = 1; }     /* one round more, for the picture of the save */
         else {
             asked = 0;
-            save_flush(g);
+            save_flush(g); held_write();
             if (stream) AAudioStream_requestPause(stream);
             atomic_store(&parked, 1);
             while (atomic_load(&running) && atomic_load(&paused)) usleep(10000);
@@ -842,7 +917,7 @@ static void *machine(void *arg) {
         if (ff) fwd_measure(!g->skip, t1 - t0);
         if (t1 - t0 > worst) worst = t1 - t0;
         if (t1 - t0 > FRAME_NS) late++;
-        hint_work(&machine_hint, ff ? FRAME_NS / (speed ? speed / 100 : 8) : FRAME_NS, t1 - t0);
+        hint_work(&machine_hint, ff ? FRAME_NS / (speed ? speed / 100 : 8) : FRAME_NS, t1 - t0, 0);
         was_fast = ff;
         if (t1 - mark > 500000000LL) {
             atomic_store(&fps10, (int)(frames * 10000000000LL / (t1 - mark)));
@@ -922,6 +997,7 @@ FN(jstring, start)(JNIEnv *e, jclass k, jstring jrom, jstring jpack, jstring jsa
     char about[300];
     copy(e, jabout, about, sizeof about);
     fprintf(stderr, "%s\n", about);
+    held_read(); heat_watch();
     u32 n = 0;
     u8 *d = map_file(rom, &n);
     if (!d) return (*e)->NewStringUTF(e, "the ROM cannot be opened");
@@ -1140,7 +1216,7 @@ static void sides_told(char *out, size_t size) {
 }
 /* frames per second, percent of the frame time used, instructions interpreted so far; or "!" when the game crashed */
 FN(jstring, stats)(JNIEnv *e, jclass k) {
-    char m[700];
+    char m[1000];
     if (!g) return 0;
     if (g->arm9.stop || g->arm7.stop) snprintf(m, sizeof m, "!the game stopped at %08x (ARM%d)", g->arm9.stop ? g->arm9.r[15] : g->arm7.r[15], g->arm9.stop ? 9 : 7);
     else {
@@ -1154,13 +1230,13 @@ FN(jstring, stats)(JNIEnv *e, jclass k) {
             else if (atomic_load(&opt_gpu)) snprintf(by, sizeof by, "%s", atomic_load(&gpu_on) < 0 ? "CPU, the GPU can't" : "2D");
             char what[110];
             static const char *const names[5] = {"", "low", "normal", "high", "highest"};
-            int d = detail(), full = steps[d][steps[d][0]], now = atomic_load(&now_scale); char less[40] = "";
-            if (now < full) snprintf(less, sizeof less, ", eased to %d%% of it", now * 100 / full);
-            if (want_remaster()) snprintf(what, sizeof what, "remaster, %s detail%s, %u textures", names[d], less, hd_textures());
+            if (want_remaster()) snprintf(what, sizeof what, "remaster, %s detail, %u textures", names[detail()], hd_textures());
             else snprintf(what, sizeof what, "picture %dx%s", atomic_load(&now_scale), atomic_load(&opt_remaster) ? " (the GPU can't remaster)" : "");
             char of[40] = "";
             if (atomic_load(&opt_smooth)) snprintf(of, sizeof of, atomic_load(&even_hz) < atomic_load(&opt_smooth) ? " (held at %d, %d is too much)" : " of %d", atomic_load(&even_hz), atomic_load(&opt_smooth));
             n += snprintf(m + n, sizeof m - (size_t)n, "\n%s (%s), %.0f fps%s, %.1f ms each; the game draws 3D at %d fps", what, by, atomic_load(&pic_fps10) / 10.0, of, atomic_load(&pic_ms10) / 10.0, f3);
+            if (want_remaster()) size_told(m + n, sizeof m - (size_t)n);
+            n = (int)strlen(m);
             if (want_remaster() && atomic_load(&opt_fit)) sides_told(m + n, sizeof m - (size_t)n);
         }
     }
