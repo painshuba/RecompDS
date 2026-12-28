@@ -582,16 +582,19 @@ static int camera_way(Hires *h, const Geo *a, const Mid *from, const Mid *to) {
     unit /= n;
     /* Twice: from all of them, and from the plain move of one of the largest that the most agree with, as many may agree on what is wrong. */
     float best[3][4] = {{0}}, move[3] = {0, 0, 0}; double agree = -1;
-    static u8 tried[HPOLYS], agrees[HPOLYS]; memset(tried, 0, n);
-    for (u32 nt = 0; nt < 24 && nt < n; nt++) {
-        float w = -1; u32 at = 0; double sum = 0;
-        for (u32 i = 0; i < n; i++) if (s[i].big > w && !tried[i]) { w = s[i].big; at = i; }
-        tried[at] = 1; const float d[3] = {s[at].q.x - s[at].p.x, s[at].q.y - s[at].p.y, s[at].q.w - s[at].p.w};
-        for (u32 i = 0; i < n; i++) { const Mid u = {s[i].p.x + d[0], s[i].p.y + d[1], s[i].p.w + d[2]}; agrees[i] = apart_by(&u, &s[i].q) < .03f; }        /* apart from the sum, so that the processor takes several at a time */
-        for (u32 i = 0; i < n; i++) if (agrees[i]) sum += s[i].big;
-        if (sum > agree) { agree = sum; memcpy(move, d, sizeof move); }
-    }
     for (int from_one = 0; from_one < 2; from_one++) {
+        if (from_one) {
+            if (in > all * .95) break;           /* nearly all agree already */
+            static u8 tried[HPOLYS], agrees[HPOLYS]; memset(tried, 0, n);
+            for (u32 nt = 0; nt < 24 && nt < n; nt++) {
+                float w = -1; u32 at = 0; double sum = 0;
+                for (u32 i = 0; i < n; i++) if (s[i].big > w && !tried[i]) { w = s[i].big; at = i; }
+                tried[at] = 1; const float d[3] = {s[at].q.x - s[at].p.x, s[at].q.y - s[at].p.y, s[at].q.w - s[at].p.w};
+                for (u32 i = 0; i < n; i++) { const Mid u = {s[i].p.x + d[0], s[i].p.y + d[1], s[i].p.w + d[2]}; agrees[i] = apart_by(&u, &s[i].q) < .03f; }        /* apart from the sum, so that the processor takes several at a time */
+                for (u32 i = 0; i < n; i++) if (agrees[i]) sum += s[i].big;
+                if (sum > agree) { agree = sum; memcpy(move, d, sizeof move); }
+            }
+        }
         float m[3][4] = {{1, 0, 0, from_one ? move[0] : 0}, {0, 1, 0, from_one ? move[1] : 0}, {0, 0, 1, from_one ? move[2] : 0}};
         static const float tol[12] = {1, .4f, .2f, .1f, .07f, .05f, .03f, .02f, .012f, .008f, .006f, .006f};
         for (int turn = from_one ? 5 : 0; turn < 12; turn++) {
