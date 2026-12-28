@@ -151,11 +151,12 @@ static void arm_dataproc(Cpu *c, u32 pc, u32 w, Step *st) {
     u32 a = RG(rn, pcv), res = 0;
     int flags = s && rd != 15;
     switch (op) {
-    case 0: case 8: res = a & op2; break;
+    case 0: a = limit(c, pc, w, a); __attribute__((fallthrough));
+    case 8: res = a & op2; break;
     case 1: case 9: res = a ^ op2; break;
     case 12: res = a | op2; break;
     case 13: res = op2; break;
-    case 14: res = a & ~op2; break;
+    case 14: res = limit(c, pc, w, a) & ~op2; break;
     case 15: res = ~op2; break;
     case 2: op2 = limit(c, pc, w, op2); res = flags ? SUBS(c, a, op2) : a - op2; break;
     case 3: res = flags ? SUBS(c, op2, a) : op2 - a; break;

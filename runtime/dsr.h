@@ -33,7 +33,7 @@ typedef struct Cpu Cpu;
  * left or right of the middle, and gets smaller by itself * Cpu.reach >> shift. 4: no compare, but a number put in a register, or a sum: it is `shift` * Cpu.steps more;
  * 5: a compare whose place is as much more; 6: no compare either: what is taken away or added gets larger by itself * Cpu.reach >> shift; 7: a call that is handed a corner of
  * the screen: 1 the right one, 2 the lower one, and 4 times the register its x is in; it is moved out by Cpu.out_x and out_y; 8: a number that is
- * added, taken away or compared with is `shift` more for as long as the picture is wide; 9: the same, where a row of a level's map ends: Cpu.rows counts them; 10: the same, but only with Cpu.roomy */
+ * added, taken away, compared with or cut down to a multiple of something is `shift` more for as long as the picture is wide; 9: the same, where a row of a level's map ends: Cpu.rows counts them; 10: the same, but only with Cpu.roomy */
 typedef struct WideSite { u32 key, w; s32 side, shift; } WideSite;
 typedef u32 (*GuestFn)(Cpu *c, u32 pc);
 

@@ -109,11 +109,16 @@ static int sprite(const Seg *s, const I *q, int n, int m, int t, int far) {
 
 /* Some engines keep the size of the view in memory and ask once for everything: (x - view + w) > (width + 2w), without a sign. What is what cannot be told
  * from the compare, so these are known by the whole of the routine, wherever a version of a game has it. at: the compares about x, from its beginning */
-typedef struct { const u32 *w; int n, at[4]; } Known;
+typedef struct { const u32 *w; int n, at[4]; s32 more[4]; } Known;           /* more: no compare, but a number that is so much more in a wide picture */
 /* New Super Mario Bros.: is an enemy or an item out of the picture? In a level, and in one that goes round */
 static const u32 smb_out[] = {0xE92D40F0, 0xE24DD024, 0xE5906004, 0xE5915000, 0xE59F307C, 0xE59FE07C, 0xE0865005, 0xE5907008, 0xE5916004, 0xE59F4070, 0xE591C008, 0xE591000C, 0xE7941102, 0xE045400C, 0xE79EE102, 0xE0876006, 0xE0441001, 0xE7933102, 0xE0864000, 0xE0844003, 0xE081308C, 0xE08E108C, 0xE1530001};
 static const u32 smb_round[] = {0xE92D40F0, 0xE24DD024, 0xE59F40F0, 0xE5907004, 0xE594C000, 0xE5916000, 0xE59F50E4, 0xE59F40E4, 0xE5913008, 0xE0876006, 0xE0466003, 0xE7944102, 0xE006600C, 0xE28CE001, 0xE7955102, 0xE046600E, 0xE0467005, 0xE006600C, 0xE0844083, 0xE0877083, 0xE1570004, 0xE3A07000, 0x92877001, 0xE1A03083, 0xE046C005, 0xE08CC003, 0x920770FF, 0xE15C0004, 0xE085C00E, 0x92877001, 0xE046C00C, 0xE045500E, 0x920770FF, 0xE08CC003, 0xE15C0004, 0x92877001, 0xE0465005, 0x920770FF, 0xE0853003, 0xE1530004};
-static const Known known[] = {{smb_out, sizeof smb_out / 4, {22}}, {smb_round, sizeof smb_round / 4, {20, 27, 34, 39}}};
+/* The same game's pipes and other pieces of a level that are 3D: a row of squares of 16 from the left end of the view to the right one, for which there is room for 28: three more on each side,
+ * and all of it is drawn from as much further left */
+static const u32 smb_pieces[] = {0xE1A0362A, 0xE2022020, 0xE3C3300F, 0xE59F41B4, 0xE7989101, 0xE00A8004, 0xE007A004, 0xE7955101, 0xE1A04000, 0xE0866001, 0xE0891008, 0xE085000A, 0xE58D3000, 0xE21220FF, 0x0A000007, 0xE59F2188, 0xE5922000, 0xE3520000, 0x12842B01, 0x11D237B0, 0x159D2000, 0x10022003, 0x158D2000, 0xE59F2164, 0xE1A05627, 0xE0813002, 0xE0802002, 0xE3C5700F, 0xE2840D2F, 0xE3A01000, 0xE1A05823, 0xE1A0B822, 0xEB0114E4};
+static const u32 smb_from[] = {0xE3A04801, 0xE2648000, 0xE7973101, 0xE59F5124, 0xE2469801, 0xE7957101, 0xE58D600C, 0xE1A05000, 0xE59F4114, 0xE59F6114, 0xE0854004, 0xE3A00030, 0xE0244091, 0xE0030008, 0xE58D3008, 0xE58D900C, 0xE0098008, 0xE269A000, 0xE58D2004, 0xE58D2014, 0xE58D0008};
+static const Known known[] = {{smb_out, sizeof smb_out / 4, {22}}, {smb_round, sizeof smb_round / 4, {20, 27, 34, 39}},
+    {smb_pieces, sizeof smb_pieces / 4, {2, 25}, {-48, 96 << 12}}, {smb_from, sizeof smb_from / 4, {13}, {-(48 << 12)}}};
 
 /* The same with a way out for each direction, right behind its own two questions: adds r, x, w; bmi out; cmp x, #256; ble in; out: ... Is instruction n such
  * a compare with px? Then the sum's place, or -1. */
@@ -494,7 +499,7 @@ void widen(Rom *r, int cpu) {
             if (g32(s->data + at) != K->w[0] || at + (u32)K->n * 4 > s->len) continue;
             int j = 1;
             while (j < K->n && g32(s->data + at + (u32)j * 4) == K->w[j]) j++;
-            for (int b = 0; j == K->n && b < 4 && K->at[b]; b++) put(&o, &n, &cap, (WideSite){s->addr + at + (u32)K->at[b] * 4, K->w[K->at[b]], 2, 12});
+            for (int b = 0; j == K->n && b < 4 && K->at[b]; b++) put(&o, &n, &cap, (WideSite){s->addr + at + (u32)K->at[b] * 4, K->w[K->at[b]], K->more[b] ? 8 : 2, K->more[b] ? K->more[b] : 12});
         }
         for (u32 at = 0; at + 2 <= s->len;) {       /* a routine with the numbers it reads between its parts */
             int m = 0;

@@ -400,6 +400,7 @@ static void alu(T *t, u32 op, int rd, int a, Op2 o, int s, int sc) {
         return;
     }
     if (op == 2 || op == 4 || op == 10) roomier(t, &o);
+    if (op == 14 || op == 0) { Op2 left = {0, 0, a, 0, 0}; roomier(t, &left); if (left.r != a) { mov(t, 16, 12); a = 16; } }
     if (op == 2 || op == 4) for (int i = 0; i < t->r->nsite; i++) if (t->r->site[i].key == t->now && t->r->site[i].side == 6) {        /* one side of a box about the camera, taken from it or added to it: a longer one */
         u32 w = 0; if (t->now - t->s->addr < t->s->len) memcpy(&w, t->s->data + ((t->now & ~1u) - t->s->addr), t->now & 1 ? 2 : 4);
         if (w != t->r->site[i].w || ((t->now & 1) && w >> 11 != 3)) continue;
