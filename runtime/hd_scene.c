@@ -719,11 +719,11 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
     follow(np);
     /* The sky: something all round the camera with nothing of it near. As a part of its own, or, where the whole level is one part, as a shell of
      * faces with a wide gap before it. What was the sky a moment ago needs less to stay it. */
-    static struct { float near, far; u16 round; } ring[GEO_MTX];
+    static struct { float near, far; u16 round; u8 lit; } ring[GEO_MTX];
     static float close_[GEO_POLYS];                 /* how near each polygon comes, by its corners */
     static u16 arc[GEO_POLYS];                      /* the directions it covers */
     float far = 0;
-    for (u32 i = 0; i < np; i++) { ring[i].near = 1e30f; ring[i].far = 0; ring[i].round = 0; }
+    for (u32 i = 0; i < np; i++) { ring[i].near = 1e30f; ring[i].far = 0; ring[i].round = 0; ring[i].lit = 0; }
     for (u32 i = 0; i < g->npoly; i++) if (of_part[i] != ~0u) {
         const GeoPoly *p = &g->poly[i];
         u32 k = of_part[i];
@@ -735,6 +735,7 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
             if (l < close_[i]) close_[i] = l;
             if (l > ring[k].far) ring[k].far = l;
             if (l > far) far = l;
+            const GeoVtx *c = &g->vtx[p->first + v]; ring[k].lit |= g->tex[i] || c->r > 11 || c->g > 11 || c->b > 11;
             int a = (int)floorf(atan2f(q[0], -q[2]) * 8 / 3.14159265f + 8) & 15;
             if (!v) first = a; else { int d = ((a - first + 8) & 15) - 8; if (d < lo) lo = d; if (d > hi) hi = d; }
         }
@@ -742,7 +743,7 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
         if (close_[i] < ring[k].near) ring[k].near = close_[i];
         ring[k].round |= arc[i];
     }
-    float land = 0, sky_near = 1e30f, reach = 0;
+    float land = 0, sky_near = 1e30f, reach = 0; int black = 0;          /* black: the sky is nothing but the dark round a room */
     static u8 dome[GEO_MTX];
     for (u32 i = 0; i < np; i++) {
         float ease = 1;
@@ -760,7 +761,7 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
             for (u32 k = 0; k < 8; k++) { if (C->sky[k].sig == part[i].sig) { at = k; break; } if (C->sky[k].seen < C->sky[at].seen) at = k; }
             C->sky[at].sig = part[i].sig; C->sky[at].seen = now_;
             part[i].thing = -2;
-            if (ring[i].near < sky_near) sky_near = ring[i].near;
+            if (ring[i].near < sky_near) { sky_near = ring[i].near; black = !ring[i].lit; }
         } else if (ring[i].far > land) land = ring[i].far;
     }
     if (sky_near > 1e29f && far > 0) {
@@ -807,8 +808,9 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
         if (fresh || !(now_ & 7)) C->walls = walled(g, pos, use, m->up);
         m->closed = C->dark; m->walls = C->walls;
         /* A new place is a room or is not. Within it that hardly changes, though what the camera sees of it does: the sun is not to go out behind
-         * a hill or a row of trees. Under a sky it takes a real roof; without one, walls all round are enough. */
-        const int sky = m->sky > 0, roof = C->dark > (fresh ? .75f : .9f), room = !sky && C->walls + C->dark > (fresh ? .65f : .85f), out = C->dark < .5f && (sky || C->walls + C->dark < .4f);
+         * a hill or a row of trees. Under a sky it takes a real roof; without one, walls all round are enough, and fewer of
+         * them where all beyond is black. */
+        const int sky = m->sky > 0 && !black, roof = C->dark > (fresh ? .75f : .9f), room = !sky && C->walls + C->dark > (fresh ? .65f : .85f) - (black ? .2f : 0), out = C->dark < .5f && (sky || C->walls + C->dark < .4f);
         /* A roof that comes or goes is a doorway. Walls are less sure, as a painted backdrop can pass for some, or for a sky, as the camera swings: they
          * decide at the start, and later only after a long while, and then the light changes slowly. */
         if (fresh) { C->closed = roof ? 1 : room ? 2 : 0; C->turn_age = 0; C->slow = 0; }
