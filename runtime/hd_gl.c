@@ -64,8 +64,8 @@ static const char fs_scene[] = PREC
 "#endif\n"
 " vec3 N=normalize(vn);\n"
 " if(lit==1&&shade>0.){float d=dot(normalize(fn),sun),s=1.;\n"
-"  if(all(greaterThan(sp,vec3(0.)))&&all(lessThan(sp,vec3(1.)))){s=soft(sp);vec2 e=min(sp.xy,1.-sp.xy);s=mix(1.,s,smoothstep(0.,.05,min(e.x,e.y)));}\n"
-"  s=min(s,smoothstep(-.1,.3,d));r*=1.+shade*(.22*s-(1.-s));}\n"
+"  float to=smoothstep(-.1,.3,d);if(to>0.&&all(greaterThan(sp,vec3(0.)))&&all(lessThan(sp,vec3(1.)))){s=soft(sp);vec2 e=min(sp.xy,1.-sp.xy);s=mix(1.,s,smoothstep(0.,.05,min(e.x,e.y)));}\n"
+"  s=min(s,to);r*=1.+shade*(.22*s-(1.-s));}\n"
 " if(part==3)a*=smoothstep(0.,1.,col.a)/smoothstep(0.,1.,.502)*.5;o=vec4(r*a,a);a1=vec4(N.xy*.5+.5,id/255.,(4.+ground+(N.z<0.?2.:0.)+(lit==1?0.:8.))/255.);\n"
 "#ifdef DEPTHW\n"
 " gl_FragDepth=(wd+noise*(fract(sin(dot(floor(gl_FragCoord.xy),vec2(12.9898,78.233)))*43758.5453)-.5))/4096.;\n"
@@ -925,7 +925,8 @@ static void hud_row(const HdHud *U, int y, int out, HdRec rec[256], HdRec beside
     }
 }
 void hdgl_hud(const HdHud *U, int e, int out, HdRec rec[192][256], HdRec beside[192][2 * SIDE]) { for (int y = 0; y < 192; y++) if (U->on[y] == e + 1) hud_row(U, y, out, rec[y], beside[y]); }
-static int notes(const HdSnap *n, int e, const HdSettings *S, HdRec beside[192][2 * SIDE], int out) {       /* 1: not as they were */
+/* 1: not as they were, in the rows from `rows[0]` to before `rows[1]`, with those that show it as well */
+static int notes(const HdSnap *n, int e, const HdSettings *S, HdRec beside[192][2 * SIDE], int out, int *rows) {
     static u32 l[192][4];
     const u32 ground = n->has3d && !(n->disp3dcnt & 0x4000) && (rd32r(n->regs + 0x50) >> 16 & 31);
     for (int y = 0; y < 192; y++) {
@@ -942,6 +943,9 @@ static int notes(const HdSnap *n, int e, const HdSettings *S, HdRec beside[192][
         if (all || memcmp(sent[e].beside[y], b, sizeof wing)) { memcpy(sent[e].beside[y], b, sizeof wing); if (y < from[1]) from[1] = y; to[1] = y; }
     }
     const int pixels = to[0] >= 0 || to[1] >= 0;
+    rows[0] = from[0] < from[1] ? from[0] : from[1]; rows[1] = (to[0] > to[1] ? to[0] : to[1]) + 1;
+    if (lines) for (int y = 0; y < 192; y++) if (all || memcmp(sent[e].l[y], l[y], sizeof l[y])) { if (y < rows[0]) rows[0] = y; if (y >= rows[1]) rows[1] = y + 1; }
+    rows[0] = rows[0] > 3 ? rows[0] - 3 : 0; rows[1] = rows[1] < 189 ? rows[1] + 3 : 192;     /* rounding looks two rows off, and the soft step between pixels one more */
     if (lines) { memcpy(sent[e].l, l, sizeof l);
     bind(1, t_line[e]); glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 192, GL_RGBA_INTEGER, GL_UNSIGNED_INT, l); }
     if (pixels) bind(0, t_rec[e]);
@@ -951,11 +955,17 @@ static int notes(const HdSnap *n, int e, const HdSettings *S, HdRec beside[192][
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, from[1], SIDE, h, GL_RG_INTEGER, GL_UNSIGNED_INT, b); glTexSubImage2D(GL_TEXTURE_2D, 0, SIDE + 256, from[1], SIDE, h, GL_RG_INTEGER, GL_UNSIGNED_INT, b + SIDE);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0); }
     sent[e].filled = 1;
-    if (lines || pixels) sent[e].grown = 0;
-    if (!S->smooth2d || sent[e].grown) return lines || pixels;
+    if (!S->smooth2d && (lines || pixels)) sent[e].grown = 0;
+    if (!S->smooth2d || (sent[e].grown && !lines && !pixels)) return lines || pixels;
+    if (!sent[e].grown) { rows[0] = 0; rows[1] = 192; }
     bind(0, t_rec[e]); bind(1, t_line[e]); sent[e].grown = 1;
-    fresh(f_i1[e], WIDE * 2, 384, p_grow); glUniform1i(uni(p_grow, "first"), 1); bind(2, t_i2[e]); glDrawArrays(GL_TRIANGLES, 0, 3);
-    fresh(f_i2[e], WIDE * 4, 768, p_grow); bind(2, t_i1[e]); glUniform1i(uni(p_grow, "first"), 0); glDrawArrays(GL_TRIANGLES, 0, 3);
+    for (int k = 0; k < 2; k++) {
+        const int by = 2 << k;
+        if (rows[1] - rows[0] == 192) fresh(k ? f_i2[e] : f_i1[e], WIDE * by, 192 * by, p_grow);
+        else { full(k ? f_i2[e] : f_i1[e], WIDE * by, 192 * by, p_grow); glEnable(GL_SCISSOR_TEST); glScissor(0, rows[0] * by, WIDE * by, (rows[1] - rows[0]) * by); }
+        glUniform1i(uni(p_grow, "first"), !k); bind(2, k ? t_i1[e] : t_i2[e]); glDrawArrays(GL_TRIANGLES, 0, 3);
+        glDisable(GL_SCISSOR_TEST);
+    }
     return 1;
 }
 /* which engine a screen shows, and whether 3D is on it */
@@ -1213,14 +1223,17 @@ int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) 
     }
     /* stretched, its edges are the display's already */
     hud_out[screen] = ex > 128 && !side_home[screen] ? (int)((ex - 128 < SIDE ? ex - 128 : SIDE) * (1 - pic[screen].stretch)) : 0;
-    int news = notes(n, e, S, pic[screen].beside, hud_out[screen]);
+    int rows[2], news = notes(n, e, S, pic[screen].beside, hud_out[screen], rows);
     /* a screen where nothing has changed keeps its picture */
     if (!news && pic[screen].copy == pic[screen].had && (e || !n->line[0][96].taken) && pic[screen].there && pic[screen].e == e && pic[screen].layer == (t3 ? layers : 0) && pic[screen].ex == ex && pic[screen].soft2 == S->smooth2d && pic[screen].three == (t3 != 0)) { clock_out(); return 1; }
+    /* without 3D it is drawn anew only where it has changed: a pointer on a map, a line of text */
+    const int part = !t3 && !pic[screen].three && !pic[screen].copy && !pic[screen].had && pic[screen].there && pic[screen].e == e && pic[screen].ex == ex && pic[screen].soft2 == S->smooth2d && rows[1] - rows[0] < 192;
     static u32 made; pic[screen].made = ++made;
     pic[screen].there = 1; pic[screen].had = pic[screen].copy; pic[screen].e = e; pic[screen].layer = t3 ? layers : 0; pic[screen].ex = ex; pic[screen].soft2 = S->smooth2d; pic[screen].three = t3 != 0;
-    fresh(pic[screen].f, pw, ph, p_screen);
-    bind(0, t_rec[e]); bind(1, t_line[e]); bind(2, t_i2[e]); bind(3, t3 ? t3 : t_white);
     float down = (float)ph / 192;
+    if (part) { const int y0 = (int)((float)rows[0] * down), y1 = (int)ceilf((float)rows[1] * down); full(pic[screen].f, pw, ph, p_screen); glEnable(GL_SCISSOR_TEST); glScissor(0, y0, pw, (y1 < ph ? y1 : ph) - y0); }
+    else fresh(pic[screen].f, pw, ph, p_screen);
+    bind(0, t_rec[e]); bind(1, t_line[e]); bind(2, t_i2[e]); bind(3, t3 ? t3 : t_white);
     glUniform4f(uni(p_screen, "v"), (float)pw / 2, (float)ph / 2, down, down * (1 + (ex / 128 - 1) * pic[screen].stretch)); glUniform2f(uni(p_screen, "ext"), ex, ext3 > 0 ? ext3 : 128);
     glUniform1i(uni(p_screen, "smooth2"), S->smooth2d); glUniform1i(uni(p_screen, "has3"), t3 != 0);
     glUniform1i(uni(p_screen, "kept"), pic[screen].copy ? pic[screen].copy : 9); bind(4, pic[screen].copy ? kept.t : t_white);
@@ -1229,7 +1242,7 @@ int hdgl_screen(const HdSnap *n, const HdSettings *S, int screen, int w, int h) 
         glUniform2f(uni(p_screen, "grain"), mos ? D->grain[0] : 1, mos ? D->grain[1] : 1);
         if (c) { glUniform4f(uni(p_screen, "lies"), (float)A[0] / 256, (float)A[1] / 256, (float)A[2] / 256, (float)A[3] / 256); glUniform2f(uni(p_screen, "to"), (float)A[4] / 256, (float)A[5] / 256); }
     }
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDrawArrays(GL_TRIANGLES, 0, 3); glDisable(GL_SCISSOR_TEST);
     keep(n, e, screen, ex, pw, ph, t3);
     clock_out();
     glFlush();

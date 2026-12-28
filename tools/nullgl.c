@@ -16,6 +16,7 @@ static GLuint names = 1, unit, bound[32][2], bound_rb, fb_draw, fb_read, prog;
 static GLint on_buf[8];
 static struct { GLuint f; int open, draws, tris, load, clear[5]; } pass;
 static struct { double passes, draws, corners, programs, uniforms, binds, buf, bufs, up, ups, load, store, blits, blitpx, full, mips, states; } c;
+static struct { int on, w, h; } cut;             /* the scissor */
 static unsigned long long all = 1469598103934665603ull; static int row_length;
 static void mix(const void *p, size_t n) { const unsigned char *q = p; for (; n >= 8; n -= 8, q += 8) { unsigned long long v; memcpy(&v, q, 8); all = (all ^ v) * 0x9E3779B97F4A7C15ull; all ^= all >> 29; } while (n--) all = (all ^ *q++) * 1099511628211ull; }
 #define MIX(...) do { const double v_[] = {__VA_ARGS__}; mix(v_, sizeof v_); } while (0)
@@ -38,7 +39,7 @@ static void begin(int what) {
         for (int i = 0; i < 5; i++) { Img *m = fbo[fb_draw].at[i]; if (m && m->good && !(what >> i & 1)) { double b = (double)m->w * m->h * m->px * m->n; c.load += b; pass.load += (int)b; } if (m) m->good = 1; }
     }
 }
-static void draw(int n, int from) { begin(0); MIX(prog, fb_draw, n, from, bound[0][0], bound[1][0], bound[2][0], bound[3][0]); pass.draws++; pass.tris += n; c.draws++; c.corners += n; const Img *m = fbo[fb_draw].at[0]; if (n == 3 && m) c.full += (double)m->w * m->h; }
+static void draw(int n, int from) { begin(0); MIX(prog, fb_draw, n, from, bound[0][0], bound[1][0], bound[2][0], bound[3][0]); pass.draws++; pass.tris += n; c.draws++; c.corners += n; const Img *m = fbo[fb_draw].at[0]; if (n == 3 && m) c.full += cut.on ? (double)cut.w * cut.h : (double)m->w * m->h; }
 void nullgl_say(int p) {
     end_pass();
     if (p > 0) fprintf(stderr, "chip, a picture: %.1f passes, read back %.2f MB, written %.2f MB; %.1f blits of %.2f million pixels; %.0f draws, %.0f corners, full pictures %.2f million pixels; %.0f programs, %.0f uniforms, %.0f textures bound, %.0f states; buffers %.1f with %.0f KB, textures %.1f with %.0f KB; all %016llx\n",
@@ -107,8 +108,8 @@ void glColorMaski(GLuint i, GLboolean a, GLboolean b, GLboolean d, GLboolean e) 
 /* the rest: what sets a state is counted, and nothing else happens */
 #define ST(name, sum, ...) void name(__VA_ARGS__) { c.states++; sum; }
 #define NO(name, ...) void name(__VA_ARGS__) {}
-ST(glBlendFunc, MIX(a, b), GLenum a, GLenum b) ST(glColorMask, MIX(a, b, d, e), GLboolean a, GLboolean b, GLboolean d, GLboolean e) ST(glDepthFunc, MIX(a), GLenum a) ST(glDepthMask, MIX(a), GLboolean a) ST(glDisable, MIX(a), GLenum a) ST(glEnable, MIX(a), GLenum a)
-ST(glStencilFunc, MIX(a, b, d), GLenum a, GLint b, GLuint d) ST(glStencilMask, MIX(a), GLuint a) ST(glStencilOp, MIX(a, b, d), GLenum a, GLenum b, GLenum d) ST(glViewport, MIX(a, b, d, e), GLint a, GLint b, GLsizei d, GLsizei e) ST(glScissor, MIX(a, b, d, e), GLint a, GLint b, GLsizei d, GLsizei e)
+ST(glBlendFunc, MIX(a, b), GLenum a, GLenum b) ST(glColorMask, MIX(a, b, d, e), GLboolean a, GLboolean b, GLboolean d, GLboolean e) ST(glDepthFunc, MIX(a), GLenum a) ST(glDepthMask, MIX(a), GLboolean a) ST(glDisable, MIX(a); if (a == GL_SCISSOR_TEST) cut.on = 0, GLenum a) ST(glEnable, MIX(a); if (a == GL_SCISSOR_TEST) cut.on = 1, GLenum a)
+ST(glStencilFunc, MIX(a, b, d), GLenum a, GLint b, GLuint d) ST(glStencilMask, MIX(a), GLuint a) ST(glStencilOp, MIX(a, b, d), GLenum a, GLenum b, GLenum d) ST(glViewport, MIX(a, b, d, e), GLint a, GLint b, GLsizei d, GLsizei e) ST(glScissor, MIX(a, b, d, e); cut.w = d; cut.h = e, GLint a, GLint b, GLsizei d, GLsizei e)
 ST(glPolygonOffset, MIX(a, b), GLfloat a, GLfloat b) ST(glLineWidth, MIX(a), GLfloat a) ST(glBindBuffer, MIX(a, b), GLenum a, GLuint b) ST(glBindVertexArray, MIX(a), GLuint a)
 NO(glAttachShader, GLuint a, GLuint b) NO(glBeginQuery, GLenum a, GLuint b) NO(glClearColor, GLfloat a, GLfloat b, GLfloat d, GLfloat e) NO(glClearDepthf, GLfloat a) NO(glCompileShader, GLuint a) NO(glDeleteFramebuffers, GLsizei n, const GLuint *a)
 NO(glDeleteBuffers, GLsizei n, const GLuint *a) NO(glDeleteProgram, GLuint a) NO(glDeleteRenderbuffers, GLsizei n, const GLuint *a) NO(glDeleteShader, GLuint a) NO(glDeleteTextures, GLsizei n, const GLuint *a) NO(glDrawBuffers, GLsizei n, const GLenum *a)

@@ -104,10 +104,18 @@ static V3 edge_point(V3 a, V3 b, V3 na) {       /* a third of the way from a to 
     return mul3(sub3(add3(mul3(a, 2), b), mul3(na, off)), 1 / 3.0f);
 }
 
-static void patch(const Geo *g, const Tri *T, u32 ti, int level, float iw, float ih) {
+/* Between a and b lies less than one of the DS's pixels: the bend of such an edge is a small part of one, and nobody sees it. Both triangles at the edge
+ * find the same, so no gap opens. M: the view they are drawn with. */
+static int short_edge(V3 a, V3 b, const float *M) {
+    const V3 d = sub3(b, a); const float u = a.x * M[3] + a.y * M[7] + a.z * M[11] + M[15], v = b.x * M[3] + b.y * M[7] + b.z * M[11] + M[15], w = u < v ? u : v;
+    return w > 0 && dot3(d, d) * M[5] * M[5] * (96 * 96) < w * w;
+}
+static void patch(const Geo *g, const Tri *T, u32 ti, int level, float iw, float ih, const float *M) {
     V3 P[3], N[3];
+    int soft = T->soft;
     for (int i = 0; i < 3; i++) { P[i] = pos[T->v[i]]; N[i] = corner_n[find_root(ti * 3 + (u32)i)]; }
-    if (!T->soft || level < 2) { for (int i = 0; i < 3; i++) emit(g, P[i], N[i], T->v[i], iw, ih); return; }
+    if (soft && level > 1) for (int i = 0; i < 3; i++) if (soft >> i & 1 && short_edge(P[i], P[(i + 1) % 3], M)) soft &= ~(1 << i);
+    if (!soft || level < 2) { for (int i = 0; i < 3; i++) emit(g, P[i], N[i], T->v[i], iw, ih); return; }
     const Grid *G = &grids[level - 2];
     if (nout + PTS > MAX_OUT || nidx + (u32)G->ni > MAX_OUT) return;
     V3 K[10];                                   /* what the points are mixed from: the corners; on the edge from i to i + 1 near i, near i + 1; the middle */
@@ -115,7 +123,7 @@ static void patch(const Geo *g, const Tri *T, u32 ti, int level, float iw, float
         int j = (i + 1) % 3;
         V3 *e = &K[3 + 2 * i];
         K[i] = P[i];
-        if (T->soft >> i & 1) { e[0] = edge_point(P[i], P[j], N[i]); e[1] = edge_point(P[j], P[i], N[j]); }
+        if (soft >> i & 1) { e[0] = edge_point(P[i], P[j], N[i]); e[1] = edge_point(P[j], P[i], N[j]); }
         else { e[0] = mul3(add3(mul3(P[i], 2), P[j]), 1 / 3.0f); e[1] = mul3(add3(mul3(P[j], 2), P[i]), 1 / 3.0f); }
     }
     V3 E = {0, 0, 0};
@@ -722,7 +730,7 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
                 if (weld[a] == weld[b]) continue;
                 emit(g, pos[a], (V3){0, 0, 1}, a, iw, ih); emit(g, pos[b], (V3){0, 0, 1}, b, iw, ih);
             }
-        } else for (u32 t = first_tri[i]; t < first_tri[i + 1]; t++) patch(g, &tri[t], t, level, iw, ih);
+        } else for (u32 t = first_tri[i]; t < first_tri[i + 1]; t++) patch(g, &tri[t], t, level, iw, ih, m->proj[p->proj]);
         cur->count = nidx - cur->first;
     }
     if (m->roll[2] > 0) { for (u32 i = 0; i < nout; i++) mesh_unroll(m->roll, out[i].p, unrolled[i]); m->f = (const float (*)[3])unrolled; }        /* not on the chip, whose arc tangent is too coarse */
