@@ -60,21 +60,22 @@ static u32 h32(u32 a, u32 b, u32 c, u32 d) { u32 h = a * 0x9E3779B1u; h = (h ^ h
 static u8 ground[GEO_POLYS];            /* polygons with a joint: 1 */
 
 static inline void pack_n(MeshVtx *o, V3 n) { o->n[0] = (s16)(n.x * 32767); o->n[1] = (s16)(n.y * 32767); o->n[2] = (s16)(n.z * 32767); o->n[3] = 0; }
-/* The DS looks a pixel's texel up at its upper left corner. A flat piece over which the texture runs backwards, as a mirrored figure's, thus shows texel 255
- * where 255 to 254 would be: games count on it, and give such pieces coordinates that are a texel less. How much is missing: what a pixel's step takes away. */
-static void backwards(const Geo *g, const GeoPoly *p, float by[2]) {
+/* The DS looks a pixel's texel up at its upper left corner. An upright rectangle over which the texture runs backwards, as a mirrored figure's, thus shows
+ * texel 255 where 255 to 254 would be: games count on it, and give such pieces coordinates that are a texel less. By how much: what a pixel's step takes
+ * away. 0 when it is no such rectangle, as the faces of a model. */
+static int backwards(const Geo *g, const GeoPoly *p, float by[2]) {
     const GeoVtx *v = &g->vtx[p->first]; const u32 vp = p->viewport;
-    const float hw = (float)((vp >> 16 & 255) + 1 - (vp & 255)) / 2, hh = (float)((vp >> 24) + 1 - (vp >> 8 & 255)) / 2;
-    by[0] = by[1] = 0;
-    for (int i = 0; i < p->n; i++) if (v[i].w <= 0) return;
-    const float x0 = (float)v[0].x / (float)v[0].w * hw, y0 = -(float)v[0].y / (float)v[0].w * hh;
-    const float x1 = (float)v[1].x / (float)v[1].w * hw - x0, y1 = -(float)v[1].y / (float)v[1].w * hh - y0, x2 = (float)v[2].x / (float)v[2].w * hw - x0, y2 = -(float)v[2].y / (float)v[2].w * hh - y0;
-    const float d = x1 * y2 - x2 * y1;
-    if (fabsf(d) < .5f) return;
-    for (int k = 0; k < 2; k++) {
-        const float a = (float)(k ? v[1].t - v[0].t : v[1].s - v[0].s), b = (float)(k ? v[2].t - v[0].t : v[2].s - v[0].s), dx = (a * y2 - b * y1) / d, dy = (b * x1 - a * x2) / d;
-        by[k] = fmaxf(0, -dx) + fmaxf(0, -dy);
-    }
+    const float half[2] = {(float)((vp >> 16 & 255) + 1 - (vp & 255)) / 2, -(float)((vp >> 24) + 1 - (vp >> 8 & 255)) / 2};
+    float at[4][2];
+    if (p->n != 4) return 0;
+    for (int i = 0; i < 4; i++) { if (v[i].w <= 0) return 0; at[i][0] = (float)v[i].x / (float)v[i].w * half[0]; at[i][1] = (float)v[i].y / (float)v[i].w * half[1]; }
+    const int a = fabsf(at[1][1] - at[0][1]) < .01f ? 0 : 1, b = !a;         /* the first side lies along this axis, the second along the other */
+    if (fabsf(at[1][b] - at[0][b]) > .01f || fabsf(at[2][a] - at[1][a]) > .01f || fabsf(at[3][b] - at[2][b]) > .01f || fabsf(at[0][a] - at[3][a]) > .01f) return 0;
+    const float one = at[1][a] - at[0][a], two = at[2][b] - at[1][b];
+    if (fabsf(one) < .5f || fabsf(two) < .5f || v[0].s + v[2].s != v[1].s + v[3].s || v[0].t + v[2].t != v[1].t + v[3].t) return 0;
+    by[0] = fmaxf(0, -(float)(v[1].s - v[0].s) / one) + fmaxf(0, -(float)(v[2].s - v[1].s) / two);
+    by[1] = fmaxf(0, -(float)(v[1].t - v[0].t) / one) + fmaxf(0, -(float)(v[2].t - v[1].t) / two);
+    return 1;
 }
 static u8 colour_[64];                   /* 6 bits as 8 */
 static void emit(const Geo *g, V3 p, V3 n, u32 v, float iw, float ih) {
@@ -701,10 +702,10 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
         u8 fl = (u8)((flat[p->proj] != 0) | (line ? 2 : 0));
         u8 wrap = (u8)(p->tex >> 16 & 15), seam = ground[i] ? 2 : 0, lim[4] = {NO_LIMIT, NO_LIMIT, NO_LIMIT, NO_LIMIT};
         back_now[0] = back_now[1] = 0;
-        if (tex && flat[p->proj] && !line && p->n > 2) backwards(g, p, back_now);
+        const int sheet = tex && flat[p->proj] && !line && backwards(g, p, back_now);
         if (tex) {
             /* Where a polygon ends just at the texture's edge, or at a border between two pictures that share one (in eighths of the texture's own
-             * grid, for cut-out ones and flat pieces), what lies beyond must not be mixed in. */
+             * grid, for cut-out ones and upright flat pieces), what lies beyond must not be mixed in. */
             s32 lo[2] = {1 << 30, 1 << 30}, hi[2] = {-(1 << 30), -(1 << 30)};
             for (u32 v = p->first; v < p->first + (u32)p->n; v++) {
                 const GeoVtx *q = &g->vtx[v];
@@ -717,7 +718,7 @@ flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g-
                 for (int e = 0; e < 2; e++) {
                     s32 v = e ? hi[k] : lo[k], r = (v + 64) & ~127;     /* the nearest eighth texel */
                     if (r < 0 || r > size || v - r > 8 || r - v > 8 || (e ? r == 0 : r == size)) continue;
-                    if (r == 0 || r == size ? whole : tex->holes && (tex->cutout || flat[p->proj])) lim[k * 2 + e] = (u8)(r / 128);
+                    if (r == 0 || r == size ? whole : tex->holes && (tex->cutout || sheet)) lim[k * 2 + e] = (u8)(r / 128);
                 }
             }
         }
