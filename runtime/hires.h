@@ -36,7 +36,7 @@ typedef struct {
 Hires *hires_create(int threads);
 void hires_attach(struct Nds *s, Hires *h);     /* from the next frame on; NULL stops it */
 /* Whether the frame to come can go without the DS's own 3D layer; and whether the last one did, so that nds->fb has none. */
-int hires_no_need(Hires *h, u32 frame);
+int hires_no_need(Hires *h);
 int hires_unseen(Hires *h);                 /* the same for a line of 2D, which is then left out: hires_bare */
 int hires_bare(Hires *h);
 void hires_all(Hires *h);                   /* ... the next frame is to have all of it */

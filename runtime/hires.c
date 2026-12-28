@@ -218,10 +218,10 @@ void hires_remaster(Nds *s, int on) { if (s->hi) s->hi->hd_want = on && atomic_l
 int hires_bare(Hires *h) { return h->bare; }
 int hires_whole;                        /* for the tools: every frame is drawn in full */
 void hires_all(Hires *h) { h->all = 1; }
-int hires_no_need(Hires *h, u32 frame) {        /* now and then one is drawn all the same, for when the remastered picture is turned off; it takes longer than any other frame */
+int hires_no_need(Hires *h) {     /* nobody looks at the DS's own 3D picture; who wants one asks (hires_all) */
     int needs = h->needs;
     h->needs = 0;
-    return h->hd_want && atomic_load(&h->hd) > 0 && !needs && !hires_whole && !h->all && (frame & 255);
+    return h->hd_want && atomic_load(&h->hd) > 0 && !needs && !hires_whole && !h->all;
 }
 int hires_unseen(Hires *h) { h->left |= h->spare; return h->spare; }
 s64 hires_began(Hires *h) { return atomic_load(&h->hd) > 0 ? hdgl_began() : 0; }
@@ -309,7 +309,7 @@ void hires_frame(Nds *s, int drawn) {
     u32 next = ++h->cur_frame;
     Shot *n = h->shot[next % NSHOT];
     s->arm9.beside = hires_reach(h) > 128 ? SIDE : 0;       /* sprites the game would leave out are wanted beside the screen */
-    h->spare = h->hd_want && atomic_load(&h->hd) > 0 && !hires_whole && !h->all && (s->frame & 255); h->all = 0;
+    h->spare = h->hd_want && atomic_load(&h->hd) > 0 && !hires_whole && !h->all; h->all = 0;
     h->cur = s->skip_next || (h->rd_frame && n->frame == h->rd_frame) ? 0 : n;
     if (h->cur) n->frame = 0;
     n = h->cur;
@@ -582,12 +582,13 @@ static int camera_way(Hires *h, const Geo *a, const Mid *from, const Mid *to) {
     unit /= n;
     /* Twice: from all of them, and from the plain move of one of the largest that the most agree with, as many may agree on what is wrong. */
     float best[3][4] = {{0}}, move[3] = {0, 0, 0}; double agree = -1;
-    static u32 tried[24]; u32 nt = 0;
-    for (; nt < 24 && nt < n; nt++) {
+    static u8 tried[HPOLYS], agrees[HPOLYS]; memset(tried, 0, n);
+    for (u32 nt = 0; nt < 24 && nt < n; nt++) {
         float w = -1; u32 at = 0; double sum = 0;
-        for (u32 i = 0; i < n; i++) if (s[i].big > w) { u32 k = 0; while (k < nt && tried[k] != i) k++; if (k == nt) { w = s[i].big; at = i; } }
-        tried[nt] = at; const float d[3] = {s[at].q.x - s[at].p.x, s[at].q.y - s[at].p.y, s[at].q.w - s[at].p.w};
-        for (u32 i = 0; i < n; i++) { const Mid u = {s[i].p.x + d[0], s[i].p.y + d[1], s[i].p.w + d[2]}; if (apart_by(&u, &s[i].q) < .03f) sum += s[i].big; }
+        for (u32 i = 0; i < n; i++) if (s[i].big > w && !tried[i]) { w = s[i].big; at = i; }
+        tried[at] = 1; const float d[3] = {s[at].q.x - s[at].p.x, s[at].q.y - s[at].p.y, s[at].q.w - s[at].p.w};
+        for (u32 i = 0; i < n; i++) { const Mid u = {s[i].p.x + d[0], s[i].p.y + d[1], s[i].p.w + d[2]}; agrees[i] = apart_by(&u, &s[i].q) < .03f; }        /* apart from the sum, so that the processor takes several at a time */
+        for (u32 i = 0; i < n; i++) if (agrees[i]) sum += s[i].big;
         if (sum > agree) { agree = sum; memcpy(move, d, sizeof move); }
     }
     for (int from_one = 0; from_one < 2; from_one++) {
@@ -598,9 +599,14 @@ static int camera_way(Hires *h, const Geo *a, const Mid *from, const Mid *to) {
             for (u32 i = 0; i < n; i++) {
                 const Mid u = on_way((const float (*)[4])m, &s[i].p); float d = apart_by(&u, &s[i].q) / tol[turn]; d = turn ? 1 + d * d : 1;
                 const double w = s[i].big / (d * d) / ((double)s[i].p.w * s[i].p.w), x = u.x, y = u.y, z = u.w, U = unit;
-                const double r[3][7] = {{0, z, -y, U, 0, 0, s[i].q.x - x}, {-z, 0, x, 0, U, 0, s[i].q.y - y}, {y, -x, 0, 0, 0, U, s[i].q.w - z}};
-                for (int k = 0; k < 3; k++) for (int j = 0; j < 6; j++) if (r[k][j] != 0) for (int c = j; c < 7; c++) e[j][c] += w * r[k][j] * r[k][c];
+                /* its three rows, {0, z, -y, U, 0, 0, dx}, {-z, 0, x, 0, U, 0, dy} and {y, -x, 0, 0, 0, U, dw}: each times itself, written out, as this is most of the work */
+                const double dx = s[i].q.x - x, dy = s[i].q.y - y, dw = s[i].q.w - z, wx = w * x, wy = w * y, wz = w * z, wU = w * U;
+                e[0][0] += wz * z; e[0][0] += wy * y; e[0][1] -= wy * x; e[0][2] -= wz * x; e[0][4] -= wz * U; e[0][5] += wy * U; e[0][6] -= wz * dy; e[0][6] += wy * dw;
+                e[1][1] += wz * z; e[1][1] += wx * x; e[1][2] -= wz * y; e[1][3] += wz * U; e[1][5] -= wx * U; e[1][6] += wz * dx; e[1][6] -= wx * dw;
+                e[2][2] += wy * y; e[2][2] += wx * x; e[2][3] -= wy * U; e[2][4] += wx * U; e[2][6] -= wy * dx; e[2][6] += wx * dy;
+                e[3][3] += wU * U; e[3][6] += wU * dx; e[4][6] += wU * dy; e[5][6] += wU * dw;
             }
+            e[4][4] = e[5][5] = e[3][3];
             double least = 0; for (int r = 0; r < 6; r++) { least += e[r][r]; for (int c = 0; c < r; c++) e[r][c] = e[c][r]; }
             for (int r = 0; r < 6; r++) e[r][r] += least * 1e-6;
             for (int r = 0; r < 6; r++) for (int q = 0; q < 6; q++) if (q != r) { const double f = e[q][r] / e[r][r]; for (int c = r; c < 7; c++) e[q][c] -= f * e[r][c]; }
