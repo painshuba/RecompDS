@@ -815,8 +815,9 @@ void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use
         /* A new place is a room or is not. Within it that hardly changes, though what the camera sees of it does: the sun is not to go out behind
          * a hill or a row of trees. Under a sky it takes a real roof; without one, walls all round are enough. A black
          * one is no sky: it is what a cave, or a room without a ceiling, has round it.
-         * And where the ground fills the picture to all its edges, buildings must look much like walls: a town square is no room. */
-        const int sky = m->sky > 0 && !black, roof = C->dark > (fresh ? .75f : .9f), room = !sky && (black || C->walls + C->dark > (!fresh ? .85f : bare_ < .05f ? .8f : .65f)), out = C->dark < .5f && !black && (sky || C->walls + C->dark < .4f);
+         * And where the ground fills the picture to all its edges, buildings must look much like walls: a town square is no room,
+         * least of all seen from above, where no horizon could show. */
+        const int sky = m->sky > 0 && !black, roof = C->dark > (fresh ? .75f : .9f), room = !sky && (black || C->walls + C->dark > (!fresh ? .85f : bare_ > .05f ? .65f : m->up[2] > m->up[1] * m->high_ ? .8f : .74f)), out = C->dark < .5f && !black && (sky || C->walls + C->dark < .4f);
         /* A roof that comes or goes is a doorway. Walls are less sure, as a painted backdrop can pass for some, or for a sky, as the camera swings: they
          * decide at the start, and later only after a long while, and then the light changes slowly. */
         if (fresh) { C->closed = roof ? 1 : room ? 2 : 0; C->turn_age = 0; C->slow = 0; }
