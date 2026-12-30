@@ -1,10 +1,8 @@
 package dev.recompds;
 
 import android.graphics.Canvas;
-import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.Shader;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -29,16 +27,6 @@ final class Intro extends View {
     /** The time on the upper screen: 3 by 5 points a sign, from the top left. */
     private static final String SIGNS = "123:";
     private static final int[] POINTS = {0b010110010010111, 0b111001111100111, 0b111001111001111, 0b000010000010000};
-    /** The letters on the bag as outlines of Rubik's letters, in thousandths of its size: they turn with the lid, which text does not. */
-    private static final int[][] RECOMP = outline("95,0 88,1 82,3 77,8 73,13 71,19 70,25 70,675 71,682 73,688 77,693 82,697 88,699 95,700 367,700 447,693 515,674 571,640 612,595 637,539 645,472 641,427 630,387 611,352 586,322 556,297 521,278 658,32 660,28 661,24 661,21 660,16 658,11 654,6 650,3 645,1 640,0 507,0 495,1 486,4 479,10 474,16 469,22 466,27 352,247 250,247 250,25 249,19 247,13 242,8 237,3 231,1 224,0;250,389 365,389 394,392 417,399 436,412 449,429 456,450 459,474 456,498 449,519 436,537 419,550 395,558 365,561 250,561"),
-        DS = outline("95,0 88,1 82,3 77,8 73,13 71,19 70,25 70,675 71,682 73,688 77,693 82,697 88,699 95,700 355,700 417,697 473,686 522,668 564,644 600,614 628,576 649,533 662,483 668,427 669,399 669,373 669,350 669,327 669,302 668,274 662,216 649,164 628,120 601,83 567,53 526,30 477,13 422,3 360,0;250,144 355,144 382,146 406,150 426,158 444,168 458,182 470,200 478,221 483,247 485,276 486,295 487,312 488,328 488,343 488,359 488,374 487,390 486,407 485,425 480,466 468,499 450,524 424,542 390,552 350,556 250,556;1047,-10 984,-7 929,3 881,18 841,39 807,64 781,93 762,124 750,157 745,191 746,196 748,201 752,206 756,209 761,211 767,212 893,212 902,211 909,210 914,207 919,203 924,199 928,194 934,184 942,174 950,165 961,156 974,149 989,142 1006,138 1025,135 1047,134 1082,136 1112,142 1134,152 1151,165 1161,182 1164,201 1162,215 1157,228 1148,238 1135,247 1118,256 1096,264 1070,271 1039,279 1002,287 954,299 911,313 872,328 840,347 812,370 791,396 775,425 766,460 763,499 767,538 778,575 798,608 824,638 856,663 894,683 938,698 987,707 1041,710 1085,708 1126,702 1162,692 1196,679 1225,663 1251,644 1273,624 1291,602 1306,580 1316,558 1322,536 1325,515 1324,510 1323,505 1320,500 1315,497 1310,495 1304,494 1172,494 1165,494 1159,496 1153,498 1148,501 1143,506 1139,511 1133,525 1122,538 1108,550 1089,559 1067,564 1041,566 1014,564 991,559 972,550 959,538 951,522 948,503 950,490 954,479 962,468 972,458 988,450 1006,442 1030,435 1059,427 1093,419 1150,407 1199,393 1240,376 1274,358 1302,336 1322,310 1337,281 1346,247 1349,209 1345,166 1332,127 1310,92 1281,62 1245,37 1204,16 1156,2 1104,-7 1047,-10");
-    private static int[][] outline(String s) {
-        String[] parts = s.split(";");
-        int[][] o = new int[parts.length][];
-        for (int i = 0; i < o.length; i++) { String[] n = parts[i].split("[ ,]"); o[i] = new int[n.length]; for (int k = 0; k < n.length; k++) o[i][k] = Integer.parseInt(n[k]); }
-        return o;
-    }
-
     private final int back;
     private final View[] target;            // where the mark and the two parts of the name go; the library may build its page again meanwhile
     private final Runnable page, done;
@@ -218,14 +206,14 @@ final class Intro extends View {
             case 1: colour(0xFF2A2F63, a); round(c, lid, x, y, h, h, h * .12f); colour(0xFFF2A65A, a); disc(c, lid, x + h / 2, y + h / 2, h * .28f); colour(0xFFFFFFFF, a); oval(c, lid, x + h / 2, y + h / 2, h * .43f, h * .05f); break;
             case 2: colour(0xFFE85D75, a); round(c, lid, x, y, h, h, h * .12f); colour(0xFFFFFFFF, a); lozenge(c, lid, x + h / 2, y + h / 2, h * .36f); colour(0xFFFFC2CC, a); lozenge(c, lid, x + h / 2, y + h / 2, h * .2f); break;
             case 3: colour(0xFFF7F7FA, a); box(c, lid, x, y, h, h); colour(0xFF3A3F4D, a); for (int i = 0; i < 16; i++) if ((i + i / 4) % 2 == 0) box(c, lid, x + i % 4 * h / 4, y + i / 4 * h / 4, h / 4, h / 4); break;
-            case 4: colour(0xFF1DB39D, a); round(c, lid, x, y, h, h, h * .12f); bag(c, lid, x + h * .5f, y + h * .5f, h * .54f, false, a); break;
+            case 4: colour(0xFF1DB39D, a); round(c, lid, x, y, h, h, h * .12f); bag(c, lid, x + h * .5f, y + h * .5f, h * .54f, a); break;
             case 5: { colour(0xFFFFE3EA, a); round(c, lid, x, y, h, h, h * .12f); colour(0xFFE23B5A, a); int[] rows = {0b0110110, 0b1111111, 0b1111111, 0b0111110, 0b0011100, 0b0001000}; float p = h * .11f;
                 for (int r = 0; r < 6; r++) for (int i = 0; i < 7; i++) if ((rows[r] >> i & 1) != 0) box(c, lid, x + h * .115f + i * p, y + h * .74f - r * p, p * 1.03f, p * 1.03f); break; }
             default: art(c, lid, x, y, h, h, ART[which == 6 ? 1 : 0], a);
         }
     }
-    /** A shopping bag, w wide, its middle at x and y; the letters only where they can be read. */
-    private void bag(Canvas c, boolean lid, float x, float y, float w, boolean letters, float a) {
+    /** A shopping bag, w wide, its middle at x and y. */
+    private void bag(Canvas c, boolean lid, float x, float y, float w, float a) {
         float low = y - w * .67f, tall = w * .94f, top = low + tall, r = w * .23f, k = w * .085f, up = top + w * .15f;
         colour(0xFFFFFFFF, a);
         path.rewind();
@@ -239,17 +227,6 @@ final class Intro extends View {
         path.close();
         c.drawPath(path, paint);
         round(c, lid, x - w * .5f, low, w, tall, w * .13f);
-        if (!letters) return;
-        colour(0xFF23222B, a); word(c, lid, RECOMP, x - w * .398f, low + w * .32f, w * .385f);
-        colour(0xFF7B4FD6, a); word(c, lid, DS, x - w * .398f + w * .385f * 0.691f, low + w * .32f, w * .385f);
-    }
-    private void word(Canvas c, boolean lid, int[][] what, float x, float y, float size) {
-        path.rewind();
-        for (int[] o : what) {
-            for (int i = 0; i < o.length; i += 2) { spot(lid, x + o[i] * size / 1000, y + o[i + 1] * size / 1000); if (i == 0) path.moveTo(pt[0], pt[1]); else path.lineTo(pt[0], pt[1]); }
-            path.close();
-        }
-        c.drawPath(path, paint);
     }
     private void lozenge(Canvas c, boolean lid, float x, float y, float r) {
         path.rewind();
@@ -348,29 +325,17 @@ final class Intro extends View {
     private void upper(Canvas c, float t, float alpha) {
         colour(INK, alpha); plate(c, true, -SX - .05f, S0 - .05f, SX + .05f, S1 + .05f, 0, .05f);
         for (int side = -1; side <= 1; side += 2) for (int i = 0; i < 6; i++) { colour(LID_DARK, alpha); disc(c, true, side * (.74f + .1f * (i % 2)), .43f + .1f * (i / 2), .022f); }
-        float lit = part(t, LIT, LIT + 200) * alpha, change = part(t, TAP + 70, TAP + 290) * lit;
+        float lit = part(t, LIT, LIT + 200) * alpha;
         if (lit <= 0) return;
-        // the menu's own picture: pale, with a pattern, and a few of the games' signs passing by
-        if (change < lit) {
-            colour(0xFFE9EAF0, lit); box(c, true, -SX, S0, 2 * SX, S1 - S0);
-            colour(0xFFDDDFE7, lit); for (int i = 0; i < 15; i++) round(c, true, -.5f + i % 5 * .204f, .16f + i / 5 * .222f, .184f, .2f, .05f);
-            for (int i = 0; i < 4; i++) { float x = -.40f + i * .215f, y = .46f + .014f * (float) Math.sin(t / 260 + i); colour(0xFFFFFFFF, lit); round(c, true, x - .012f, y - .012f, .154f, .154f, .035f); sign(c, true, x, y, .13f, i + 1, lit); }
-        }
-        if (change > 0) {       // the app's
-            at(true, 0, S1, 0); float y0 = pt[1]; at(true, 0, S0, 0);
-            paint.setShader(new LinearGradient(0, y0, 0, pt[1], new int[]{0xFF22BFA6, 0xFF149482}, new float[]{0, 1}, Shader.TileMode.CLAMP)); paint.setAlpha(Math.round(255 * change));
-            box(c, true, -SX, S0, 2 * SX, S1 - S0);
-            paint.setShader(null);
-            // its sign, a bag, jumps up a little too large and settles
-            float u = part(t, TAP + 90, TAP + 560), v = u - 1, size = u <= 0 ? 0 : 1 + 2.4f * v * v * v + 1.4f * v * v;
-            if (size > 0) bag(c, true, 0, .478f + .006f * (float) Math.sin(t / 330), .44f * size, true, change);
-        }
+        // the menu's own picture: pale, with a pattern, and a few of the games' signs; it stays when the lower screen is tapped
+        colour(0xFFE9EAF0, lit); box(c, true, -SX, S0, 2 * SX, S1 - S0);
+        colour(0xFFDDDFE7, lit); for (int i = 0; i < 15; i++) round(c, true, -.5f + i % 5 * .204f, .16f + i / 5 * .222f, .184f, .2f, .05f);
+        for (int i = 0; i < 4; i++) { float x = -.40f + i * .215f, y = .46f + .014f * (float) Math.sin(t / 260 + i); colour(0xFFFFFFFF, lit); round(c, true, x - .012f, y - .012f, .154f, .154f, .035f); sign(c, true, x, y, .13f, i + 1, lit); }
         // the line on top: how strong the signal is, the time, the battery
-        colour(blend(0xFFF7F8FB, 0xFF47CDB8, change / lit), .9f * lit); box(c, true, -SX, .845f, 2 * SX, S1 - .845f);
-        int dark = blend(0xFF5D6272, 0xFFFFFFFF, change / lit);
+        colour(0xFFF7F8FB, .9f * lit); box(c, true, -SX, .845f, 2 * SX, S1 - .845f);
         colour(0xFF35A7E8, lit); for (int i = 0; i < 4; i++) box(c, true, -.495f + i * .02f, .858f, .013f, .014f + i * .011f);
         round(c, true, -.40f, .858f, .19f, .045f, .012f);
-        colour(dark, lit); write(c, true, "12:31", .22f, .904f, .0085f);
+        colour(0xFF5D6272, lit); write(c, true, "12:31", .22f, .904f, .0085f);
         round(c, true, .405f, .86f, .085f, .042f, .008f); box(c, true, .49f, .872f, .01f, .018f);
         colour(0xFF43C6F0, lit); box(c, true, .413f, .868f, .055f, .026f);
     }
